@@ -153,6 +153,59 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 
 ---
 
+## B9 ✅ 车辆卡片图过曝、取景过小、椭圆遮罩裁掉车头车尾（已修复）
+
+**现象**：18 张车辆卡片图整体过曝——`vehicle.tesla.model3` 几乎纯白、没有漆面细节，
+`vehicle.dodge.charger` 暗部压死同时高光炸开；相机高位斜俯、车只占画面宽度约三分之一，
+四周全是柏油；`postprocess_vehicle_art.py` 的椭圆 alpha 遮罩比车还小，车头车尾被裁掉
+（"车超出椭圆部分看不见"）。
+
+**证据**：修复前素材存于 `acceptance/evidence-20-vehicle-art/before/`；对比图
+`acceptance/evidence-20-vehicle-art/after/compare-vehicle.tesla.model3.png` 与
+`compare-vehicle.dodge.charger.png`。
+
+**根因（四处，都在采集侧）**：
+
+1. **曝光参数从来没生效过。** 两个渲染脚本都用
+   `if camera_bp.has_attribute("exposure_compensation"):` 之类的守卫去设曝光，
+   但本 build 的 `sensor.camera.rgb` **根本没有** `exposure_compensation` /
+   `exposure_max_bright` / `exposure_min_bright` 这三个属性（实测
+   `sorted(a.id for a in bp)` 只有 role_name、fov、image_size_*、lens_*、
+   use_ray_tracing、dlss_*、post_process_profile、show_only_* 等）。守卫全为假，
+   设置被静默丢弃，曝光完全交给 eye adaptation 自己收敛。
+2. **静帧取自曝光尚未收敛的第一帧。** 旧循环 spawn 相机后立刻逐角度抓"下一帧"，
+   而 spin 帧 `00` 同时就是卡片静帧。实测：第 00 帧比收敛后暗约 2.5 倍，且直方图分裂
+   （p50 43.8 / p95 194.5——暗部压死与高光过曝同时存在），第 04 帧起才稳定正常。
+   这正是"静帧白成一片、hover 转台却还能看"的原因。
+3. **相机一刀切且太高太远。** 固定偏移 `(6.6, -5.2, 2.6)`：高 2.6 m、距 8.4 m、
+   俯角约 12°，属于高位斜俯，画面大部分是地面；且车队从 4.7 m 的 Tesla 到 8.6 m 的
+   消防车跨度过大，同一个距离必然要么裁掉大车、要么把小车拍得很小。
+4. **椭圆遮罩比车小。** `ELLIPSE_RADII=(0.42, 0.40)`、`ELLIPSE_CENTER=(0.47, 0.62)`
+   在车头车尾轮线处只允许约 38 px 半高，而铺满卡片的车需要约 57 px。
+
+**修复**：
+
+- `tools/render_vehicle_turntable.py`：丢弃 `WARMUP_FRAMES = 14` 帧再开始保存，
+  每个角度再多等 2 帧，保证每张都是收敛后的曝光；`fit_distance()` 按车辆自身的
+  有向包围盒**逐车二分求解**相机距离；相机改为低位四分之三前侧（车头偏 38°、
+  约 0.35 倍车高），对准包围盒中心；只把原始帧写进 `vehicle_art_raw/`，
+  并记录 `framing.json`（每辆车 16 个角度的最坏投影包络）。
+- `tools/postprocess_vehicle_art.py`：椭圆换成**软圆角矩形**（有符号距离场，
+  盘面严格 255、画面边缘 0）；读 `framing.json`，**包络未完全落在不透明区就拒绝出图**，
+  所以"不裁车"是强制约束而不是口头保证；全部从 `vehicle_art_raw/` 派生，可复现；
+  把 alpha=0 处的颜色清零（卡片上不可见），文件因此留在 34–67 KB 而不是 ~76 KB。
+- `tools/verify_art.py`（新增）：独立数值复核，判据与渲染端一致。
+- `tools/render_vehicle_thumbs.py` 改为 `render_vehicle_turntable.py` 的薄封装
+  （`--frames 1 --stills-only`），避免两份渲染器再次跑偏。
+
+**复核数字**：18 张静帧 59–63 KB（共 1,117,996 B）、288 张转台帧 17,698,378 B；
+18/18 车辆"实测包络内 alpha 全为 255"；18/18 静帧与 spin 帧 `00` 逐字节相同；
+16 帧之间轮廓中心漂移 **0.0 px**；车内最坏帧过曝 1.39%、压暗 2.86%。
+
+**影响面**：仅素材与两个工具脚本；面板 Slate、后端 API、uproject/Config/资产均未改动。
+
+---
+
 ## 已修复（备查，避免重复排查）
 
 | 问题 | 修复 commit |
@@ -169,3 +222,4 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 | 主车用 `set_destination` 丢弃中间航点 | `8ef3a03cb` |
 | 算法参数硬编码、`carla.basic` 无控件 | `133d2164e` |
 | 参数改动在预览后传不到运行 | `133d2164e` |
+| 车辆卡片图过曝 / 取景过小 / 椭圆遮罩裁车 | 见上方 B9 |

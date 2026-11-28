@@ -1,0 +1,650 @@
+{
+  "vehicle.ambulance.ford": {
+    "blown_pct_max": 0.0,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.25,
+    "distance_m": 17.249,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      41,
+      46,
+      238,
+      128
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      97.3,
+      105.1
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 61784,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.ambulance.ford",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.carlacola.actors": {
+    "blown_pct_max": 0.09,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.09,
+    "distance_m": 21.693,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      54,
+      36,
+      234,
+      139
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      90.3,
+      95.6
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 64125,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.carlacola.actors",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.dodge.charger": {
+    "blown_pct_max": 0.0,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 2.86,
+    "distance_m": 12.434,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      46,
+      51,
+      242,
+      121
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      85.0,
+      91.3
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 61264,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.dodge.charger",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.dodgecop.charger": {
+    "blown_pct_max": 0.2,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.19,
+    "distance_m": 13.338,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      48,
+      51,
+      245,
+      121
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      90.8,
+      95.0
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 61925,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.dodgecop.charger",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.firetruck.actors": {
+    "blown_pct_max": 0.0,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.04,
+    "distance_m": 22.08,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      43,
+      39,
+      240,
+      138
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      91.1,
+      101.2
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 64514,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.firetruck.actors",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.fuso.mitsubishi": {
+    "blown_pct_max": 0.0,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.05,
+    "distance_m": 23.287,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      38,
+      45,
+      234,
+      130
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      97.4,
+      105.5
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 63512,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.fuso.mitsubishi",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.kia.niro": {
+    "blown_pct_max": 0.06,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 1.77,
+    "distance_m": 11.24,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      46,
+      46,
+      243,
+      127
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      85.3,
+      91.0
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 62338,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.kia.niro",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.lincoln.mkz": {
+    "blown_pct_max": 0.05,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 2.18,
+    "distance_m": 12.15,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      46,
+      50,
+      242,
+      122
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      87.2,
+      92.0
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 62076,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.lincoln.mkz",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.mini.cooper": {
+    "blown_pct_max": 0.15,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 1.12,
+    "distance_m": 11.802,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      45,
+      44,
+      242,
+      130
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      86.3,
+      91.8
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 62690,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.mini.cooper",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.nissan.patrol": {
+    "blown_pct_max": 0.01,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.22,
+    "distance_m": 14.044,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      47,
+      45,
+      243,
+      129
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      88.1,
+      93.2
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 62807,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.nissan.patrol",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.sprinter.mercedes": {
+    "blown_pct_max": 0.1,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.29,
+    "distance_m": 14.936,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      48,
+      37,
+      240,
+      139
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      97.2,
+      114.7
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 61417,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.sprinter.mercedes",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.taxi.ford": {
+    "blown_pct_max": 1.02,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.27,
+    "distance_m": 13.751,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      49,
+      53,
+      246,
+      118
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      92.8,
+      100.8
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 61353,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.taxi.ford",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.tesla.model3": {
+    "blown_pct_max": 1.39,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.11,
+    "distance_m": 12.244,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      44,
+      52,
+      241,
+      120
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      98.6,
+      106.7
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 60616,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.tesla.model3",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.ue4.audi.tt": {
+    "blown_pct_max": 0.07,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.09,
+    "distance_m": 10.753,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      46,
+      50,
+      242,
+      123
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      89.0,
+      94.7
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 62122,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.ue4.audi.tt",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.ue4.chevrolet.impala": {
+    "blown_pct_max": 0.28,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.23,
+    "distance_m": 13.285,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      46,
+      55,
+      243,
+      116
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      91.5,
+      100.9
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 61600,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.ue4.chevrolet.impala",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.ue4.ford.crown": {
+    "blown_pct_max": 1.09,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.28,
+    "distance_m": 13.802,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      49,
+      53,
+      246,
+      118
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      95.7,
+      102.9
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 61061,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.ue4.ford.crown",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.ue4.ford.mustang": {
+    "blown_pct_max": 0.0,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.08,
+    "distance_m": 11.889,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      46,
+      54,
+      243,
+      117
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      88.6,
+      92.2
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 60366,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.ue4.ford.mustang",
+    "width_range_px": [
+      267,
+      267
+    ]
+  },
+  "vehicle.ue4.mercedes.ccc": {
+    "blown_pct_max": 0.6,
+    "centre_spread_px": [
+      0.0,
+      0.0
+    ],
+    "crushed_pct_max": 0.46,
+    "distance_m": 11.632,
+    "envelope_alpha_full": true,
+    "envelope_alpha_min": 255,
+    "envelope_px": [
+      46,
+      51,
+      242,
+      122
+    ],
+    "height_range_px": [
+      141,
+      141
+    ],
+    "lum_mean_range": [
+      86.5,
+      92.9
+    ],
+    "size": [
+      288,
+      162
+    ],
+    "still_bytes": 62426,
+    "still_equals_spin00": true,
+    "vehicle": "vehicle.ue4.mercedes.ccc",
+    "width_range_px": [
+      267,
+      267
+    ]
+  }
+}

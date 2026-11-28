@@ -1,9 +1,37 @@
 """Render vehicle turntables + stills with a transparent background.
 
-Two cameras see the same view: an RGB sensor and an instance-segmentation
-sensor. The segmentation frame gives a mask for exactly our vehicle, so the PNG
-gets a real alpha channel - the card can then show the car floating (and, on
-hover, grow it past the card frame like a game hero portrait).
+Every car card gets a genuine render: spawn the blueprint, park a camera at a
+three-quarter front angle, spin the car through 16 yaw steps and save a frame
+per step. Frames land in data/vehicle_art_raw/vehicle_spin/<id>/NN.png with the
+still at data/vehicle_art_raw/vehicle_thumbs/<id>.png. This tool does not write
+the served images - postprocess_vehicle_art.py turns the raw set into
+data/vehicle_spin/<id>/NN.png and data/vehicle_thumbs/<id>.png, which the backend
+serves at /vehicle_spin/<blueprint>/NN.png and /vehicles/<blueprint>/thumb.png.
+
+Three things are deliberate, because getting them wrong produced unusable art
+(see Docs/BUGS-PENDING.md, B9):
+
+* **The camera is fitted per vehicle.** The fleet spans a 4.7 m Tesla to an
+  8.6 m firetruck, so one fixed distance cannot fill the frame for both - it
+  crops the big ones. `fit_distance()` binary-searches the distance at which the
+  car's oriented bounding box (an outer bound of its silhouette) reaches the
+  target fraction of the frame across all 16 angles.
+
+* **The camera is low and three-quarter front, not high oblique.** A high
+  angle spends most of the frame on asphalt and flattens the car. The camera
+  sits at ~35% of the car's height above its centre, 38 degrees off the nose.
+
+* **Frames are only taken after auto-exposure has settled.** This build's
+  `sensor.camera.rgb` has no `exposure_compensation` attribute (setting it is a
+  silent no-op), so exposure is whatever eye adaptation converges to. A brand
+  new camera starts from a default exposure and overshoots for the first frames:
+  capturing immediately produced the blown-out white Tesla and the crushed-plus-
+  blown Charger. `WARMUP_FRAMES` captures are discarded first, and the still is
+  taken after that warm-up rather than from the first raw frame.
+
+The camera pose and the per-vehicle envelope are written to
+data/vehicle_art_raw/framing.json, which postprocess_vehicle_art.py reads to
+prove its mask never covers a car pixel.
 
     python tools/render_vehicle_turntable.py --frames 16
 """
@@ -11,16 +39,31 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import math
 import sys
 import time
 from pathlib import Path
 
 import carla
-from PIL import Image, ImageEnhance
+import numpy as np
+from PIL import Image
+
+# The mask geometry lives in the postprocessor; import it so the renderer fits
+# the car inside exactly the area that tool will make fully opaque. Keeping one
+# definition is what makes "nothing is clipped" a guarantee rather than a hope.
+import postprocess_vehicle_art as art
 
 OUT_ROOT = Path(__file__).resolve().parents[1] / "backend" / "data" / "vehicle_spin"
 STILL_DIR = Path(__file__).resolve().parents[1] / "backend" / "data" / "vehicle_thumbs"
+RAW_DIR = Path(__file__).resolve().parents[1] / "backend" / "data" / "vehicle_art_raw"
+FRAMING_FILE = RAW_DIR / "framing.json"
+
+# The renderer writes the pristine frames into the raw tree and never into the
+# served paths: postprocess_vehicle_art.py is the only thing that produces the
+# served images, so the whole pipeline stays reproducible from the raw set.
+RAW_SPIN = RAW_DIR / "vehicle_spin"
+RAW_STILLS = RAW_DIR / "vehicle_thumbs"
 
 DEFAULT_VEHICLES = [
     "vehicle.tesla.model3",
@@ -43,14 +86,24 @@ DEFAULT_VEHICLES = [
     "vehicle.firetruck.actors",
 ]
 
+# Camera geometry, in the car's own frame.
+BEARING_DEG = 38.0        # off the nose: a three-quarter front view
+HEIGHT_FRACTION = 0.35    # camera height above the car's centre, x body height
+FOV = 36.0
 
-def spawn_points_for(world, preferred, limit: int = 24):
-    """Preferred spawn point first, then outward - leftovers can block one."""
-    points = world.get_map().get_spawn_points()
-    if not points:
-        return [preferred]
-    ordered = sorted(points, key=lambda p: p.location.distance(preferred.location))
-    return ordered[:limit]
+# The car may occupy at most this much of the frame, over every yaw angle. Kept
+# below 1.0 so the silhouette always keeps clear of the mask edge.
+TARGET_WIDTH = 0.68
+TARGET_HEIGHT = 0.78
+
+# Extra clearance between the car's envelope and the mask's opaque edge, in
+# pixels. The envelope is the car's oriented box, so this covers the corners the
+# box rounds off as well as any mask feathering.
+MASK_CLEARANCE_PX = 4
+
+# Frames thrown away before the first kept capture: auto-exposure overshoots for
+# the first few captures of a new camera (carla.Camera.SpawnCameraCuts).
+WARMUP_FRAMES = 14
 
 
 class Grabber:
@@ -63,48 +116,125 @@ class Grabber:
         self.serial += 1
 
 
-def wait_frame(grabber: Grabber, previous: int, timeout: float = 3.0) -> int:
+def wait_frame(grabber: Grabber, previous: int, timeout: float = 5.0) -> int:
     deadline = time.time() + timeout
     while grabber.serial <= previous and time.time() < deadline:
         time.sleep(0.02)
     return grabber.serial
 
 
-def compose_rgba(rgb, segmentation, actor_id: int) -> Image.Image:
-    """Cut the vehicle out of the RGB frame using the instance mask."""
-    width, height = rgb.width, rgb.height
-    color = rgb.convert(carla.ColorConverter.Raw).raw_data
-    seg = segmentation.convert(carla.ColorConverter.Raw).raw_data
+def spawn_points_for(world, preferred, limit: int = 8):
+    """Preferred spawn point first, then outward - leftovers can block one."""
+    points = world.get_map().get_spawn_points()
+    if not points:
+        return [preferred]
+    ordered = sorted(points, key=lambda p: p.location.distance(preferred.location))
+    return ordered[:limit]
 
-    # instance segmentation packs the object id in R/G (little endian)
-    mask = bytearray(width * height)
-    matched = 0
-    for index in range(width * height):
-        base = index * 4
-        object_id = seg[base] | (seg[base + 1] << 8) | (seg[base + 2] << 16)
-        if object_id == actor_id:
-            mask[index] = 255
-            matched += 1
-    if matched < 32:  # mask failed: keep the frame fully opaque rather than empty
-        mask = bytearray(b"\xff" * (width * height))
 
-    rgba = bytearray(width * height * 4)
-    for index in range(width * height):
-        src = index * 4
-        dst = index * 4
-        rgba[dst] = color[src + 2]      # CARLA raw is BGRA
-        rgba[dst + 1] = color[src + 1]
-        rgba[dst + 2] = color[src]
-        rgba[dst + 3] = mask[index]
-    image = Image.frombytes("RGBA", (width, height), bytes(rgba))
-    # the render can be flat; recover the body colour that the prototype expects
-    rgb_only = image.convert("RGB")
-    rgb_only = ImageEnhance.Color(rgb_only).enhance(1.45)
-    rgb_only = ImageEnhance.Contrast(rgb_only).enhance(1.10)
-    rgb_only = ImageEnhance.Brightness(rgb_only).enhance(1.06)
-    out = rgb_only.convert("RGBA")
-    out.putalpha(image.getchannel("A"))
-    return out
+def camera_local(bb, distance: float) -> carla.Location:
+    """Camera offset in the car's frame: low, three-quarter front."""
+    bearing = math.radians(BEARING_DEG)
+    height = bb.location.z + HEIGHT_FRACTION * 2.0 * bb.extent.z
+    return carla.Location(
+        x=bb.location.x + distance * math.cos(bearing),
+        y=bb.location.y - distance * math.sin(bearing),
+        z=height,
+    )
+
+
+def camera_view(spot, bb, distance: float):
+    """Camera transform in world space, aimed at the box centre."""
+    local = camera_local(bb, distance)
+    cam_world = spot.transform(local)
+    target = spot.transform(carla.Location(x=bb.location.x, y=bb.location.y, z=bb.location.z))
+    direction = target - cam_world
+    yaw = math.degrees(math.atan2(direction.y, direction.x))
+    pitch = math.degrees(math.atan2(direction.z, math.hypot(direction.x, direction.y)))
+    return carla.Transform(cam_world, carla.Rotation(pitch=pitch, yaw=yaw, roll=0.0)), local, yaw, pitch
+
+
+def projected_obb(bb, view, car_transform, width: int, height: int):
+    """Frame bounds of the car's oriented box, at one turntable angle.
+
+    `view` is the camera transform and `car_transform` the car's world transform
+    for that angle, so this projects exactly the box the camera will render.
+    Returns (x0, y0, x1, y1) in pixels, or None if a corner is behind the camera.
+    """
+    focal = (width * 0.5) / math.tan(math.radians(FOV) * 0.5)
+    inv = np.array(view.get_inverse_matrix(), dtype=np.float64).reshape(4, 4)
+    us, vs = [], []
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            for sz in (-1, 1):
+                corner = carla.Location(
+                    x=bb.location.x + sx * bb.extent.x,
+                    y=bb.location.y + sy * bb.extent.y,
+                    z=bb.location.z + sz * bb.extent.z)
+                world = car_transform.transform(corner)
+                v = inv @ np.array([world.x, world.y, world.z, 1.0])
+                if v[0] <= 1e-3:
+                    return None
+                us.append(width * 0.5 + focal * (v[1] / v[0]))
+                vs.append(height * 0.5 - focal * (v[2] / v[0]))
+    return min(us), min(vs), max(us), max(vs)
+
+
+def envelope(bb, view, spot, frames: int, width: int, height: int):
+    """Worst-case frame bounds over every turntable angle."""
+    x0 = y0 = float("inf")
+    x1 = y1 = float("-inf")
+    for i in range(frames):
+        angle = 360.0 * i / frames
+        car_tf = carla.Transform(
+            spot.location,
+            carla.Rotation(pitch=0.0, yaw=spot.rotation.yaw + angle, roll=0.0))
+        box = projected_obb(bb, view, car_tf, width, height)
+        if box is None:
+            return None
+        x0 = min(x0, box[0]); y0 = min(y0, box[1])
+        x1 = max(x1, box[2]); y1 = max(y1, box[3])
+    return x0, y0, x1, y1
+
+
+def fit_distance(bb, spot, frames: int, width: int, height: int) -> float:
+    """Closest distance at which the car sits inside the mask's opaque area.
+
+    Size alone is not enough: a car can be the right width yet sit off-centre
+    and run out of the plate on one side (that is how the Coca-Cola truck ended
+    up clipped). Nor is an axis-aligned inset enough, because the mask's corners
+    are rounded. So this tests the actual mask: the car's whole measured
+    envelope, over all 16 angles, must land on pixels whose alpha is a full 255.
+
+    That is the same criterion tools/verify_art.py re-checks afterwards, so the
+    renderer and the verifier cannot disagree about what "not clipped" means.
+    """
+    mask = np.asarray(art.rounded_rect_mask((width, height)))
+    pad = MASK_CLEARANCE_PX
+
+    lo, hi = 2.0, 80.0
+    best = hi
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        view, _, _, _ = camera_view(spot, bb, mid)
+        box = envelope(bb, view, spot, frames, width, height)
+        if box is None:
+            lo = mid
+            continue
+        x0 = max(0, int(np.floor(box[0])) - pad)
+        y0 = max(0, int(np.floor(box[1])) - pad)
+        x1 = min(width - 1, int(np.ceil(box[2])) + pad)
+        y1 = min(height - 1, int(np.ceil(box[3])) + pad)
+        opaque = bool((mask[y0:y1 + 1, x0:x1 + 1] == 255).all())
+        fits = (opaque and
+                (box[2] - box[0]) / width <= TARGET_WIDTH and
+                (box[3] - box[1]) / height <= TARGET_HEIGHT)
+        if fits:
+            best = mid
+            hi = mid
+        else:
+            lo = mid
+    return best
 
 
 def png_bytes(image: Image.Image) -> bytes:
@@ -113,7 +243,8 @@ def png_bytes(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def render_vehicle(world, blueprint_id: str, spot, frames: int, size) -> int:
+def render_vehicle(world, blueprint_id: str, spot, frames: int, size, framing: dict,
+                   stills_only: bool = False) -> int:
     library = world.get_blueprint_library()
     try:
         blueprint = library.find(blueprint_id)
@@ -121,7 +252,7 @@ def render_vehicle(world, blueprint_id: str, spot, frames: int, size) -> int:
         return 0
     vehicle = None
     used_spot = spot
-    for candidate in spawn_points_for(world, spot, limit=4):
+    for candidate in spawn_points_for(world, spot):
         vehicle = world.try_spawn_actor(blueprint, candidate)
         if vehicle is not None:
             used_spot = candidate
@@ -130,63 +261,92 @@ def render_vehicle(world, blueprint_id: str, spot, frames: int, size) -> int:
         return 0
     spot = used_spot
     vehicle.set_simulate_physics(False)
-    actor_id = vehicle.id
+    time.sleep(0.25)
 
-    local_offset = carla.Location(x=6.6, y=-5.2, z=2.6)
-    camera_world = spot.transform(local_offset)
-    target = spot.transform(carla.Location(x=0.3, z=0.85))
-    direction = target - camera_world
-    yaw = math.degrees(math.atan2(direction.y, direction.x))
-    pitch = math.degrees(math.atan2(direction.z, math.hypot(direction.x, direction.y)))
-    view = carla.Transform(camera_world, carla.Rotation(pitch=pitch, yaw=yaw, roll=0.0))
+    bb = vehicle.bounding_box
+    width, height = size
+    distance = fit_distance(bb, spot, frames, width, height)
+    view, local, yaw, pitch = camera_view(spot, bb, distance)
 
-    def make_sensor(kind: str):
-        bp = library.find(kind)
-        bp.set_attribute("image_size_x", str(size[0]))
-        bp.set_attribute("image_size_y", str(size[1]))
-        if kind.endswith("rgb"):
-            bp.set_attribute("fov", "36")
-        return world.try_spawn_actor(bp, view)
-
-    rgb_camera = make_sensor("sensor.camera.rgb")
-    if rgb_camera is None:
+    camera_bp = library.find("sensor.camera.rgb")
+    camera_bp.set_attribute("image_size_x", str(width))
+    camera_bp.set_attribute("image_size_y", str(height))
+    camera_bp.set_attribute("fov", str(FOV))
+    # NB: this build's sensor.camera.rgb exposes no exposure_compensation
+    # attribute, so exposure cannot be biased from here. It is left to eye
+    # adaptation and simply allowed to settle before anything is saved.
+    camera = world.try_spawn_actor(camera_bp, view)
+    if camera is None:
         vehicle.destroy()
         return 0
-    rgb_grab = Grabber()
-    rgb_camera.listen(rgb_grab)
 
-    out_dir = OUT_ROOT / blueprint_id
+    grabber = Grabber()
+    camera.listen(grabber)
+
+    out_dir = RAW_SPIN / blueprint_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    STILL_DIR.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("*.png"):
-        old.unlink()
+    RAW_STILLS.mkdir(parents=True, exist_ok=True)
+    if not stills_only:
+        # stills_only must not touch the spin tree: the still is angle 0, so a
+        # stills-only run cannot produce the other 15 frames and would leave a
+        # half-written spin set behind
+        for old in out_dir.glob("*.png"):
+            old.unlink()
 
-    rgb_serial = 0
-    written = 0
-    for index in range(frames):
-        angle = 360.0 * index / frames
-        vehicle.set_transform(carla.Transform(
-            spot.location,
-            carla.Rotation(pitch=0.0, yaw=spot.rotation.yaw + angle, roll=0.0)))
-        rgb_serial = wait_frame(rgb_grab, rgb_serial)
-        if rgb_grab.image is None:
-            continue
-        frame = rgb_grab.image
-        raw = bytes(frame.raw_data)
-        if len(raw) < frame.width * frame.height * 4:
-            continue
-        photo = Image.frombytes("RGBA", (frame.width, frame.height), raw).convert("RGB")
-        photo = ImageEnhance.Color(photo).enhance(1.45)
-        photo = ImageEnhance.Contrast(photo).enhance(1.10)
-        payload = png_bytes(photo)
-        (out_dir / f"{index:02d}.png").write_bytes(payload)
-        if index == 0:
-            (STILL_DIR / f"{blueprint_id}.png").write_bytes(payload)
-        written += 1
+    serial = 0
+    boxes = []
+    try:
+        # Let eye adaptation converge on this camera before the first kept frame.
+        serial = wait_frame(grabber, serial)
+        for _ in range(WARMUP_FRAMES):
+            serial = wait_frame(grabber, serial)
 
-    rgb_camera.stop()
-    rgb_camera.destroy()
-    vehicle.destroy()
+        written = 0
+        for index in range(frames):
+            angle = 360.0 * index / frames
+            car_tf = carla.Transform(
+                spot.location,
+                carla.Rotation(pitch=0.0, yaw=spot.rotation.yaw + angle, roll=0.0))
+            vehicle.set_transform(car_tf)
+            # the visible paint area changes with the angle, so let exposure
+            # re-settle instead of keeping a frame from the transition
+            serial = wait_frame(grabber, serial)
+            serial = wait_frame(grabber, serial)
+            if grabber.image is None:
+                continue
+            frame = grabber.image
+            raw = bytes(frame.raw_data)
+            if len(raw) < frame.width * frame.height * 4:
+                continue
+            photo = Image.frombytes("RGBA", (frame.width, frame.height), raw).convert("RGB")
+            if not stills_only:
+                (out_dir / f"{index:02d}.png").write_bytes(png_bytes(photo))
+            if index == 0:
+                (RAW_STILLS / f"{blueprint_id}.png").write_bytes(png_bytes(photo))
+            boxes.append(list(projected_obb(bb, view, car_tf, width, height) or []))
+            written += 1
+    finally:
+        camera.stop()
+        camera.destroy()
+        vehicle.destroy()
+
+    if boxes:
+        xs0 = [b[0] for b in boxes if b]
+        ys0 = [b[1] for b in boxes if b]
+        xs1 = [b[2] for b in boxes if b]
+        ys1 = [b[3] for b in boxes if b]
+        framing[blueprint_id] = {
+            "distance_m": round(distance, 3),
+            "camera_local": [round(local.x, 3), round(local.y, 3), round(local.z, 3)],
+            "yaw_deg": round(yaw, 2),
+            "pitch_deg": round(pitch, 2),
+            "fov": FOV,
+            "width": width,
+            "height": height,
+            "envelope_px": [round(min(xs0), 2), round(min(ys0), 2),
+                            round(max(xs1), 2), round(max(ys1), 2)],
+            "frames": boxes,
+        }
     return written
 
 
@@ -198,6 +358,10 @@ def main(argv=None) -> int:
     parser.add_argument("--width", type=int, default=288)
     parser.add_argument("--height", type=int, default=162)
     parser.add_argument("--vehicles", nargs="*", default=None)
+    parser.add_argument("--framing-out", default=None,
+                        help="write framing.json here instead of beside the raw art")
+    parser.add_argument("--stills-only", action="store_true",
+                        help="write only the raw stills; leave the spin frames alone")
     args = parser.parse_args(argv)
 
     client = carla.Client(args.host, args.port)
@@ -215,8 +379,8 @@ def main(argv=None) -> int:
 
     previous = world.get_weather()
     shoot = carla.WeatherParameters()
-    # brighter and cleaner than the first pass: the background is cut out anyway,
-    # so the body can take real sunlight (that is what killed the saturation)
+    # overcast-but-sunlit: enough directional light to shape the body, enough
+    # cloud to keep white paint off the highlight shoulder
     shoot.sun_altitude_angle = 26.0
     shoot.sun_azimuth_angle = 130.0
     shoot.cloudiness = 55.0
@@ -232,6 +396,7 @@ def main(argv=None) -> int:
     time.sleep(0.8)
 
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
+    RAW_SPIN.mkdir(parents=True, exist_ok=True)
     spawn_points = world.get_map().get_spawn_points()
     if not spawn_points:
         print("no spawn points", file=sys.stderr)
@@ -239,23 +404,30 @@ def main(argv=None) -> int:
     spot = spawn_points[len(spawn_points) // 2]
 
     vehicles = args.vehicles or DEFAULT_VEHICLES
+    framing: dict = {}
     total = 0
     for blueprint_id in vehicles:
         count = render_vehicle(world, blueprint_id, spot, args.frames,
-                               (args.width, args.height))
+                               (args.width, args.height), framing,
+                               stills_only=args.stills_only)
         total += count
-        print(f"  {blueprint_id}: {count} frames")
+        info = framing.get(blueprint_id)
+        if info:
+            env = info["envelope_px"]
+            print(f"  {blueprint_id}: {count} frames, d={info['distance_m']:.2f} m, "
+                  f"envelope x[{env[0]:.0f},{env[2]:.0f}] y[{env[1]:.0f},{env[3]:.0f}]")
+        else:
+            print(f"  {blueprint_id}: {count} frames")
 
     world.set_weather(previous)
-    print(f"{total} frames into {OUT_ROOT}")
+
+    target = Path(args.framing_out) if args.framing_out else FRAMING_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(framing, indent=2, sort_keys=True), encoding="utf-8")
+    print(f"{total} frames into {RAW_SPIN}")
+    print(f"framing written to {target}")
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-
-
-
-
