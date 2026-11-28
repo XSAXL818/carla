@@ -12,6 +12,23 @@
 
 发行版（cooked + shipping）能去掉编辑器开销和运行时着色器编译，但**地图几何/材质/物理的负载不会消失**。要准确回答"发行版还卡不卡"，只能真打一个包测。
 
+## ⚠️ 重要更正：技能文档里的脚本路径不适用
+
+`Skills/ue58/package-carla-ue58/SKILL.md` 里的 `bash scripts/package.sh build`、`bash scripts/build.sh configure`、`bash scripts/package.sh scope|inspect` **在本仓库不存在**——它们属于 `Util/BuildTools`（UE4 时代的 Makefile 体系），而这棵树里**没有 `Util/BuildTools`**（已实测确认）。技能文档自己也写明了这一点：
+
+> There is no Makefile and no Util/BuildTools in this tree, so every UE4 `make` recipe is invalid here.
+
+**本仓库只能用 CMake 目标**：
+
+```powershell
+cmake --build Build --target package              # = package-shipping
+cmake --build Build --target package-development
+cmake --build Build --target package-debug
+cmake --build Build --target package-test
+```
+
+对应的 `inspect` / `scope` 检查也要自己用文件系统手段做（比对 pak/ucas/utoc 时间戳、检查 `Config/PostProcess` 是否 stage），没有现成脚本可调。
+
 ## 已核实的事实
 
 | 项 | 值 |
