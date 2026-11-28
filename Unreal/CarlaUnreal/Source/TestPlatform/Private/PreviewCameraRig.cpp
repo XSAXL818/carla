@@ -76,15 +76,18 @@ void FPreviewCameraRig::SnapToPreview()
 
 void FPreviewCameraRig::AddUserPan(const FVector2D& ScreenDelta)
 {
-	// "grab the map" semantics: the content follows the cursor, so dragging right
-	// moves the camera left (and dragging down moves the camera up).
+	// "grab the map" semantics on both axes: the content follows the cursor, so
+	// dragging right moves the camera left and dragging down moves the camera
+	// up (ScreenDelta is in screen space, Y growing downwards, so the vertical
+	// term is ScreenUp * +Y; it used to be * -Y, which moved the camera down on
+	// a downward drag and made the map slide against the cursor).
 	// Scale with altitude so a drag feels the same whether we are high or low.
 	const float Scale = FMath::Max(100.0f, PreviewLocation.Z) * 0.0016f;
 	const FRotationMatrix Basis(PreviewRotation);
 	const FVector ScreenRight = Basis.GetUnitAxis(EAxis::Y);
 	const FVector ScreenUp = Basis.GetUnitAxis(EAxis::Z);
 	const FVector Delta =
-		-ScreenRight * (ScreenDelta.X * Scale) + ScreenUp * (-ScreenDelta.Y * Scale);
+		-ScreenRight * (ScreenDelta.X * Scale) + ScreenUp * (ScreenDelta.Y * Scale);
 	UserPan += FVector2D(Delta.X, Delta.Y);
 	UserPan.X = FMath::Clamp(UserPan.X, -60000.0f, 60000.0f);
 	UserPan.Y = FMath::Clamp(UserPan.Y, -60000.0f, 60000.0f);

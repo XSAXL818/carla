@@ -1,0 +1,5 @@
+route-loop.png               magenta px     6349  ( 0.441 % of frame)  expected thousands   PASS
+route-cross.png              magenta px     9969  ( 0.692 % of frame)  expected thousands   PASS
+route-on.png                 magenta px     9944  ( 0.691 % of frame)  expected thousands   PASS
+route-off.png                magenta px        0  ( 0.000 % of frame)  expected near zero   PASS
+route-on-again.png           magenta px    10008  ( 0.695 % of frame)  expected thousands   PASS

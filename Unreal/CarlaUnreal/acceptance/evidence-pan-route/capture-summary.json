@@ -1,0 +1,34 @@
+{
+ "loop": {
+  "points": 263,
+  "plan": {
+   "points": 263,
+   "length_m": 541.8,
+   "preset_waypoints": 24,
+   "unresolved_waypoints": 0,
+   "hops": 23,
+   "walked": 12,
+   "traced": 11,
+   "failed": 0
+  },
+  "screenshot": "route-loop.png",
+  "visible": true,
+  "draw_error": null
+ },
+ "cross": {
+  "points": 407,
+  "plan": {
+   "points": 407,
+   "length_m": 842.3,
+   "preset_waypoints": 48,
+   "unresolved_waypoints": 0,
+   "hops": 47,
+   "walked": 24,
+   "traced": 23,
+   "failed": 0
+  },
+  "screenshot": "route-cross.png",
+  "visible": true,
+  "draw_error": null
+ }
+}

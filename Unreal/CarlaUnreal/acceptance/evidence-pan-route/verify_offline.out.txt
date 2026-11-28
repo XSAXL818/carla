@@ -1,0 +1,41 @@
+==============================================================================
+Fix 1 - AddUserPan drag directions
+==============================================================================
+vertical term sign as written in PreviewCameraRig.cpp: +1
+  expected for 'content follows the cursor': +1  -> PASS
+
+camera basis at pitch -89.5 / yaw 0 (world XY components):
+  ScreenRight (EAxis::Y) = (-0.0000, +1.0000)
+  ScreenUp    (EAxis::Z) = (+1.0000, +0.0000)
+
+drag         cursor delta       camera moves   content moves  verdict
+drag right   (100.0, 0.0)       left           right          PASS
+drag left    (-100.0, 0.0)      right          left           PASS
+drag down    (0.0, 100.0)       up             down           PASS
+drag up      (0.0, -100.0)      down           up             PASS
+
+  horizontal untouched: the X term is still -ScreenRight*X*Scale
+  overall: PASS
+
+==============================================================================
+Fix 2 - drawn width at the two camera distances the panel uses
+==============================================================================
+ROUTE_LINE_PIXELS      = 8.0
+ROUTE_VIEWPORT_W_PX    = 1280.0
+ROUTE_MIN_THICKNESS_M  = 0.3
+ROUTE_MAX_THICKNESS_M  = 30.0
+ROUTE_LIFT_M           = 1.5
+ROUTE_COLOR_RGB        = (255, 40, 210)
+ROUTE_DRAW_LIFE_S      = 3.0
+ROUTE_DRAW_EVERY_S     = 1.0
+
+camera                           dist   thickness   apparent  old 0.25 m
+overview (Town10HD 710 m)       710.5       8.86m      7.98px       0.23px PASS
+overview zoomed out x3         2131.5      26.62m      7.99px       0.08px PASS
+chase                            21.6       0.30m      8.88px       7.40px PASS
+
+  no camera at all -> fallback 8.9 m = 8.02 px at overview
+  units: camera and route points are both CARLA metres (geom::Location); no x100 in the formula -> consistent
+  overall: PASS
+
+RESULT drag=PASS thickness=PASS

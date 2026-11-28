@@ -36,8 +36,69 @@ _STOPPED = {"stopped", "finished", "error", "created"}
 
 # Route overlay: drawn as one line per segment (this CARLA build's DebugHelper
 # has no draw_polyline), refreshed long before its lifetime runs out.
-ROUTE_DRAW_LIFE_S = 5.0
-ROUTE_DRAW_EVERY_S = 2.0
+#
+# The line has to be unmistakable from the map-overview camera (several hundred
+# metres up, pitch -89.5 deg) *and* from the chase camera, over asphalt that
+# already carries white and yellow paint.
+#
+# The decisive fact is that the thickness below is a **world-space width**, not
+# a pixel width: FDebugShapeDrawer -> ULineBatchComponent::DrawLine ->
+# FBatchedElements::AddLine, whose non-zero-thickness path builds a quad from
+# the line's own geometry (`bScreenSpace` is never set from this path). So the
+# apparent width on screen is proportional to 1/distance, and one constant
+# cannot serve both cameras:
+#
+#   distance   0.25 m (old)   1.0 m (a constant I first tried)   8.5 m
+#   21.6 m         7.4 px             29.6 px                  252 px    (chase)
+#   676 m          0.24 px             0.95 px                    8.0 px (overview)
+#
+# (676 m is the measured overview height of a live Town10HD session, from
+# /sessions/current cameras.preview.z; the map's own OpenDRIVE geometry spans
+# 323 m, and the camera sits at max(60, span*2.2).)
+#
+# The old 0.25 m was 0.24 px from the overview -- sub-pixel, i.e. the line
+# really was drawn and really was invisible, which is exactly what the report
+# describes. A constant thick enough for the overview is a ~250 px smear in
+# chase view. Hence ROUTE_LINE_PIXELS: the thickness is recomputed per segment
+# from that segment's distance to the camera, so the line keeps a constant
+# apparent width in both views.
+#
+# ROUTE_LINE_PIXELS is the target width in a 1280 px viewport. The rig fixes the
+# camera FOV at 90 deg horizontal (TestPlatformModule::EnsureCamera), and at
+# 90 deg the focal length is W/2 px, so a width P px at distance d is
+# thickness = 2*P*d/W in world units. 8 px is roughly a lane marking's width
+# on screen -- unmistakable without swallowing the road.
+ROUTE_LINE_PIXELS = 8.0
+ROUTE_VIEWPORT_W_PX = 1280.0
+# Clamps: never thinner than a visible ribbon when the camera is on top of the
+# line, never an absurd slab when the user has zoomed far out. The upper bound
+# has to cover the zoom limit, not just the default pose: AddUserZoom clamps
+# UserZoom to 3.0, so the overview can sit 3x higher than max(60, span*2.2),
+# which for Town10HD is 2131 m and needs ~27 m of world width for 8 px. The cap
+# only ever binds at that distance, where 27 m is still 8 px on screen, so it
+# does not smear the chase view (0.25 m at 20 m, nowhere near the cap).
+ROUTE_MIN_THICKNESS_M = 0.30
+ROUTE_MAX_THICKNESS_M = 30.0
+# Used only if the camera pose cannot be read at all; sized for the Town10HD
+# overview (676 m in the measured session), so the line is still ~8 px there.
+ROUTE_FALLBACK_THICKNESS_M = 8.5
+# FDebugShapeDrawer draws with SDPG_World, so a line laid on the road surface is
+# depth-tested away by the road mesh and by the ego. Lifting it clears both.
+ROUTE_LIFT_M = 1.5
+# Magenta, picked against the scene rather than for taste: the asphalt is grey,
+# the road paint is white and yellow (which the old orange (255, 180, 84) sat
+# right next to), and the panel's accent is teal (0.133, 0.827, 0.651). Magenta
+# is far from all four.
+ROUTE_COLOR_RGB = (255, 40, 210)
+# The refresh is what keeps the line on screen; the lifetime only has to outlast
+# a stalled tick. It is kept to a few times the refresh interval on purpose:
+# every refresh adds a fresh copy of all ~260 segments to the world's line
+# batcher and they only leave it when they expire, so a long lifetime would keep
+# ~10 overlapping copies alive for no visual gain. 3 s survives two missed
+# refreshes, including the 0.5 Hz degraded preview (refresh becomes 2 s there,
+# because `int(_target_hz * ROUTE_DRAW_EVERY_S)` floors to 0 and is clamped to 1).
+ROUTE_DRAW_LIFE_S = 3.0
+ROUTE_DRAW_EVERY_S = 1.0
 # "Home" radius for the stall detector: the agent stops a few metres short of
 # the destination waypoint, so a stop inside this radius is an arrival.
 ARRIVAL_RADIUS_M = 12.0
@@ -279,6 +340,10 @@ class Session:
         self._destination = None
         self._arrived_reported = False
         self._route_draw_error: str | None = None
+        # Set when the drawn line no longer matches what should be on screen (a
+        # preset switch, or the route hidden); the tick loop does the actual
+        # flush, because it owns the simulator connection.
+        self._route_clear_pending = False
         self._traffic_report: dict = {}
         self.show_route = bool(config.get("run", {}).get("show_route", True))
         self._route_points: list = []
@@ -1268,6 +1333,7 @@ class Session:
             self._arrived_reported = False
             self._destination = None
             self._route_draw_error = None
+            self._route_clear_pending = False
             self._stop_evt.clear()
             self._target_hz = PREVIEW_HZ
             self.state = "preview"
@@ -1309,9 +1375,72 @@ class Session:
         a 498 m preset -- and the car, planning on its own, drove somewhere else
         (20 % of the drive was within 3 m of the line). It now paints the plan,
         so what is drawn and what is driven are the same points.
+
+        Only ever the selected plan: there is one ``_plan`` per session, rebuilt
+        from the one selected preset, and the tick loop draws this list and
+        nothing else, so switching presets replaces the line instead of adding a
+        second one. The points are lifted by ``ROUTE_LIFT_M`` for drawing only
+        (see the constants above); the plan itself keeps the road-surface z, so
+        the ego still follows the lane and not a line floating above it.
         """
-        self._route_points = [waypoint.transform.location for waypoint, _opt in self._plan]
-        self._route_color = _carla().Color(255, 180, 84)
+        carla = _carla()
+        self._route_points = [
+            carla.Location(
+                x=waypoint.transform.location.x,
+                y=waypoint.transform.location.y,
+                z=waypoint.transform.location.z + ROUTE_LIFT_M,
+            )
+            for waypoint, _opt in self._plan
+        ]
+        self._route_color = carla.Color(*ROUTE_COLOR_RGB)
+
+    def _route_camera_position(self):
+        """Where the view is, in metres, for the overlay's width calculation.
+
+        Measured against this build rather than assumed: ``get_spectator()``
+        returns the spectator *actor* the server registered, and in this editor
+        `-game` build it reports ``Transform(0,0,0)`` with an empty attribute
+        map while the camera the panel actually renders through sits hundreds of
+        metres up (``/sessions/current`` ``cameras.preview`` had z = 67618 cm
+        for a pose the spectator claimed was the origin). Using it would have
+        under-measured the distance to the ego by ~4.5x and drawn the line
+        sub-pixel again -- the exact bug this change exists to fix.
+
+        So use the pose the backend itself computed and the panel applies:
+        ``preview_camera`` while the panel owns the view, ``follow_camera()``
+        once the run has an ego. Both are already in centimetres (the panel's
+        unit), hence the conversion here.
+        """
+        try:
+            if self.state == "running":
+                pose = self.follow_camera()
+            else:
+                pose = self.preview_camera
+            if not pose:
+                return None
+            return _carla().Location(
+                x=pose["x"] / 100.0, y=pose["y"] / 100.0, z=pose["z"] / 100.0)
+        except Exception:  # noqa: BLE001  (a width hint must never break the loop)
+            return None
+
+    def _route_thickness(self, camera, begin, end) -> float:
+        """World-space thickness giving ROUTE_LINE_PIXELS for one segment.
+
+        The drawn thickness is a world-space width, so the apparent width falls
+        off as 1/distance; this converts the other way. At FOV 90 deg the focal
+        length is half the viewport width in pixels, so a width of P px at
+        distance d needs 2*P*d/W world units. Measured per segment rather than
+        once per polyline because the two ends of a long segment can differ by
+        hundreds of metres from the camera, and one value would look uneven.
+        """
+        if camera is None:
+            return ROUTE_FALLBACK_THICKNESS_M
+        dx = (begin.x + end.x) * 0.5 - camera.x
+        dy = (begin.y + end.y) * 0.5 - camera.y
+        dz = (begin.z + end.z) * 0.5 - camera.z
+        distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+        thickness = 2.0 * ROUTE_LINE_PIXELS * distance / ROUTE_VIEWPORT_W_PX
+        return min(ROUTE_MAX_THICKNESS_M, max(ROUTE_MIN_THICKNESS_M, thickness))
 
     def set_algorithm(self, algo_id: str | None, params: dict | None) -> dict:
         """Replace the algorithm and its parameter block on a live session.
@@ -1350,9 +1479,14 @@ class Session:
             if self.map is not None:
                 self._plan = self._build_plan()
                 self._cache_route_points()
+                # The previous preset's line is still on screen; ask the tick
+                # loop to wipe it so only the newly selected route is visible.
+                self._route_clear_pending = True
         if visible is not None:
             self.show_route = bool(visible)
             self.config.setdefault("run", {})["show_route"] = self.show_route
+            if not self.show_route:
+                self._route_clear_pending = True
         return self.status()
 
     def start(self) -> dict:
@@ -1634,14 +1768,35 @@ class Session:
                 # This CARLA build's DebugHelper has draw_line but no
                 # draw_polyline, and the old call raised AttributeError into a
                 # bare `except: pass` -- the route was never drawn at all.
+                #
+                # Only the selected plan is in `_route_points` (one list, rebuilt
+                # by _cache_route_points from the one selected preset), so there
+                # is no second route to draw and none is drawn. A preset switch
+                # or a hide sets `_route_clear_pending`, which flushes the old
+                # line here -- on the tick thread, the only thread allowed to
+                # talk to the simulator -- instead of letting it linger until
+                # its lifetime runs out next to the new one.
+                bForceRouteDraw = False
+                if self._route_clear_pending:
+                    try:
+                        self.world.debug.clear_debug_shape()
+                        self._route_clear_pending = False
+                        # repaint on this same tick, so a preset switch never
+                        # leaves the screen empty for a refresh interval
+                        bForceRouteDraw = True
+                    except Exception as exc:  # noqa: BLE001
+                        if self._route_draw_error is None:
+                            self._route_draw_error = str(exc)
                 if (self.show_route and len(self._route_points) >= 2
                         and self._route_color is not None
-                        and self.tick % max(1, int(self._target_hz * ROUTE_DRAW_EVERY_S)) == 0):
+                        and (bForceRouteDraw
+                             or self.tick % max(1, int(self._target_hz * ROUTE_DRAW_EVERY_S)) == 0)):
                     try:
+                        camera = self._route_camera_position()
                         for begin, end in zip(self._route_points, self._route_points[1:]):
                             self.world.debug.draw_line(
-                                begin, end, 0.25, self._route_color,
-                                ROUTE_DRAW_LIFE_S, True)
+                                begin, end, self._route_thickness(camera, begin, end),
+                                self._route_color, ROUTE_DRAW_LIFE_S, True)
                     except Exception as exc:  # noqa: BLE001
                         if self._route_draw_error is None:
                             self._route_draw_error = str(exc)

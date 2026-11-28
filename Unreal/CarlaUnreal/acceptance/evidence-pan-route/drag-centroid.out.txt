@@ -1,0 +1,16 @@
+PrintWindow ok=1 size=1600x900 mean_luma=84.2 frac_near_black=0.001 -> .\cent-down-before.png
+PrintWindow ok=1 size=1600x900 mean_luma=83.3 frac_near_black=0.001 -> .\cent-down-after.png
+down   overlay not visible in after (n=1250/0) -- skip
+PrintWindow ok=1 size=1600x900 mean_luma=84.2 frac_near_black=0.001 -> .\cent-up-before.png
+PrintWindow ok=1 size=1600x900 mean_luma=84.6 frac_near_black=0.001 -> .\cent-up-after.png
+up     drag   +0, -60 -> centroid moved dx=  -13.1 dy=  -37.2  (px counts 1249->3571)  PASS
+PrintWindow ok=1 size=1600x900 mean_luma=84.1 frac_near_black=0.001 -> .\cent-right-before.png
+PrintWindow ok=1 size=1600x900 mean_luma=84.5 frac_near_black=0.001 -> .\cent-right-after.png
+right  drag  +60,  +0 -> centroid moved dx= +106.1 dy=   +0.1  (px counts 1255->1259)  PASS
+PrintWindow ok=1 size=1600x900 mean_luma=84.3 frac_near_black=0.001 -> .\cent-left-before.png
+PrintWindow ok=1 size=1600x900 mean_luma=84.1 frac_near_black=0.001 -> .\cent-left-after.png
+left   drag  -60,  +0 -> centroid moved dx=  -76.7 dy=   -0.0  (px counts 1253->1251)  PASS
+
+dy: 1/1 correct
+dx: 2/2 correct
+vertical axis (the fixed one): PASS
