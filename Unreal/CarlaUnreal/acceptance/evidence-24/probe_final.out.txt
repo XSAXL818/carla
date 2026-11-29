@@ -1,0 +1,66 @@
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+WARNING: synchronous mode and substepping are enabled but the values for the simulation are not valid. The values should fulfil fixed_delta_seconds <= max_substep_delta_time * max_substeps. Be very careful about that, the time deltas are not guaranteed. 
+WARNING: World::ApplySettings: After 30  attemps, the settings were not correctly set. Please check that everything is consistent. 
+WARNING: synchronous mode and substepping are enabled but the values for the simulation are not valid. The values should fulfil fixed_delta_seconds <= max_substep_delta_time * max_substeps. Be very careful about that, the time deltas are not guaranteed. 
+WARNING: synchronous mode and substepping are enabled but the values for the simulation are not valid. The values should fulfil fixed_delta_seconds <= max_substep_delta_time * max_substeps. Be very careful about that, the time deltas are not guaranteed. 
+
+===== 20.0 Hz  session 20261130-041355-918b29 =====
+  preview 200 3.25s | start 200 0.22s | fixed_delta reported after start: 0.05
+  8 s dwell: frames +89 (11.12 Hz), sim_time +4.450s, sync_mode=False, sync_lost=False, reasserts=1
+  out: [session 20261130-041355-918b29] 模拟器不再处于同步模式（fixed_delta_seconds 为空）：仿真继续运行，指标按最后已知步长 0.0333 s 计时
+  out: [session 20261130-041355-918b29] 交通管理器：4 辆车已交给 TM 自动驾驶，TM 同步模式开启
+  stderr added during this run:
+    WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+    WARNING: Client API version     = 1.0 
+    WARNING: Simulator API version  = 1.0-2e7637280-dirty
+
+===== 1.0 Hz  session 20261130-041407-bc396b =====
+  preview 200 1.44s | start 200 8.36s | fixed_delta reported after start: 1.0
+  8 s dwell: frames +8 (1.00 Hz), sim_time +8.000s, sync_mode=False, sync_lost=False, reasserts=1
+  out: [session 20261130-041407-bc396b] 模拟器不再处于同步模式（fixed_delta_seconds 为空）：仿真继续运行，指标按最后已知步长 0.0333 s 计时
+  out: [session 20261130-041407-bc396b] 交通管理器：4 辆车已交给 TM 自动驾驶，TM 同步模式开启
+  stderr added during this run:
+    WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+    WARNING: Client API version     = 1.0 
+    WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+    WARNING: World::ApplySettings: After 30  attemps, the settings were not correctly set. Please check that everything is consistent. 
+    WARNING: World::ApplySettings: After 30  attemps, the settings were not correctly set. Please check that everything is consistent.
+
+===== 5.0 Hz  session 20261130-041426-d99f9b =====
+  preview 200 1.56s | start 200 1.60s | fixed_delta reported after start: 0.2
+  8 s dwell: frames +41 (5.12 Hz), sim_time +8.200s, sync_mode=False, sync_lost=False, reasserts=1
+  out: [session 20261130-041426-d99f9b] 模拟器不再处于同步模式（fixed_delta_seconds 为空）：仿真继续运行，指标按最后已知步长 0.0333 s 计时
+  out: [session 20261130-041426-d99f9b] 交通管理器：4 辆车已交给 TM 自动驾驶，TM 同步模式开启
+  stderr added during this run:
+    WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+    WARNING: Client API version     = 1.0 
+    WARNING: Simulator API version  = 1.0-2e7637280-dirty
+
+===== 100.0 Hz  session 20261130-041438-f42bfd =====
+  preview 200 1.17s | start 200 0.75s | fixed_delta reported after start: 0.01
+  8 s dwell: frames +4 (0.50 Hz), sim_time +0.040s, sync_mode=False, sync_lost=False, reasserts=1
+  out: [session 20261130-041438-f42bfd] 模拟器不再处于同步模式（fixed_delta_seconds 为空）：仿真继续运行，指标按最后已知步长 0.0333 s 计时
+  out: [session 20261130-041438-f42bfd] 交通管理器：4 辆车已交给 TM 自动驾驶，TM 同步模式开启
+  stderr added during this run:
+    WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+    WARNING: Client API version     = 1.0 
+    WARNING: Simulator API version  = 1.0-2e7637280-dirty
+
+===== B) custom weather with params =====
+  POST weather custom {cloudiness:87.5, sun_altitude_angle:-30} -> 200
+  readback: cloudiness=87.5 sun_altitude_angle=-30.0
+
+===== C) pre-fix mechanism (substep fields untouched) =====
+  delta=1.0: left dt=0.00875 steps=4 -> needed steps = 114.3 vs allowed 4
+  delta=0.2: left dt=0.00875 steps=4 -> needed steps = 22.9 vs allowed 4
+  delta=0.05: left dt=0.00875 steps=4 -> needed steps = 5.7 vs allowed 4
+  stderr during the pre-fix-style applies:
+    (nothing)
+
+===== D) engine per-tick cost in sync mode =====
+  delta=0.05 dt=0.0105 steps=5: 15.5 ms/tick over 10 ticks; snapshot frame=23313
+  delta=0.01 dt=0.0105 steps=1: 15.5 ms/tick over 10 ticks; snapshot frame=23326
+
+world left async; done

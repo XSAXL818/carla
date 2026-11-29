@@ -1,0 +1,37 @@
+A) POST /sessions with weather.custom={"cloudines":0.5} (no world yet) -> id=20261130-041903-6b7dcd state=created
+
+A) POST /sessions/20261130-041903-6b7dcd/preview
+{"detail":"weather.custom 含未知字段：cloudines；可用字段：cloudiness、dust_storm、fog_density、fog_distance、fog_falloff、mie_scattering_scale、precipitation、precipitation_deposits、rayleigh_scattering_scale、scattering_intensity、sun_altitude_angle、sun_azimuth_angle、wetness、wind_intensity"}
+HTTP 400
+
+A) state after: error
+
+B) session 20261130-041904-3087d7 preview (world already loaded) in 1.61 s, last line: HTTP 200
+
+B) [panel-shaped: custom, no custom block] body={"preset":"custom"}
+{"id":"20261130-041904-3087d7","state":"preview","error":null,"map":"Town10HD","tick":2,"sim_time":0.067,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":26…
+HTTP 200
+
+B) [custom {}] body={"preset":"custom","custom":{}}
+{"id":"20261130-041904-3087d7","state":"preview","error":null,"map":"Town10HD","tick":4,"sim_time":0.133,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":26…
+HTTP 200
+
+B) [unknown field cloudines] body={"preset":"custom","custom":{"cloudines":0.5}}
+{"detail":"weather.custom 含未知字段：cloudines；可用字段：cloudiness、dust_storm、fog_density、fog_distance、fog_falloff、mie_scattering_scale、precipitation、precipitation_deposits、rayleigh_scattering_scale、scattering_intensity、sun_altitude_angle、sun_azimuth_angle、wetness、wind_intensity"}
+HTTP 400
+
+B) [non-numeric cloudiness] body={"preset":"custom","custom":{"cloudiness":"abc"}}
+{"detail":"weather.custom.cloudiness 必须是数字，收到 'abc'"}
+HTTP 400
+
+B) [out-of-range cloudiness 500] body={"preset":"custom","custom":{"cloudiness":500}}
+{"id":"20261130-041904-3087d7","state":"preview","error":null,"map":"Town10HD","tick":5,"sim_time":0.167,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":26…
+HTTP 200
+
+B) [unknown preset Bogus] body={"preset":"Bogus"}
+{"detail":"未知天气预设 Bogus"}
+HTTP 400
+
+B) [control ClearNoon] body={"preset":"ClearNoon"}
+{"id":"20261130-041904-3087d7","state":"preview","error":null,"map":"Town10HD","tick":5,"sim_time":0.167,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":26…
+HTTP 200

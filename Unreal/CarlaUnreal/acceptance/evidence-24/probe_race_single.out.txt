@@ -1,0 +1,8 @@
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+preset 'loop' 24 waypoints, roads 12, length 403.8 m
+server version: 1.0-2e7637280-dirty
+iter 0: load_world 31.57s | immediately after get_map(): roads_in_map=200 waypoints_ok=24/24 (sample 0.000s)
+        all waypoints resolvable after 0.0 (roads=200, ok=24/24)
+done

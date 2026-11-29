@@ -1,0 +1,125 @@
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+==============================================================================
+PART 1 — first entry with weather preset 'custom' and no custom params
+==============================================================================
+  POST /sessions  -> 200  (0.02s)
+    {"id":"20261130-040729-730e05","state":"created","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir"
+  session id: 20261130-040729-730e05
+  POST /sessions/20261130-040729-730e05/preview  -> 200  (1.32s)
+    {"id":"20261130-040729-730e05","state":"preview","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":null,"y":null,"z":null,"yaw":null,"plan_yaw":-161.68,"plan_first_waypoint":{"
+  preview elapsed: 1.32s
+  GET /sessions/20261130-040729-730e05/plan.json  -> 200  (0.04s)
+    {"session_id":"20261130-040729-730e05","stats":{"hops":23,"walked":12,"traced":11,"failed":0,"map_ready":true,"points":263,"length_m":541.8,"unresolved_waypoints":0},"points":[{"x":-72.2,"y":132.09,"z":0.0,"yaw":-165.76,"road_id":5,"section_id":0,"lane_id":-1,"s":1.0,"lane_type":"Driving","is_junction":false,"option":"RoadOption.LANEFOLLOW"},{"x":-74.05,"y":131.57,"z":0.0,"yaw":-163.04,"road_id":5,"section_id":0,"lane_id":-1,"s":3.0,"lane_type":"Driving","is_junction":false,"option":"RoadOption.LANEFOLLOW"},{"x":-75.87,"y":130.97,"z":0.0,"yaw":-160.31,"road_id":5,"section_id":0,"lane_id":-1,"s
+  plan stats: {"hops": 23, "walked": 12, "traced": 11, "failed": 0, "map_ready": true, "points": 263, "length_m": 541.8, "unresolved_waypoints": 0}
+  GET /sessions/20261130-040729-730e05/events.json  -> 200  (0.02s)
+    {"events":[{"t":0.0,"kind":"map_ready","detail":"地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 24/24 可解析，拓扑 200"},{"t":0.0,"kind":"route_plan","detail":"路线计划：23 段（沿车道 12，跨路 11，失败 0），263 点，541.8 m，预设航点 24 个"},{"t":0.0,"kind":"traffic_spawn","detail":"背景车：请求 4，生成 4，候选点 155，蓝图 18，间距跳过 10，失败 0"}],"count":3}
+  events: {"events": [{"t": 0.0, "kind": "map_ready", "detail": "地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 24/24 可解析，拓扑 200"}, {"t": 0.0, "kind": "route_plan", "detail": "路线计划：23 段（沿车道 12，跨路 11，失败 0），263 点，541.8 m，预设航点 24 个"}, {"t": 0.0, "kind": "traffic_spawn", "detail": "背景车：请求 4，生成 4，候选点 155，蓝图 18，间距跳过 10，失败 0"}], "count": 3}
+  world weather after 'custom' with no params: {"cloudiness": 5.0, "sun_altitude_angle": 45.0, "sun_azimuth_angle": -1.0, "precipitation": 0.0, "precipitation_deposits": 0.0, "wetness": 0.0, "fog_density": 2.0, "fog_distance": 0.75, "wind_intensity": 10.0, "dust_storm": 0.0}
+  equals ClearNoon (cloudiness 5, sun_alt 45, fog 2, wind 10, rest 0): True
+
+==============================================================================
+PART 2 — weather validation over HTTP
+==============================================================================
+-- custom, no custom key (panel click shape): {"preset": "custom"}
+  POST /sessions/20261130-040729-730e05/weather  -> 200  (0.01s)
+    {"id":"20261130-040729-730e05","state":"preview","error":null,"map":"Town10HD","tick":4,"sim_time":0.133,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.01,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_wayp
+-- custom, empty custom object: {"preset": "custom", "custom": {}}
+  POST /sessions/20261130-040729-730e05/weather  -> 200  (0.03s)
+    {"id":"20261130-040729-730e05","state":"preview","error":null,"map":"Town10HD","tick":5,"sim_time":0.133,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.01,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_wayp
+-- custom, unknown field: {"preset": "custom", "custom": {"cloudines": 0.5}}
+  POST /sessions/20261130-040729-730e05/weather  -> 400  (0.01s)
+    {"detail":"weather.custom 含未知字段：cloudines；可用字段：cloudiness、dust_storm、fog_density、fog_distance、fog_falloff、mie_scattering_scale、precipitation、precipitation_deposits、rayleigh_scattering_scale、scattering_intensity、sun_altitude_angle、sun_azimuth_angle、wetness、wind_intensity"}
+-- custom, non-numeric value: {"preset": "custom", "custom": {"cloudiness": "abc"}}
+  POST /sessions/20261130-040729-730e05/weather  -> 400  (0.02s)
+    {"detail":"weather.custom.cloudiness 必须是数字，收到 'abc'"}
+-- custom, out-of-range value (500%): {"preset": "custom", "custom": {"cloudiness": 500}}
+  POST /sessions/20261130-040729-730e05/weather  -> 200  (0.02s)
+    {"id":"20261130-040729-730e05","state":"preview","error":null,"map":"Town10HD","tick":6,"sim_time":0.2,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.01,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_waypoi
+-- custom, negative sun altitude (-500): {"preset": "custom", "custom": {"sun_altitude_angle": -500}}
+  POST /sessions/20261130-040729-730e05/weather  -> 200  (0.00s)
+    {"id":"20261130-040729-730e05","state":"preview","error":null,"map":"Town10HD","tick":6,"sim_time":0.2,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.01,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_waypoi
+-- unknown preset: {"preset": "Bogus"}
+  POST /sessions/20261130-040729-730e05/weather  -> 400  (0.02s)
+    {"detail":"未知天气预设 Bogus"}
+-- known preset (control): {"preset": "ClearNoon"}
+  POST /sessions/20261130-040729-730e05/weather  -> 200  (0.00s)
+    {"id":"20261130-040729-730e05","state":"preview","error":null,"map":"Town10HD","tick":6,"sim_time":0.2,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.01,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_waypoi
+-- custom, NaN (raw JSON literal): {"preset":"custom","custom":{"cloudiness":NaN}}
+  POST /sessions/20261130-040729-730e05/weather  -> 400  (0.01s)
+    {"detail":"weather.custom.cloudiness 必须是有限数值，收到 nan"}
+-- custom, 1e999 (parses to inf): {"preset":"custom","custom":{"cloudiness":1e999}}
+  POST /sessions/20261130-040729-730e05/weather  -> 400  (0.02s)
+    {"detail":"weather.custom.cloudiness 必须是有限数值，收到 inf"}
+-- weather readback after the rejects (should still be ClearNoon-ish): {"cloudiness": 5.0, "sun_altitude_angle": 45.0, "sun_azimuth_angle": -1.0, "precipitation": 0.0, "precipitation_deposits": 0.0, "wetness": 0.0, "fog_density": 2.0, "fog_distance": 0.75, "wind_intensity": 10.0, "dust_storm": 0.0}
+
+==============================================================================
+PART 3 — readiness gate on a route that can never resolve (bogus road id)
+==============================================================================
+  POST /sessions/20261130-040729-730e05/destroy  -> 200  (0.03s)
+    {"id":"20261130-040729-730e05","state":"stopped","error":null,"map":"Town10HD","tick":8,"sim_time":0.267,"traffic":0,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.01,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_wayp
+  POST /sessions  -> 200  (0.03s)
+    {"id":"20261130-040730-55340f","state":"created","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir"
+  session id: 20261130-040730-55340f
+  POST /sessions/20261130-040730-55340f/preview  -> 400  (30.57s)
+    {"detail":"路线计划为空：无法确定主车出生位姿"}
+  preview elapsed: 30.57s  (pre-gate behaviour was ~0.1 s for the same error)
+  GET /sessions/20261130-040730-55340f/events.json  -> 200  (0.00s)
+    {"events":[{"t":0.0,"kind":"map_ready_timeout","detail":"地图就绪检查：超时，等待上限 30 s，实际 30.20 s，尝试 149 次，航点 0/2 可解析，拓扑 200"},{"t":0.0,"kind":"route_plan","detail":"路线计划：0 段（沿车道 0，跨路 0，失败 1），0 点，0 m，预设航点 2 个"}],"count":2}
+  POST /sessions/20261130-040730-55340f/destroy  -> 200  (0.00s)
+    {"id":"20261130-040730-55340f","state":"error","error":"路线计划为空：无法确定主车出生位姿","map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":0,"preset_waypoints":2,"unresolved_waypoints":2,"hops":0,"walked":0,"traced":0,"failed":1},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":2,"output_dir":"C:\
+
+==============================================================================
+PART 4 — real runs at 5 Hz and 1 Hz (and 100 Hz) in synchronous mode
+==============================================================================
+-- 5.0 Hz  (fixed_delta_seconds=0.2)
+  POST /sessions  -> 200  (0.01s)
+    {"id":"20261130-040801-4ed6b8","state":"created","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir"
+  POST /sessions/20261130-040801-4ed6b8/preview  -> 200  (0.66s)
+    {"id":"20261130-040801-4ed6b8","state":"preview","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":null,"y":null,"z":null,"yaw":null,"plan_yaw":-161.68,"plan_first_waypoint":{"
+  POST /sessions/20261130-040801-4ed6b8/start  -> 200  (0.45s)
+    {"id":"20261130-040801-4ed6b8","state":"running","error":null,"map":"Town10HD","tick":3,"sim_time":0.233,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":-0.03,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_way
+    settings right after start: {"synchronous_mode": true, "fixed_delta_seconds": 0.2, "substepping": true, "max_substep_delta_time": 0.013125000000000001, "max_substeps": 16, "frame": 5213, "sim_time": 124.335, "actor_count": 29}
+    settings after 10.0s dwell: {"synchronous_mode": true, "fixed_delta_seconds": 0.2, "substepping": true, "max_substep_delta_time": 0.013125000000000001, "max_substeps": 16, "frame": 5262, "sim_time": 134.135, "actor_count": 29}
+    frames advanced: 49, sim_time advanced: 9.800s
+    fixed_delta(0.2) <= max_substep_delta_time(0.013125000000000001) * max_substeps(16) = 0.21000000000000002: True
+    max_substeps in CARLA's [1,16]: True
+  POST /sessions/20261130-040801-4ed6b8/stop  -> 200  (0.59s)
+    {"id":"20261130-040801-4ed6b8","state":"stopped","error":null,"map":"Town10HD","tick":57,"sim_time":11.233,"traffic":0,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":-0.03,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_w
+  POST /sessions/20261130-040801-4ed6b8/destroy  -> 200  (0.00s)
+    {"id":"20261130-040801-4ed6b8","state":"stopped","error":null,"map":"Town10HD","tick":57,"sim_time":11.233,"traffic":0,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":-0.03,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_w
+-- 1.0 Hz  (fixed_delta_seconds=1.0)
+  POST /sessions  -> 200  (0.00s)
+    {"id":"20261130-040814-e3ac62","state":"created","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir"
+  POST /sessions/20261130-040814-e3ac62/preview  -> 200  (1.40s)
+    {"id":"20261130-040814-e3ac62","state":"preview","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":null,"y":null,"z":null,"yaw":null,"plan_yaw":-161.68,"plan_first_waypoint":{"
+  POST /sessions/20261130-040814-e3ac62/start  -> 200  (9.44s)
+    {"id":"20261130-040814-e3ac62","state":"running","error":null,"map":"Town10HD","tick":3,"sim_time":3.0,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":1,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.03,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_waypoi
+    settings right after start: {"synchronous_mode": true, "fixed_delta_seconds": 1.0, "substepping": true, "max_substep_delta_time": 0.065625, "max_substeps": 16, "frame": 5365, "sim_time": 198.67, "actor_count": 30}
+    settings after 6.0s dwell: {"synchronous_mode": true, "fixed_delta_seconds": 1.0, "substepping": true, "max_substep_delta_time": 0.065625, "max_substeps": 16, "frame": 5371, "sim_time": 204.67, "actor_count": 30}
+    frames advanced: 6, sim_time advanced: 6.000s
+    fixed_delta(1.0) <= max_substep_delta_time(0.065625) * max_substeps(16) = 1.05: True
+    max_substeps in CARLA's [1,16]: True
+  POST /sessions/20261130-040814-e3ac62/stop  -> 200  (0.57s)
+    {"id":"20261130-040814-e3ac62","state":"stopped","error":null,"map":"Town10HD","tick":10,"sim_time":10.0,"traffic":0,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.03,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_wayp
+  POST /sessions/20261130-040814-e3ac62/destroy  -> 200  (0.00s)
+    {"id":"20261130-040814-e3ac62","state":"stopped","error":null,"map":"Town10HD","tick":10,"sim_time":10.0,"traffic":0,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.03,"yaw":-161.67,"plan_yaw":-161.68,"plan_first_wayp
+-- 100.0 Hz  (fixed_delta_seconds=0.01)
+  POST /sessions  -> 200  (0.00s)
+    {"id":"20261130-040832-a29670","state":"created","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir"
+  POST /sessions/20261130-040832-a29670/preview  -> 200  (1.13s)
+    {"id":"20261130-040832-a29670","state":"preview","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":null,"y":null,"z":null,"yaw":null,"plan_yaw":-161.68,"plan_first_waypoint":{"
+  POST /sessions/20261130-040832-a29670/start  -> 200  (1.37s)
+    {"id":"20261130-040832-a29670","state":"running","error":null,"map":"Town10HD","tick":5,"sim_time":0.05,"traffic":4,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.03,"yaw":-161.66,"plan_yaw":-161.68,"plan_first_waypo
+    settings right after start: {"synchronous_mode": true, "fixed_delta_seconds": 0.01, "substepping": true, "max_substep_delta_time": 0.0105, "max_substeps": 1, "frame": 5427, "sim_time": 208.562, "actor_count": 29}
+    settings after 4.0s dwell: {"synchronous_mode": true, "fixed_delta_seconds": 0.01, "substepping": true, "max_substep_delta_time": 0.0105, "max_substeps": 1, "frame": 5429, "sim_time": 208.582, "actor_count": 29}
+    frames advanced: 2, sim_time advanced: 0.020s
+    fixed_delta(0.01) <= max_substep_delta_time(0.0105) * max_substeps(1) = 0.0105: True
+    max_substeps in CARLA's [1,16]: True
+  POST /sessions/20261130-040832-a29670/stop  -> 200  (0.46s)
+    {"id":"20261130-040832-a29670","state":"stopped","error":null,"map":"Town10HD","tick":7,"sim_time":0.07,"traffic":0,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.03,"yaw":-161.66,"plan_yaw":-161.68,"plan_first_waypo
+  POST /sessions/20261130-040832-a29670/destroy  -> 200  (0.03s)
+    {"id":"20261130-040832-a29670","state":"stopped","error":null,"map":"Town10HD","tick":7,"sim_time":0.07,"traffic":0,"traffic_detail":{"requested":4,"spawn_points":155,"blueprints":18,"skipped_clearance":0,"skipped_gap":10,"attempted":4,"spawned":4,"failed":0,"reasons":[],"ego_clearance_m":25.0,"min_gap_m":25.0},"walkers":0,"route":{"visible":true,"points":263,"draw_error":null,"plan":{"points":263,"length_m":541.8,"preset_waypoints":24,"unresolved_waypoints":0,"hops":23,"walked":12,"traced":11,"failed":0},"spawn":{"x":-72.2,"y":132.09,"z":0.03,"yaw":-161.66,"plan_yaw":-161.68,"plan_first_waypo
+
+done

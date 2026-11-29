@@ -1,0 +1,6 @@
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+turns: load_world 42.15s | topology 200 roads | resolved 48/48 in 0.1 ms | unresolved 0
+cross: load_world 37.80s | topology 200 roads | resolved 48/48 in 0.1 ms | unresolved 0
+arterial: load_world 45.84s | topology 200 roads | resolved 32/32 in 0.1 ms | unresolved 0
