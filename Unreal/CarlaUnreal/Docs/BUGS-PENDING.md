@@ -223,3 +223,52 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 | 算法参数硬编码、`carla.basic` 无控件 | `133d2164e` |
 | 参数改动在预览后传不到运行 | `133d2164e` |
 | 车辆卡片图过曝 / 取景过小 / 椭圆遮罩裁车 | 见上方 B9 |
+
+---
+
+## B9 🔴 发行版找不到后端（打包设计疏漏）
+
+**现象**：运行 `Carla-1.0-Win64-Shipping` 后，面板弹出：
+```
+配置后端未运行（http://127.0.0.1:8765）
+无法启动后端：找不到 .../Carla-1.0-Win64-Shipping/CarlaUnreal/Source/TestPlatform/Platform/backend/run.py
+```
+
+**根因**（已核实）：
+1. 面板按 `FPaths::Combine(FPaths::ProjectDir(), "Source/TestPlatform/Platform/backend")` 找后端，但 **cook 不会带 Python 源码**，包里没有 `Source/` 目录
+2. 即使复制进去，Python 解释器路径硬编码为 `C:/SoftWare/MiniConda/envs/chat_carla/python.exe`（开发机路径），发行版用户机器上不一定存在
+
+**已验证**：面板代码确实编译进了 shipping exe（exe 内含 `TestPlatform` 字符串），所以不是"面板没打包"，是"后端没打包"。
+
+**建议修法**：
+1. 打包时把 `Platform/backend`（及 `data/`）stage 进包，例如 `DirectoriesToAlwaysStageAsNonUFS`
+2. Python 解释器改为可配置（ini 或命令行），发行版考虑捆绑 `python-embed` + 依赖
+
+**临时绕过**：从源码树跑 `run.py`，面板检测到 8765 有响应会自动接管。
+
+**影响面**：发行版无法独立运行面板；当前只能配合源码树使用。
+
+---
+
+## 结构重构决定（2026-11-29，暂缓）
+
+**问题**：后端（FastAPI + 工具 + 数据）放在 `Unreal/CarlaUnreal/Source/TestPlatform/Platform/`，与上游 CARLA fork 混在同一个 git 仓库。
+
+**三个具体问题**：
+1. 后端被当 UE 资产对待，但 cook 不带它、运行时又需要它——两头不靠
+2. 后端改动与上游 `ue58-dev` 更新混在一个仓库
+3. 打包路径依赖开发机（`DefaultPython` 硬编码 conda 路径）
+
+**建议的目标结构**：
+```
+CarlaUE5/
+├── carla/                      ← 上游 fork（尽量少改）
+│   └── Unreal/CarlaUnreal/Source/TestPlatform/   ← 只留 UE 侧 Slate 面板
+└── ADTestPlatform/             ← 新仓库：backend + tools + data + dist
+```
+
+**用户决定：暂不拆，先把功能做完。** 等要真正分发时再动，代价约 2–3 小时。
+
+**拆分前必须先解决**：
+- 后端依赖 UE 的 `PythonAPI/carla`（为了 `agents.navigation`），拆出后需要独立提供
+- 发行版 Python 解释器方案（捆绑 python-embed / 要求用户安装 / PyInstaller 单文件）
