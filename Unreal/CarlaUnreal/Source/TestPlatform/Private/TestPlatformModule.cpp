@@ -44,6 +44,14 @@ namespace
 	const TCHAR* DefaultBackendRelative = TEXT("Source/TestPlatform/Platform/backend");
 	const TCHAR* DefaultCondaRoot = TEXT("C:/SoftWare/MiniConda");
 	const TCHAR* DefaultCondaEnv = TEXT("chat_carla");
+	/**
+	 * Where the backend finds the CARLA content and source tree when nothing is
+	 * configured. These are derived from the project the editor has open, not
+	 * from a literal machine path: on a machine that never configured anything
+	 * the backend reads the CARLA content that ships beside the panel, which is
+	 * the behaviour every existing install already depends on.
+	 */
+	const TCHAR* DefaultCarlaMapsRelative = TEXT("Content/Carla/Maps");
 
 	/**
 	 * Fixed title of the window the backend runs in. The operator finds the
@@ -644,80 +652,178 @@ FTestPlatformModule::FBackendLaunch FTestPlatformModule::ResolveBackendLaunch() 
 	const FString ConfigFile = BackendConfigPath();
 	const UTestPlatformSettings* Settings = GetDefault<UTestPlatformSettings>();
 
-	// --- 1. command line ---------------------------------------------------
-	FString Value;
-	const bool bCmdBackendRoot = FParse::Value(
-		FCommandLine::Get(), TEXT("TestPlatformBackendRoot="), Value) && !Value.IsEmpty();
-	if (bCmdBackendRoot)
+	// Each key is resolved independently through the same four layers, highest
+	// first: command line > the runtime config file > Project Settings > the
+	// built-in default. The rank recorded beside each value is what lets
+	// WriteBackendConfigFile decide whether it may rewrite the file: only a value
+	// that came from *above* the file may replace what the operator wrote there.
+	auto ResolveKey = [&ConfigFile, &Launch](
+		const TCHAR* CmdSwitch,
+		const TCHAR* FileKey,
+		const FString& SettingsValue,
+		const TCHAR* SettingsLabel,
+		const TCHAR* DefaultValue,
+		const TCHAR* DefaultLabel,
+		bool& bOutFromFile,
+		FString& OutValue,
+		FString& OutSource,
+		int32& OutRank)
 	{
-		Launch.BackendRoot = NormalizeDir(Value);
-		Launch.BackendRootSource = TEXT("command line (-TestPlatformBackendRoot=)");
-	}
-	Value.Reset();
-	const bool bCmdPython = FParse::Value(
-		FCommandLine::Get(), TEXT("TestPlatformPython="), Value) && !Value.IsEmpty();
-	if (bCmdPython)
-	{
-		Launch.PythonExe = Value;
-		Launch.PythonExeSource = TEXT("command line (-TestPlatformPython=)");
-	}
+		bOutFromFile = false;
+		OutValue.Reset();
+		OutSource.Reset();
+		OutRank = RankUnset;
 
-	// --- 2. the runtime config file ---------------------------------------
-	if (Launch.BackendRoot.IsEmpty()
-		&& ReadBackendConfigField(ConfigFile, TEXT("backendRoot"), Value))
-	{
-		Launch.BackendRoot = NormalizeDir(Value);
-		Launch.BackendRootSource = FString::Printf(TEXT("runtime config %s"), *ConfigFile);
-	}
-	if (Launch.PythonExe.IsEmpty()
-		&& ReadBackendConfigField(ConfigFile, TEXT("pythonExe"), Value))
-	{
-		Launch.PythonExe = Value;
-		Launch.PythonExeSource = FString::Printf(TEXT("runtime config %s"), *ConfigFile);
-	}
-
-	// --- 3. UTestPlatformSettings (Project Settings > Game > Test Platform)
-	if (Settings != nullptr)
-	{
-		if (Launch.BackendRoot.IsEmpty() && !Settings->BackendRoot.TrimStartAndEnd().IsEmpty())
+		FString Cmd;
+		if (CmdSwitch != nullptr
+			&& FParse::Value(FCommandLine::Get(), CmdSwitch, Cmd)
+			&& !Cmd.TrimStartAndEnd().IsEmpty())
 		{
-			Launch.BackendRoot = NormalizeDir(Settings->BackendRoot);
-			Launch.BackendRootSource = TEXT("Project Settings (UTestPlatformSettings.BackendRoot)");
+			OutValue = Cmd.TrimStartAndEnd();
+			OutSource = FString::Printf(TEXT("command line (-%s=)"), CmdSwitch);
+			OutRank = RankCommandLine;
+			return;
 		}
-		if (Launch.PythonExe.IsEmpty() && !Settings->PythonExe.TrimStartAndEnd().IsEmpty())
+		FString FromFile;
+		if (FileKey != nullptr && ReadBackendConfigField(ConfigFile, FileKey, FromFile))
+		{
+			OutValue = FromFile;
+			OutSource = FString::Printf(TEXT("runtime config %s"), *ConfigFile);
+			OutRank = RankConfigFile;
+			bOutFromFile = true;
+			return;
+		}
+		if (!SettingsValue.TrimStartAndEnd().IsEmpty())
+		{
+			OutValue = SettingsValue.TrimStartAndEnd();
+			OutSource = SettingsLabel;
+			OutRank = RankProjectSettings;
+			return;
+		}
+		if (DefaultValue != nullptr)
+		{
+			OutValue = DefaultValue;
+			OutSource = DefaultLabel;
+			OutRank = RankDefault;
+		}
+	};
+
+	const FString ProjectBackendDefault = NormalizeDir(
+		FPaths::Combine(FPaths::ProjectDir(), DefaultBackendRelative));
+	const FString ProjectMapsDefault = NormalizeDir(
+		FPaths::Combine(FPaths::ProjectDir(), DefaultCarlaMapsRelative));
+	const FString ProjectRepoDefault = NormalizeDir(
+		FPaths::Combine(FPaths::ProjectDir(), TEXT("../..")));
+
+	bool bBackendRootFromFile = false;
+	bool bCondaRootFromFile = false;
+	bool bCondaEnvFromFile = false;
+	bool bCarlaRootFromFile = false;
+	bool bCarlaMapsDirFromFile = false;
+
+	// --- backendRoot -------------------------------------------------------
+	ResolveKey(
+		TEXT("TestPlatformBackendRoot"), TEXT("backendRoot"),
+		Settings != nullptr ? Settings->BackendRoot : FString(),
+		TEXT("Project Settings (UTestPlatformSettings.BackendRoot)"),
+		*ProjectBackendDefault, TEXT("built-in default (project layout)"),
+		bBackendRootFromFile, Launch.BackendRoot, Launch.BackendRootSource, Launch.BackendRootRank);
+
+	// --- condaRoot / condaEnv ---------------------------------------------
+	// Real configuration keys, not a derivation hidden behind the defaults. Round
+	// 19's client read neither of them, so a file saying "condaEnv": "carla10" ran
+	// chat_carla and was then rewritten to say chat_carla.
+	ResolveKey(
+		TEXT("TestPlatformCondaRoot"), TEXT("condaRoot"),
+		Settings != nullptr ? Settings->CondaRoot : FString(),
+		TEXT("Project Settings (UTestPlatformSettings.CondaRoot)"),
+		DefaultCondaRoot, TEXT("built-in default"),
+		bCondaRootFromFile, Launch.CondaRoot, Launch.CondaRootSource, Launch.CondaRootRank);
+	ResolveKey(
+		TEXT("TestPlatformCondaEnv"), TEXT("condaEnv"),
+		Settings != nullptr ? Settings->CondaEnv : FString(),
+		TEXT("Project Settings (UTestPlatformSettings.CondaEnv)"),
+		DefaultCondaEnv, TEXT("built-in default"),
+		bCondaEnvFromFile, Launch.CondaEnv, Launch.CondaEnvSource, Launch.CondaEnvRank);
+
+	// --- carlaRoot / carlaMapsDir -----------------------------------------
+	// What app/paths.py reads as CARLA_ROOT / CARLA_MAPS_DIR. The defaults are
+	// derived from the open project, so they are right for a copy of the project
+	// on another drive instead of naming this machine's absolute paths.
+	ResolveKey(
+		TEXT("TestPlatformCarlaRoot"), TEXT("carlaRoot"),
+		Settings != nullptr ? Settings->CarlaRoot : FString(),
+		TEXT("Project Settings (UTestPlatformSettings.CarlaRoot)"),
+		*ProjectRepoDefault, TEXT("built-in default (repository layout)"),
+		bCarlaRootFromFile, Launch.CarlaRoot, Launch.CarlaRootSource, Launch.CarlaRootRank);
+	ResolveKey(
+		TEXT("TestPlatformCarlaMapsDir"), TEXT("carlaMapsDir"),
+		Settings != nullptr ? Settings->CarlaMapsDir : FString(),
+		TEXT("Project Settings (UTestPlatformSettings.CarlaMapsDir)"),
+		*ProjectMapsDefault, TEXT("built-in default (project layout)"),
+		bCarlaMapsDirFromFile, Launch.CarlaMapsDir, Launch.CarlaMapsDirSource,
+		Launch.CarlaMapsDirRank);
+
+	// --- pythonExe ---------------------------------------------------------
+	// The one value with an extra derivation step, so it is resolved here rather
+	// than by ResolveKey: a configured pythonExe outranks condaRoot+condaEnv,
+	// which outranks the "python.exe on PATH" that launch.ps1 announces loudly.
+	// A *configured* pythonExe is never second-guessed; only a derived one is.
+	FString ConfiguredPython;
+	if (FParse::Value(FCommandLine::Get(), TEXT("TestPlatformPython="), ConfiguredPython)
+		&& !ConfiguredPython.TrimStartAndEnd().IsEmpty())
+	{
+		Launch.PythonExe = ConfiguredPython.TrimStartAndEnd();
+		Launch.PythonExeSource = TEXT("command line (-TestPlatformPython=)");
+		Launch.PythonExeRank = RankCommandLine;
+	}
+	else
+	{
+		FString FilePython;
+		if (ReadBackendConfigField(ConfigFile, TEXT("pythonExe"), FilePython))
+		{
+			Launch.PythonExe = FilePython;
+			Launch.PythonExeSource = FString::Printf(TEXT("runtime config %s (pythonExe)"), *ConfigFile);
+			Launch.PythonExeRank = RankConfigFile;
+		}
+		else if (Settings != nullptr && !Settings->PythonExe.TrimStartAndEnd().IsEmpty())
 		{
 			Launch.PythonExe = Settings->PythonExe.TrimStartAndEnd();
 			Launch.PythonExeSource = TEXT("Project Settings (UTestPlatformSettings.PythonExe)");
+			Launch.PythonExeRank = RankProjectSettings;
 		}
-		// conda is a derivation, not an override: keep the two halves for the JSON
-		// and for launch.ps1, which does the same derivation on its side.
-		Launch.CondaRoot = Settings->CondaRoot.TrimStartAndEnd();
-		Launch.CondaEnv = Settings->CondaEnv.TrimStartAndEnd();
-	}
-
-	// --- 4. built-in defaults ---------------------------------------------
-	if (Launch.BackendRoot.IsEmpty())
-	{
-		Launch.BackendRoot = NormalizeDir(
-			FPaths::Combine(FPaths::ProjectDir(), DefaultBackendRelative));
-		Launch.BackendRootSource = TEXT("built-in default (project layout)");
-	}
-	if (Launch.CondaRoot.IsEmpty())
-	{
-		Launch.CondaRoot = DefaultCondaRoot;
-	}
-	if (Launch.CondaEnv.IsEmpty())
-	{
-		Launch.CondaEnv = DefaultCondaEnv;
 	}
 	if (Launch.PythonExe.IsEmpty())
 	{
 		// Same derivation launch.ps1 performs, so both agree before the JSON is
-		// even written; the source string says it was derived, not configured.
+		// even written; the source string says it was derived, not configured, and
+		// bPythonExeDerived stops WriteBackendConfigFile from freezing it into the
+		// file as a `pythonExe` key that would then outrank condaRoot+condaEnv.
 		Launch.PythonExe = FPaths::Combine(
 			Launch.CondaRoot, FString::Printf(TEXT("envs/%s/python.exe"), *Launch.CondaEnv));
 		Launch.PythonExeSource = FString::Printf(
 			TEXT("derived from condaRoot+condaEnv (%s + %s)"), *Launch.CondaRoot, *Launch.CondaEnv);
+		Launch.bPythonExeDerived = true;
+		Launch.PythonExeRank = FMath::Min(Launch.CondaRootRank, Launch.CondaEnvRank);
+	}
+
+	// A file written by an older client carries a derived pythonExe *and* the
+	// condaRoot/condaEnv it came from. In that one case the environment name is
+	// the operator's intent and the interpreter path is this module's leftovers,
+	// so conda wins, and the next write drops the stale key. Only a value on the
+	// command line outranks this.
+	if (Launch.PythonExeRank == RankConfigFile && bCondaRootFromFile && bCondaEnvFromFile)
+	{
+		const FString Stale = Launch.PythonExe;
+		Launch.PythonExe = FPaths::Combine(
+			Launch.CondaRoot, FString::Printf(TEXT("envs/%s/python.exe"), *Launch.CondaEnv));
+		Launch.PythonExeSource = FString::Printf(
+			TEXT("derived from condaRoot+condaEnv (%s + %s) in the runtime config; the file's own pythonExe (%s) was ignored because that file also names the environment"),
+			*Launch.CondaRoot, *Launch.CondaEnv, *Stale);
+		Launch.bPythonExeDerived = true;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend config %s carries both pythonExe and condaRoot+condaEnv; using %s (condaEnv %s) and dropping the stale pythonExe on the next write"),
+			*ConfigFile, *Launch.PythonExe, *Launch.CondaEnv);
 	}
 
 	// The endpoint is not a launch setting: the HTTP client, the /health probe and
@@ -737,25 +843,171 @@ bool FTestPlatformModule::WriteBackendConfigFile(const FBackendLaunch& Launch, F
 		return false;
 	}
 
-	// Built as JSON rather than by hand so a Windows path's backslashes are
-	// escaped: launch.ps1 would otherwise read "C:\temp\new" as "C:<tab>emp".
-	TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
-	Root->SetStringField(TEXT("backendRoot"), Launch.BackendRoot);
-	Root->SetStringField(TEXT("pythonExe"), Launch.PythonExe);
-	Root->SetStringField(TEXT("condaRoot"), Launch.CondaRoot);
-	Root->SetStringField(TEXT("condaEnv"), Launch.CondaEnv);
+	// Preserve what the operator wrote. launch.ps1 resolves the same keys, and an
+	// operator editing this file in a shipped build is the whole point of it, so
+	// the file is *loaded* and only the keys this launch is entitled to set are
+	// replaced. A key that is present with a non-empty value stays exactly as it
+	// is unless the command line outranked the file for it this launch -- and then
+	// it is logged. Keys this module does not know about (an operator's note, a
+	// future setting) survive untouched, because the object is edited, not rebuilt.
+	TSharedPtr<FJsonObject> Root;
+	{
+		FString ExistingText;
+		if (FFileHelper::LoadFileToString(ExistingText, *Path))
+		{
+			const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(ExistingText);
+			FJsonSerializer::Deserialize(Reader, Root);
+		}
+	}
+	if (!Root.IsValid())
+	{
+		Root = MakeShared<FJsonObject>();
+	}
+
+	// Returns true when this launch may set the key, i.e. when the file has no
+	// value for it or the command line outranked the file.
+	auto MaySetKey = [&Path](const TCHAR* Key, int32 Rank, bool& bOutOverwritten) -> bool
+	{
+		bOutOverwritten = false;
+		FString Existing;
+		if (!ReadBackendConfigField(Path, Key, Existing))
+		{
+			return true; // absent or empty: this launch supplies it
+		}
+		if (Rank > RankConfigFile)
+		{
+			bOutOverwritten = true;
+			return true;
+		}
+		return false;
+	};
+
+	bool bOverwritten = false;
+
+	if (MaySetKey(TEXT("backendRoot"), Launch.BackendRootRank, bOverwritten))
+	{
+		Root->SetStringField(TEXT("backendRoot"), Launch.BackendRoot);
+	}
+	if (bOverwritten)
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend config %s: rewriting backendRoot to %s because %s outranks the file"),
+			*Path, *Launch.BackendRoot, *Launch.BackendRootSource);
+	}
+
+	// condaRoot / condaEnv are written only when this launch resolved them from a
+	// layer above the file, or when the file has no value at all. A file that
+	// already says "condaEnv": "carla10" keeps saying it -- and, crucially,
+	// ResolveBackendLaunch ran those very values, so the interpreter that starts
+	// is the one that name means.
+	if (MaySetKey(TEXT("condaRoot"), Launch.CondaRootRank, bOverwritten))
+	{
+		Root->SetStringField(TEXT("condaRoot"), Launch.CondaRoot);
+	}
+	if (bOverwritten)
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend config %s: rewriting condaRoot to %s because %s outranks the file"),
+			*Path, *Launch.CondaRoot, *Launch.CondaRootSource);
+	}
+	if (MaySetKey(TEXT("condaEnv"), Launch.CondaEnvRank, bOverwritten))
+	{
+		Root->SetStringField(TEXT("condaEnv"), Launch.CondaEnv);
+	}
+	if (bOverwritten)
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend config %s: rewriting condaEnv to %s because %s outranks the file"),
+			*Path, *Launch.CondaEnv, *Launch.CondaEnvSource);
+	}
+
+	// pythonExe: a *derived* interpreter is never written. It outranks
+	// condaRoot+condaEnv in launch.ps1, so persisting a derivation would pin this
+	// machine's env name into the file and turn every later edit of condaEnv into a
+	// silent no-op -- exactly what round 19 did. A configured interpreter is
+	// written, because then it really is the decision.
+	if (Launch.bPythonExeDerived)
+	{
+		FString Existing;
+		if (ReadBackendConfigField(Path, TEXT("pythonExe"), Existing))
+		{
+			// The file names an interpreter *and* the environment it should derive
+			// from. The environment wins (see ResolveBackendLaunch), so leaving the
+			// stale key would keep disagreeing with the launch -- drop it and say so
+			// loudly, which is the "explain why you overwrote my key" requirement.
+			Root->RemoveField(TEXT("pythonExe"));
+			UE_LOG(LogTestPlatform, Warning,
+				TEXT("backend config %s: removed pythonExe (%s) because the same file configures condaRoot+condaEnv (%s + %s), which decides the interpreter (resolved to %s). Set only pythonExe, or only the conda pair, to make the choice explicit"),
+				*Path, *Existing, *Launch.CondaRoot, *Launch.CondaEnv, *Launch.PythonExe);
+		}
+	}
+	else if (MaySetKey(TEXT("pythonExe"), Launch.PythonExeRank, bOverwritten))
+	{
+		Root->SetStringField(TEXT("pythonExe"), Launch.PythonExe);
+	}
+	if (bOverwritten)
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend config %s: rewriting pythonExe to %s because %s outranks the file"),
+			*Path, *Launch.PythonExe, *Launch.PythonExeSource);
+	}
+
+	// carlaRoot / carlaMapsDir: the two paths app/paths.py could previously only
+	// get from a hand-set environment variable. Same preservation rule.
+	if (MaySetKey(TEXT("carlaRoot"), Launch.CarlaRootRank, bOverwritten))
+	{
+		Root->SetStringField(TEXT("carlaRoot"), Launch.CarlaRoot);
+	}
+	if (MaySetKey(TEXT("carlaMapsDir"), Launch.CarlaMapsDirRank, bOverwritten))
+	{
+		Root->SetStringField(TEXT("carlaMapsDir"), Launch.CarlaMapsDir);
+	}
+
+	// The endpoint always belongs to this launch: the HTTP client, the /health
+	// probe and the spawned process must agree, and -TestPlatformBackend= is the
+	// one place that decides it. A file value could only disagree.
 	Root->SetStringField(TEXT("host"), Launch.Host);
 	Root->SetNumberField(TEXT("port"), FCString::Atoi(*Launch.Port));
+
 	// Provenance travels with the values: a support case reading only this file
-	// can still tell a configured path from a fallback.
-	TSharedRef<FJsonObject> Sources = MakeShared<FJsonObject>();
-	Sources->SetStringField(TEXT("backendRoot"), Launch.BackendRootSource);
-	Sources->SetStringField(TEXT("pythonExe"), Launch.PythonExeSource);
+	// can still tell a configured path from a fallback. Only the keys this write
+	// actually carries get an entry.
+	TSharedPtr<FJsonObject> Sources;
+	const TSharedPtr<FJsonObject>* ExistingSources = nullptr;
+	if (Root->TryGetObjectField(TEXT("sources"), ExistingSources)
+		&& ExistingSources != nullptr && ExistingSources->IsValid())
+	{
+		Sources = *ExistingSources;
+	}
+	else
+	{
+		Sources = MakeShared<FJsonObject>();
+	}
+	auto AddSource = [&Root, &Sources](const TCHAR* Key, const FString& Source)
+	{
+		if (Root->HasField(Key))
+		{
+			Sources->SetStringField(Key, Source);
+		}
+		else
+		{
+			Sources->RemoveField(Key);
+		}
+	};
+	AddSource(TEXT("backendRoot"), Launch.BackendRootSource);
+	AddSource(TEXT("pythonExe"), Launch.PythonExeSource);
+	AddSource(TEXT("condaRoot"), Launch.CondaRootSource);
+	AddSource(TEXT("condaEnv"), Launch.CondaEnvSource);
+	AddSource(TEXT("carlaRoot"), Launch.CarlaRootSource);
+	AddSource(TEXT("carlaMapsDir"), Launch.CarlaMapsDirSource);
 	Root->SetObjectField(TEXT("sources"), Sources);
 
 	FString Text;
-	const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Text);
-	if (!FJsonSerializer::Serialize(Root, Writer))
+	// Pretty-printed: this file is meant to be read and edited by a human in a
+	// shipped build, and a one-line blob is not editable.
+	const TSharedRef<TJsonWriter<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>> PrettyWriter =
+		TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&Text);
+	if (!FJsonSerializer::Serialize(Root, PrettyWriter))
 	{
 		OutError = TEXT("无法序列化后端启动配置");
 		return false;
@@ -822,6 +1074,55 @@ FString FTestPlatformModule::PowerShellExe() const
 	return TEXT("pwsh.exe");
 }
 
+bool FTestPlatformModule::ValidateBackendRoot(
+	const FBackendLaunch& Launch, FString& OutError) const
+{
+	OutError.Reset();
+	const FString Dir = Launch.BackendRoot;
+
+	// run.py is the entry point and launch.ps1 is the only launch path (see
+	// SpawnBackend); a backend root without either cannot be started at all.
+	const FString RunPy = FPaths::Combine(Dir, TEXT("run.py"));
+	if (!FPaths::FileExists(RunPy))
+	{
+		OutError = FString::Printf(
+			TEXT("后端目录里没有 run.py：%s（来自 %s）。后端目录必须同时包含 run.py、launch.ps1 和 tools/ 三样"),
+			*RunPy, *Launch.BackendRootSource);
+		return false;
+	}
+	const FString LaunchScript = FPaths::Combine(Dir, TEXT("launch.ps1"));
+	if (!FPaths::FileExists(LaunchScript))
+	{
+		OutError = FString::Printf(
+			TEXT("后端目录里没有 launch.ps1：%s（来自 %s）。后端目录必须同时包含 run.py、launch.ps1 和 tools/ 三样"),
+			*Dir, *Launch.BackendRootSource);
+		return false;
+	}
+
+	// tools/ is not optional and the failure it used to cause was invisible to
+	// every check the client made: app/preview.py does
+	// `import render_map_preview` from paths.TOOLS_DIR, which is
+	// <backend root>/../tools (app/paths.py: PROJECT_ROOT = parents[2] of
+	// app/paths.py, i.e. Platform/, and TOOLS_DIR = PROJECT_ROOT/"tools").
+	// Copying only backend/ outside the project therefore passed run.py +
+	// launch.ps1 and then died in the terminal window with
+	// `ModuleNotFoundError: No module named 'render_map_preview'` the first time a
+	// map card needed a preview. Checking the module file here turns that into a
+	// message in the panel that says what to copy.
+	const FString ToolsDir = FPaths::Combine(FPaths::GetPath(Dir), TEXT("tools"));
+	const FString Renderer = FPaths::Combine(ToolsDir, TEXT("render_map_preview.py"));
+	if (!FPaths::FileExists(Renderer))
+	{
+		OutError = FString::Printf(
+			TEXT("后端目录必须同时包含 tools/ 目录：缺少 %s（后端根 %s，来自 %s）。")
+			TEXT("后端不是自包含的——Platform/backend 与 Platform/tools 必须一起搬：")
+			TEXT("app/preview.py 会从 tools/render_map_preview.py 导入地图预览渲染器，缺了它后端启动后在取第一张地图卡片时抛 ModuleNotFoundError"),
+			*Renderer, *Dir, *Launch.BackendRootSource);
+		return false;
+	}
+	return true;
+}
+
 bool FTestPlatformModule::StartBackendNow(FString& OutError)
 {
 	OutError.Reset();
@@ -844,22 +1145,10 @@ bool FTestPlatformModule::StartBackendNow(FString& OutError)
 	// runs on the *resolved* launch configuration, so the message names the path
 	// that was actually chosen and the layer that chose it.
 	const FBackendLaunch Launch = ResolveBackendLaunch();
-	const FString Dir = Launch.BackendRoot;
-	const FString RunPy = FPaths::Combine(Dir, TEXT("run.py"));
-	if (!FPaths::FileExists(RunPy))
+	FString RootError;
+	if (!ValidateBackendRoot(Launch, RootError))
 	{
-		OutError = FString::Printf(TEXT("无法启动后端：找不到 %s（来自 %s）"),
-			*RunPy, *Launch.BackendRootSource);
-		return false;
-	}
-	const FString LaunchScript = FPaths::Combine(Dir, TEXT("launch.ps1"));
-	if (!FPaths::FileExists(LaunchScript))
-	{
-		// launch.ps1 is the only launch path (see SpawnBackend): a backend root
-		// without it cannot be started at all, and saying so now is better than
-		// opening a window that dies on a missing script.
-		OutError = FString::Printf(TEXT("无法启动后端：%s 里没有 launch.ps1（来自 %s）"),
-			*Dir, *Launch.BackendRootSource);
+		OutError = FString::Printf(TEXT("无法启动后端：%s"), *RootError);
 		return false;
 	}
 	if (!FPaths::FileExists(Launch.PythonExe))
@@ -1067,28 +1356,36 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 	Launch.Port = FString::FromInt(Port);
 	const FString Dir = Launch.BackendRoot;
 
-	// Pre-check both files launch.ps1 needs, for the same reason StartBackendNow
-	// does: a backendRoot that points at the wrong directory must fail here, with
-	// a log line naming the layer that supplied it, instead of opening a window
-	// that prints the error and nothing else. Without this the automatic path
-	// reported only "backend window opened" and the real reason was visible solely
-	// to whoever looked at that window.
-	const FString RunPy = FPaths::Combine(Dir, TEXT("run.py"));
-	if (!FPaths::FileExists(RunPy))
+	// Pre-check what launch.ps1 and run.py need, for the same reason
+	// StartBackendNow does: a backendRoot that points at the wrong directory must
+	// fail here, with a log line naming the layer that supplied it, instead of
+	// opening a window that prints the error and nothing else. Without this the
+	// automatic path reported only "backend window opened" and the real reason was
+	// visible solely to whoever looked at that window.
+	FString RootError;
+	if (!ValidateBackendRoot(Launch, RootError))
 	{
+		// Latch: a rejected backend root is not going to become valid inside the
+		// next 8 s, and the poller would otherwise print the same paragraph three
+		// times a second. The 「启动后端」 button and the TestPlatform.StartBackend
+		// console command go through StartBackendNow, which bypasses this latch,
+		// so a fixed configuration can be retried without restarting the client.
+		bBackendSpawnAttempted = true;
+		UE_LOG(LogTestPlatform, Warning, TEXT("cannot start backend: %s"), *RootError);
+		return false;
+	}
+	// The interpreter is checked here too. Round 19's automatic path skipped it,
+	// so a pythonExe naming a missing file passed every check and the failure
+	// landed in the terminal window instead of the panel.
+	if (!FPaths::FileExists(Launch.PythonExe))
+	{
+		bBackendSpawnAttempted = true;
 		UE_LOG(LogTestPlatform, Warning,
-			TEXT("cannot start backend: no run.py in %s (backendRoot %s)"),
-			*Dir, *Launch.BackendRootSource);
+			TEXT("cannot start backend: interpreter %s does not exist (from %s)"),
+			*Launch.PythonExe, *Launch.PythonExeSource);
 		return false;
 	}
 	const FString LaunchScript = FPaths::Combine(Dir, TEXT("launch.ps1"));
-	if (!FPaths::FileExists(LaunchScript))
-	{
-		UE_LOG(LogTestPlatform, Warning,
-			TEXT("cannot start backend: no launch.ps1 in %s (backendRoot %s)"),
-			*Dir, *Launch.BackendRootSource);
-		return false;
-	}
 	const FString Pwsh = PowerShellExe();
 	if (Pwsh.IsEmpty())
 	{
@@ -1118,9 +1415,11 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 	FPlatformMisc::SetEnvironmentVar(TEXT("TESTPLATFORM_LAUNCH_CONFIG"), *ConfigFile);
 
 	UE_LOG(LogTestPlatform, Log,
-		TEXT("backend launch resolved: backendRoot=%s (%s), python=%s (%s), condaRoot=%s, condaEnv=%s, endpoint=%s:%d"),
+		TEXT("backend launch resolved: backendRoot=%s (%s), python=%s (%s), condaRoot=%s (%s), condaEnv=%s (%s), carlaRoot=%s (%s), carlaMapsDir=%s (%s), endpoint=%s:%d"),
 		*Dir, *Launch.BackendRootSource, *Launch.PythonExe, *Launch.PythonExeSource,
-		*Launch.CondaRoot, *Launch.CondaEnv, *Host, Port);
+		*Launch.CondaRoot, *Launch.CondaRootSource, *Launch.CondaEnv, *Launch.CondaEnvSource,
+		*Launch.CarlaRoot, *Launch.CarlaRootSource,
+		*Launch.CarlaMapsDir, *Launch.CarlaMapsDirSource, *Host, Port);
 	UE_LOG(LogTestPlatform, Log,
 		TEXT("backend launch config written: %s (launch.ps1 %s, pwsh %s)"),
 		*ConfigFile, *LaunchScript, *Pwsh);
@@ -1228,10 +1527,26 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 		if (LastFrameTimeSeconds > 0.0)
 		{
 			const double Raw = Now - LastFrameTimeSeconds;
-			// Guard against a hitched or paused frame: a delta of zero (two ticks in
-			// the same timer tick) or a multi-second one (a load, a breakpoint) is
-			// not a frame interval and must not drag the average with it.
-			if (Raw > 1.0e-5 && Raw < 1.0)
+			// Two different animals, two different bounds:
+			//
+			//   * "same instant" -- two ticks inside one timer tick give ~0. Below
+			//     1e-5 s (100 kHz) that is not a frame interval.
+			//   * "process was not rendering" -- a breakpoint, a suspended process,
+			//     or a modal dialog the OS answered for us gives tens of seconds.
+			//     30 s is far above any frame a real scene can take while still
+			//     catching those; a value that large is not a measurement of this
+			//     frame's cost, it is a measurement of how long we were gone.
+			//
+			// Anything in between is a *slow frame* and must be counted. The
+			// previous upper bound of 1.0 s threw away exactly the frames CARLA
+			// produces under load: round 19 measured the chip frozen at
+			// `5 fps · 185.8 ms` while the engine's own stat fps said
+			// `0.60 FPS / 1657.59 ms` for the same frame -- an 8x overstatement in
+			// the range that mattered, plus a tooltip blaming t.MaxFPS. A 1657 ms
+			// frame is 0.6 fps, and 0.6 fps is the honest number.
+			constexpr double SameInstantSeconds = 1.0e-5;
+			constexpr double NotRenderingSeconds = 30.0;
+			if (Raw > SameInstantSeconds && Raw < NotRenderingSeconds)
 			{
 				if (SmoothedFrameSeconds <= 0.0)
 				{
@@ -1518,7 +1833,13 @@ void FTestPlatformModule::PushFrameRateToUI()
 	// Only touch the widget when the rendered text would actually change. A steady
 	// frame rate then costs two integer comparisons per frame and no Slate work;
 	// the widget is never rebuilt, only its text replaced (see STestPlatformUI).
-	const int32 Fps = FMath::RoundToInt(1.0 / SmoothedFrameSeconds);
+	//
+	// Below 10 fps the chip shows one decimal (see SetFrameRate), so "unchanged"
+	// has to be judged at that resolution too. Comparing whole fps here would
+	// collapse 0.6 and 1.4 onto the same bucket and freeze the readout again --
+	// silently, one layer below the guard that was just widened.
+	const double RawFps = 1.0 / SmoothedFrameSeconds;
+	const int32 Fps = FMath::RoundToInt(RawFps < 9.95 ? RawFps * 10.0 : RawFps);
 	const int32 FrameTenthsMs = FMath::RoundToInt(SmoothedFrameSeconds * 1000.0 * 10.0);
 	const bool bVisible = CVarFps.GetValueOnGameThread() != 0;
 	if (Fps == LastPushedFps && FrameTenthsMs == LastPushedFrameTenthsMs

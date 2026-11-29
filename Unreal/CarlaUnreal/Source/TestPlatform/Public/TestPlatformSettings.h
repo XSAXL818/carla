@@ -74,4 +74,22 @@ public:
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "Python executable (overrides conda)"))
 	FString PythonExe;
+
+	/**
+	 * CARLA source tree the backend reads PythonAPI/carla/agents from. Exported to
+	 * the backend as CARLA_ROOT. Empty keeps the repository layout derived from
+	 * the open project (<ProjectDir>/../..), which is correct for a copy of the
+	 * project on another drive -- unlike the machine-literal path the backend used
+	 * to hard-code.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "CARLA root (for PythonAPI/agents)"))
+	FString CarlaRoot;
+
+	/**
+	 * Content/Carla/Maps of the UE project, where the backend finds each town's
+	 * OpenDRIVE and reads the map list from. Exported as CARLA_MAPS_DIR. Empty
+	 * keeps <ProjectDir>/Content/Carla/Maps.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "CARLA maps dir (Content/Carla/Maps)"))
+	FString CarlaMapsDir;
 };

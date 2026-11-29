@@ -18,11 +18,18 @@
 
       1. explicit parameter        -BackendRoot / -Python / -Host / -Port
       2. the -Config JSON file     backendRoot / pythonExe / condaRoot / condaEnv / host / port
+                                   carlaRoot / carlaMapsDir
       3. this script's own default backendRoot = $PSScriptRoot; host 127.0.0.1; port 8765
+                                   carlaRoot / carlaMapsDir derived from the workspace layout
 
     The interpreter is derived in this order (each layer says so in the output):
 
       -Python  >  pythonExe  >  condaRoot + condaEnv ("<condaRoot>/envs/<env>/python.exe")
+
+    carlaRoot / carlaMapsDir are not consumed by this script -- they are exported
+    as CARLA_ROOT / CARLA_MAPS_DIR, which is what the backend's app/paths.py reads.
+    The keys exist so "the backend still points at another machine's project" has
+    an answer in the config file instead of "edit an environment variable by hand".
 
     A value that a layer supplied but that does not exist on disk is a hard
     error naming the layer: no silent substitution. Only when *no* layer says
@@ -75,6 +82,12 @@ param(
 
     [Alias('Port')]
     [int]$PortNumber = 0,
+
+    # Content/Carla/Maps of the UE project and the CARLA checkout. Parameters so a
+    # caller can override the config file; normally they come from the file.
+    [string]$CarlaMapsDir,
+
+    [string]$CarlaRoot,
 
     [switch]$Check
 )
@@ -273,6 +286,52 @@ if ($PortNumber -le 0 -or $PortNumber -gt 65535) {
 Write-Resolved 'port' "$PortNumber" $portSource
 
 # --------------------------------------------------------------------------- #
+# carlaMapsDir / carlaRoot: parameter > config file > layout-derived default
+#
+# These two are what the backend reads as CARLA_MAPS_DIR / CARLA_ROOT. They used
+# to be machine-literal constants inside app/paths.py, reachable only by hand-
+# exporting an environment variable, so a backend copied out of the project kept
+# reading this machine's Content/Carla/Maps -- "configurable" that did not close.
+# --------------------------------------------------------------------------- #
+# $PSScriptRoot is <workspace>/Unreal/CarlaUnreal/Source/TestPlatform/Platform/backend,
+# so the workspace is six levels up (backend → Platform → TestPlatform → Source →
+# CarlaUnreal → Unreal → workspace).
+$workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../../../..')).Path
+$layoutMapsDir = Join-Path $workspaceRoot 'Unreal/CarlaUnreal/Content/Carla/Maps'
+
+if (-not [string]::IsNullOrWhiteSpace($CarlaMapsDir)) {
+    $mapsSource = 'from -CarlaMapsDir'
+} elseif (-not [string]::IsNullOrWhiteSpace((Get-ConfigValue 'carlaMapsDir'))) {
+    $CarlaMapsDir = Get-ConfigValue 'carlaMapsDir'
+    $mapsSource = 'from config file'
+} else {
+    $CarlaMapsDir = $layoutMapsDir
+    $mapsSource = 'built-in default (workspace layout)'
+}
+# A configured directory that does not exist is worth saying out loud, but it is
+# not fatal at launch time: the backend still serves its catalog and reports the
+# empty map list, which is the honest answer, and a hard stop here would make a
+# panel that cannot start look like a broken launcher.
+if (-not (Test-Path -LiteralPath $CarlaMapsDir -PathType Container)) {
+    Write-Host ("  WARNING: carlaMapsDir does not exist: {0}  ({1})" -f $CarlaMapsDir, $mapsSource) -ForegroundColor Yellow
+}
+Write-Resolved 'carlaMapsDir' $CarlaMapsDir $mapsSource
+
+if (-not [string]::IsNullOrWhiteSpace($CarlaRoot)) {
+    $carlaRootSource = 'from -CarlaRoot'
+} elseif (-not [string]::IsNullOrWhiteSpace((Get-ConfigValue 'carlaRoot'))) {
+    $CarlaRoot = Get-ConfigValue 'carlaRoot'
+    $carlaRootSource = 'from config file'
+} else {
+    $CarlaRoot = $workspaceRoot
+    $carlaRootSource = 'built-in default (workspace layout)'
+}
+if (-not (Test-Path -LiteralPath $CarlaRoot -PathType Container)) {
+    Write-Host ("  WARNING: carlaRoot does not exist: {0}  ({1})" -f $CarlaRoot, $carlaRootSource) -ForegroundColor Yellow
+}
+Write-Resolved 'carlaRoot' $CarlaRoot $carlaRootSource
+
+# --------------------------------------------------------------------------- #
 # start (or just report)
 # --------------------------------------------------------------------------- #
 # run.py reads these at import time (app/paths.py). Set them here rather than
@@ -280,13 +339,15 @@ Write-Resolved 'port' "$PortNumber" $portSource
 # Windows Terminal, which does not inherit the editor's environment.
 $env:TESTPLATFORM_HOST = $HostName
 $env:TESTPLATFORM_PORT = "$PortNumber"
+$env:CARLA_MAPS_DIR = $CarlaMapsDir
+$env:CARLA_ROOT = $CarlaRoot
 
 if ($Check) {
     # One machine-readable line for automation to assert on. Keep the shape
     # stable: "RESOLVED key=value key=value ...".
     Write-Host ''
-    Write-Host ("RESOLVED backendRoot={0} python={1} host={2} port={3}" -f `
-        $BackendRoot, $pythonExe, $HostName, $PortNumber)
+    Write-Host ("RESOLVED backendRoot={0} python={1} host={2} port={3} carlaMapsDir={4} carlaRoot={5}" -f `
+        $BackendRoot, $pythonExe, $HostName, $PortNumber, $CarlaMapsDir, $CarlaRoot)
     exit 0
 }
 

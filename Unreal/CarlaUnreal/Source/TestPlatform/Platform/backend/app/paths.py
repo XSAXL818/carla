@@ -14,15 +14,51 @@ PREVIEW_CACHE = CACHE_DIR / "previews"
 TOOLS_DIR = PROJECT_ROOT / "tools"
 RUNS_DIR = PROJECT_ROOT / "runs"
 
-# CARLA content shipped with the UE project; override with CARLA_MAPS_DIR.
-_DEFAULT_MAPS = Path(
-    r"C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Content\Carla\Maps"
-)
-MAPS_DIR = Path(os.environ.get("CARLA_MAPS_DIR", str(_DEFAULT_MAPS)))
+
+def _configured(name: str, default: Path) -> Path:
+    """One of the two external paths this backend can be pointed at.
+
+    The environment variable wins: launch.ps1 exports CARLA_MAPS_DIR / CARLA_ROOT
+    from the config file's carlaMapsDir / carlaRoot keys, and the UE client writes
+    those keys. Only when nothing is exported does a layout-derived default apply,
+    and the default is *discovered* from this file's own location rather than
+    written as a machine-literal path, so a copy of the project on another drive
+    gets its own content and a backend moved out of any project gets an honest
+    "no maps here" instead of silently reading somebody else's tree.
+    """
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return Path(raw.strip())
+
+
+def _find_up(start: Path, marker: str) -> Path:
+    """First ancestor of `start` that contains `marker`, else `start`.
+
+    Counted `.parents[N]` indices are not usable here: the depth depends on where
+    the backend was copied to, and an index that does not exist raises IndexError
+    at import time (observed: a backend at C:\\Temp\\x\\Platform\\backend died on
+    `parents[4]`). Searching for a marker makes any depth work.
+    """
+    for candidate in (start, *start.parents):
+        if (candidate / marker).exists():
+            return candidate
+    return start
+
+
+# Unreal/CarlaUnreal next to us when the backend lives in a CARLA checkout. The
+# marker is the .uproject itself, so the found directory *is* the UE project.
+_DEFAULT_PROJECT = _find_up(PROJECT_ROOT, "CarlaUnreal.uproject")
+# The checkout root: the first ancestor that has a PythonAPI/carla package.
+_DEFAULT_WORKSPACE = _find_up(PROJECT_ROOT, "PythonAPI/carla")
+
+# CARLA content of the UE project; launch.ps1 passes CARLA_MAPS_DIR.
+MAPS_DIR = _configured("CARLA_MAPS_DIR", _DEFAULT_PROJECT / "Content" / "Carla" / "Maps")
 
 # CARLA source tree: the pip wheel ships only the compiled `carla` module, so
 # the navigation agents (BehaviorAgent/BasicAgent) are imported from here.
-CARLA_ROOT = Path(os.environ.get("CARLA_ROOT", r"C:\GameProject\CarlaUE5\carla"))
+# launch.ps1 passes CARLA_ROOT.
+CARLA_ROOT = _configured("CARLA_ROOT", _DEFAULT_WORKSPACE)
 PYTHON_API_CARLA = CARLA_ROOT / "PythonAPI" / "carla"
 
 # Large maps stay out of the picker: they take 10-30 s to stream in and break

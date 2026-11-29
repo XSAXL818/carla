@@ -2216,25 +2216,33 @@ void STestPlatformUI::SetFrameRate(float FrameSeconds, bool bVisible, float MaxF
 	// A number, from a real measurement: the module passes the smoothed wall-clock
 	// frame interval it measured in TickRuntime. Nothing here is a constant or a
 	// value the backend reported.
-	const int32 Fps = FMath::Max(1, FMath::RoundToInt(1.f / FrameSeconds));
+	//
+	// Below 10 fps the integer would lie: 0.6 fps rounds to "1 fps", which is a
+	// 67 % overstatement in exactly the regime the heavy CARLA scene lives in. So
+	// the sub-10 range keeps one decimal, and the ms value beside it stays exact.
 	const float FrameMs = FrameSeconds * 1000.f;
+	const float RawFps = 1.f / FrameSeconds;
+	const FString FpsText = (RawFps < 9.95f)
+		? FString::Printf(TEXT("%.1f fps"), RawFps)
+		: FString::Printf(TEXT("%d fps"), FMath::RoundToInt(RawFps));
 	FpsChipText->SetText(FText::FromString(
-		FString::Printf(TEXT("%d fps · %.1f ms"), Fps, FrameMs)));
+		FString::Printf(TEXT("%s · %.1f ms"), *FpsText, FrameMs)));
 
 	// Colour by absolute frame rate only -- a threshold, not a judgement about
 	// whether that is fast enough for any particular map.
-	const FLinearColor ChipColor = (Fps >= 50) ? ColMuted : ((Fps >= 25) ? ColText : ColWarn);
+	const float Fps = RawFps;
+	const FLinearColor ChipColor = (Fps >= 50.f) ? ColMuted : ((Fps >= 25.f) ? ColText : ColWarn);
 	FpsChipText->SetColorAndOpacity(FSlateColor(ChipColor));
 
 	FString Tip = FString::Printf(
-		TEXT("实时帧率：%d fps，平均帧时间 %.1f ms（本机实测帧间隔，0.5 s 平滑）"),
-		Fps, FrameMs);
+		TEXT("实时帧率：%s，平均帧时间 %.1f ms（本机实测帧间隔，0.5 s 平滑）"),
+		*FpsText, FrameMs);
 	if (MaxFpsClamp > 0.f)
 	{
 		// Only claim a clamp when the engine really has one set. "接近" rather than
 		// "等于": the smoothed value never lands exactly on the cap.
 		const int32 ClampFps = FMath::RoundToInt(MaxFpsClamp);
-		if (Fps >= ClampFps - 1)
+		if (Fps >= static_cast<float>(ClampFps) - 1.f)
 		{
 			Tip += FString::Printf(
 				TEXT("；读数已贴住 t.MaxFPS=%d 的上限，也就是说这是被钳住的，不是这台机器的极限"),

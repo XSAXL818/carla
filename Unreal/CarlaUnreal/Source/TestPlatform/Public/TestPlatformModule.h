@@ -102,16 +102,68 @@ private:
 		FString BackendRootSource;
 		FString PythonExe;
 		FString PythonExeSource;
+		/**
+		 * False when PythonExe was derived from CondaRoot + CondaEnv instead of
+		 * being configured. WriteBackendConfigFile uses this: a derived path is
+		 * never written into the config file as `pythonExe`, because that key
+		 * outranks condaRoot+condaEnv both here and in launch.ps1, so persisting
+		 * it would freeze the environment name the operator chose -- the F1
+		 * defect of round 19.
+		 */
+		bool bPythonExeDerived = false;
 		FString CondaRoot;
+		FString CondaRootSource;
 		FString CondaEnv;
+		FString CondaEnvSource;
+		/**
+		 * What the backend reads the CARLA content and source tree from. These
+		 * travel to launch.ps1 as carlaRoot / carlaMapsDir and it exports them as
+		 * CARLA_ROOT / CARLA_MAPS_DIR, which is what app/paths.py consumes.
+		 * Without them a relocated backend kept reading this machine's project.
+		 */
+		FString CarlaRoot;
+		FString CarlaRootSource;
+		FString CarlaMapsDir;
+		FString CarlaMapsDirSource;
+		/**
+		 * Which layer produced each value: 4 command line, 3 runtime config file,
+		 * 2 Project Settings, 1 built-in default, 0 unset. WriteBackendConfigFile
+		 * only rewrites a key when the resolved rank is *above* the file (i.e. the
+		 * user spelled it on the command line) -- so a value the operator wrote
+		 * into the file is never replaced by this module's own derivation.
+		 */
+		int32 BackendRootRank = 0;
+		int32 PythonExeRank = 0;
+		int32 CondaRootRank = 0;
+		int32 CondaEnvRank = 0;
+		int32 CarlaRootRank = 0;
+		int32 CarlaMapsDirRank = 0;
+
 		FString Host;
 		FString Port;
 
 		bool IsValid() const { return !BackendRoot.IsEmpty() && !PythonExe.IsEmpty(); }
 	};
 
+	/** Range of the rank field above, see FBackendLaunch::BackendRootRank. */
+	static constexpr int32 RankUnset = 0;
+	static constexpr int32 RankDefault = 1;
+	static constexpr int32 RankProjectSettings = 2;
+	static constexpr int32 RankConfigFile = 3;
+	static constexpr int32 RankCommandLine = 4;
+
 	/** Resolve the launch configuration once per start attempt (never cached across edits). */
 	FBackendLaunch ResolveBackendLaunch() const;
+	/**
+	 * Checks that a backend root can actually be started before a window is
+	 * opened for it: run.py, launch.ps1, and the `tools/` directory the backend
+	 * imports from (app/preview.py does `import render_map_preview`, which lives
+	 * in tools/). Copying only `backend/` elsewhere therefore used to satisfy
+	 * every check the client made and then die on ModuleNotFoundError inside the
+	 * terminal window. False fills OutError with a message naming the missing
+	 * path, the layer that supplied the root, and what the directory must contain.
+	 */
+	bool ValidateBackendRoot(const FBackendLaunch& Launch, FString& OutError) const;
 	/**
 	 * Writes the resolved configuration to Saved/TestPlatform/backend.json -- the
 	 * file launch.ps1 reads. Returns false and OutError when the directory or file
