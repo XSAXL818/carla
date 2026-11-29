@@ -399,6 +399,133 @@ class SessionError(RuntimeError):
     pass
 
 
+# --------------------------------------------------------------------------- #
+# weather validation (world-free)
+#
+# These live at module level, not on Session, because a *fresh config* has to be
+# checked before a Session exists at all: POST /sessions creates one and
+# POST /sessions/preview_map destroys the current one before creating the next.
+# Both paths build their config through the same helpers below, so an invalid
+# weather block is a 400 that leaves the caller's world untouched.
+# --------------------------------------------------------------------------- #
+def _resolve_weather_params(preset, custom):
+    """Validate a (preset, custom) pair and return its WeatherParameters.
+
+    Pure: it never touches a world, so the same check runs when a fresh config
+    is posted (before any session or map load) and when preview applies the
+    stored config. Unknown presets and bad custom values raise SessionError
+    naming the offending input.
+    """
+    carla = _carla()
+    if not isinstance(preset, str):
+        raise SessionError(f"weather.preset 必须是字符串，收到 {preset!r}")
+    if preset == "custom":
+        return _custom_weather_params(custom)
+    preset_obj = getattr(carla.WeatherParameters, preset, None)
+    # The class also carries methods/attributes (clone, _fields, ...); only a
+    # real WeatherParameters instance is a usable preset.
+    if not isinstance(preset_obj, carla.WeatherParameters):
+        raise SessionError(f"未知天气预设 {preset}")
+    return preset_obj
+
+
+def _custom_weather_params(custom):
+    """Build the WeatherParameters for ``preset == "custom"``.
+
+    Custom weather is a *baseline plus the fields the operator moved*, not
+    a bare struct: ``carla.WeatherParameters()`` is all zeros (sun altitude
+    0 = on the horizon, fog_distance 0), which renders as a dim, fog-less
+    scene nobody asked for when the panel is on "custom" and every slider is
+    still untouched. ClearNoon -- the platform's own default preset -- is a
+    sane daylight baseline, so an empty/missing ``custom`` block is simply
+    ClearNoon and a partial block starts from it.
+
+    Unknown keys and non-numeric/non-finite values are errors, not silently
+    dropped: a typo used to do nothing at all, which looks like the weather
+    being ignored. The message names the offending key (and the accepted
+    field names for an unknown one) so the operator can fix it.
+    """
+    carla = _carla()
+    params = carla.WeatherParameters()
+    baseline = carla.WeatherParameters.ClearNoon
+    for field in _WEATHER_FIELDS:
+        setattr(params, field, getattr(baseline, field))
+    if custom is None:
+        return params
+    if not isinstance(custom, dict):
+        raise SessionError(
+            f"weather.custom 必须是对象（键为天气字段名），收到 {type(custom).__name__}")
+    unknown = sorted(k for k in custom if k not in _WEATHER_FIELDS)
+    if unknown:
+        raise SessionError(
+            "weather.custom 含未知字段：" + "、".join(unknown)
+            + "；可用字段：" + "、".join(sorted(_WEATHER_FIELDS)))
+    for key, value in custom.items():
+        # bool is a subclass of int, so float(True) == 1.0 and the "casts to a
+        # number" check below would accept ``true``/``false`` as 1/0. A weather
+        # field is a number, never a boolean; reject it explicitly.
+        if isinstance(value, bool):
+            raise SessionError(
+                f"weather.custom.{key} 需要数字，收到布尔值 "
+                f"{str(value).lower()}")
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise SessionError(
+                f"weather.custom.{key} 必须是数字，收到 {value!r}") from None
+        if not math.isfinite(number):
+            raise SessionError(
+                f"weather.custom.{key} 必须是有限数值，收到 {value!r}")
+        # Range check runs after the finite check so NaN/inf never produce a
+        # nonsense bounds message. Fields with no published bound are only
+        # required to be finite numbers.
+        low, high = _WEATHER_BOUNDS.get(key, (None, None))
+        if ((low is not None and number < low)
+                or (high is not None and number > high)):
+            if low is not None and high is not None:
+                allowed = f"{low:g}–{high:g}"
+            elif low is not None:
+                allowed = f"≥ {low:g}"
+            else:
+                allowed = f"≤ {high:g}"
+            raise SessionError(
+                f"weather.custom.{key} 应在 {allowed} 之间，收到 {value!r}")
+        setattr(params, key, number)
+    return params
+
+
+def validate_weather_config(weather_cfg) -> None:
+    """Validate a ``config['weather']`` block with no world and no session.
+
+    ``POST /sessions`` and ``POST /sessions/preview_map`` carry the weather
+    block inside a fresh config. Running this before the session is created --
+    and, for preview_map, before the *current* session is destroyed -- turns a
+    bad value into a 400 that leaves the operator's world untouched.
+    """
+    if weather_cfg is None:
+        weather_cfg = {}
+    if not isinstance(weather_cfg, dict):
+        raise SessionError(
+            f"weather 必须是对象，收到 {type(weather_cfg).__name__}")
+    preset = weather_cfg.get("preset", "ClearNoon")
+    _resolve_weather_params(preset, weather_cfg.get("custom"))
+
+
+def validate_new_session_config(config: dict) -> None:
+    """Cheap, world-free validation of a fresh session config.
+
+    Covers the two things a create would otherwise reject only *after* side
+    effects: the map allow-list and the weather block. ``preview_map`` runs
+    this before it destroys the current session, so a bad config never costs
+    the operator a running world.
+    """
+    if not isinstance(config, dict):
+        raise SessionError("会话配置必须是对象")
+    if config.get("map") in paths.EXCLUDED_MAPS:
+        raise SessionError(f"{config.get('map')} 不在可选地图列表里")
+    validate_weather_config(config.get("weather"))
+
+
 class Session:
     def __init__(self, session_id: str, config: dict):
         self.id = session_id
@@ -668,24 +795,8 @@ class Session:
             self.world.apply_settings(settings)
 
     def _resolve_weather(self, preset, custom):
-        """Validate a (preset, custom) pair and return its WeatherParameters.
-
-        Pure: it never touches ``self.world``, so the same check can run at write
-        time (in the ``created`` state, before a world exists) and when preview
-        applies the stored config. Unknown presets and bad custom values raise
-        SessionError naming the offending input.
-        """
-        carla = _carla()
-        if not isinstance(preset, str):
-            raise SessionError(f"weather.preset 必须是字符串，收到 {preset!r}")
-        if preset == "custom":
-            return self._custom_weather(custom)
-        preset_obj = getattr(carla.WeatherParameters, preset, None)
-        # The class also carries methods/attributes (clone, _fields, ...); only a
-        # real WeatherParameters instance is a usable preset.
-        if not isinstance(preset_obj, carla.WeatherParameters):
-            raise SessionError(f"未知天气预设 {preset}")
-        return preset_obj
+        """Instance wrapper around the module-level, world-free validator."""
+        return _resolve_weather_params(preset, custom)
 
     def _apply_weather(self):
         weather_cfg = self.config.get("weather", {}) or {}
@@ -694,61 +805,8 @@ class Session:
             self._resolve_weather(preset, weather_cfg.get("custom")))
 
     def _custom_weather(self, custom):
-        """Build the WeatherParameters for ``preset == "custom"``.
-
-        Custom weather is a *baseline plus the fields the operator moved*, not
-        a bare struct: ``carla.WeatherParameters()`` is all zeros (sun altitude
-        0 = on the horizon, fog_distance 0), which renders as a dim, fog-less
-        scene nobody asked for when the panel is on "custom" and every slider is
-        still untouched. ClearNoon -- the platform's own default preset -- is a
-        sane daylight baseline, so an empty/missing ``custom`` block is simply
-        ClearNoon and a partial block starts from it.
-
-        Unknown keys and non-numeric/non-finite values are errors, not silently
-        dropped: a typo used to do nothing at all, which looks like the weather
-        being ignored. The message names the offending key (and the accepted
-        field names for an unknown one) so the operator can fix it.
-        """
-        carla = _carla()
-        params = carla.WeatherParameters()
-        baseline = carla.WeatherParameters.ClearNoon
-        for field in _WEATHER_FIELDS:
-            setattr(params, field, getattr(baseline, field))
-        if custom is None:
-            return params
-        if not isinstance(custom, dict):
-            raise SessionError(
-                f"weather.custom 必须是对象（键为天气字段名），收到 {type(custom).__name__}")
-        unknown = sorted(k for k in custom if k not in _WEATHER_FIELDS)
-        if unknown:
-            raise SessionError(
-                "weather.custom 含未知字段：" + "、".join(unknown)
-                + "；可用字段：" + "、".join(sorted(_WEATHER_FIELDS)))
-        for key, value in custom.items():
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                raise SessionError(
-                    f"weather.custom.{key} 必须是数字，收到 {value!r}") from None
-            if not math.isfinite(number):
-                raise SessionError(
-                    f"weather.custom.{key} 必须是有限数值，收到 {value!r}")
-            # Range check runs after the finite check so NaN/inf never produce a
-            # nonsense bounds message. Fields with no published bound are only
-            # required to be finite numbers.
-            low, high = _WEATHER_BOUNDS.get(key, (None, None))
-            if ((low is not None and number < low)
-                    or (high is not None and number > high)):
-                if low is not None and high is not None:
-                    allowed = f"{low:g}–{high:g}"
-                elif low is not None:
-                    allowed = f"≥ {low:g}"
-                else:
-                    allowed = f"≤ {high:g}"
-                raise SessionError(
-                    f"weather.custom.{key} 应在 {allowed} 之间，收到 {value!r}")
-            setattr(params, key, number)
-        return params
+        """Instance wrapper around the module-level, world-free builder."""
+        return _custom_weather_params(custom)
 
     def _spawn_point_from_waypoint(self, wp):
         carla = _carla()
@@ -2542,8 +2600,9 @@ class SessionManager:
         self.current_id: str | None = None
 
     def create(self, config: dict) -> Session:
-        if config.get("map") in paths.EXCLUDED_MAPS:
-            raise SessionError(f"{config['map']} 不在可选地图列表里")
+        # Validate before the session -- and its output dir -- exists, so a bad
+        # map or weather block is a clean 400 with no side effects.
+        validate_new_session_config(config)
         session_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
         session = Session(session_id, config)
         with self._lock:

@@ -32,6 +32,10 @@ def _payload(body: dict) -> dict:
 def create_session(config: dict = Body(...)):
     try:
         cfg = _payload(config)
+        # Validate before the session (and its run dir) exists: an invalid map
+        # or weather block must be a clean 400, not a session stuck in "created"
+        # that only fails once preview loads the world.
+        session_runner.validate_new_session_config(cfg)
         session = session_runner.manager.create(cfg)
     except session_runner.SessionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -71,6 +75,11 @@ def preview_map(config: dict = Body(...)):
     """
     try:
         cfg = _payload(config)
+        # Validate the *whole* fresh config before touching the live world. The
+        # current session is destroyed below, so a bad weather value (or map)
+        # discovered only after that would cost the operator a running preview;
+        # validating first means an invalid request leaves it exactly as it was.
+        session_runner.validate_new_session_config(cfg)
         current = session_runner.manager.current()
         if current is not None and current.state in (
                 "preview", "preview_loading", "running", "error", "created"):
