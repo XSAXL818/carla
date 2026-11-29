@@ -25,7 +25,10 @@ from typing import Any
 
 from . import carla_bridge, catalog, paths
 
-PREVIEW_HZ = 3.0          # slow tick while configuring
+PREVIEW_HZ = 30.0         # preview tick while configuring (was 3 Hz: visibly choppy;
+                          # the shipping build sustains 64 Hz, and the overrun watchdog
+                          # below still degrades to PREVIEW_FALLBACK_HZ if the host cannot
+                          # keep up, so a high default cannot wedge the editor)
 PREVIEW_FALLBACK_HZ = 0.5  # used when the preview tick cannot keep its budget
 # Steps the clock with this delta when the simulator will not say what the tick
 # advanced (its fixed delta is gone: synchronous mode was lost). The loop keeps
