@@ -30,7 +30,67 @@
 - 别再试：不要用 `time.sleep()` 代替等帧——异步模式下帧不一定按时到；用回调序号自增判断。
 - 证据：`acceptance/evidence-20-vehicle-art/probe_loop.py` 的三次重复实测；`Plugins/Carla/Source/Carla/Sensor/SceneCaptureSensor.cpp:99-104`。
 
-## 生成图片的"不裁切"保证要靠数值，不要靠肉眼
+## `PostMessage` 点不动 `-game` 窗口的面板；真实注入输入可以，但坐标要靠实测
+
+- 日期：2026-11-29
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`（`-game` 模式）
+- 现象：对 `-game` 窗口 `PostMessage(WM_MOUSEMOVE/WM_LBUTTONDOWN/WM_LBUTTONUP)`
+  **完全无效**，面板毫无反应，看起来像「按钮坏了」。改成真实注入输入
+  （`SetCursorPos` + `mouse_event`，必要时先 `AttachThreadInput` + ALT 抢前台）
+  则**有效**——已实测：同一个像素坐标，post 后日志无变化，真实点击后立刻出现
+  `run layout: config region re-shown`。
+- 根因：`WindowsApplication.cpp` 把 `WM_*BUTTON*` 走 `DeferMessage` 交给消息泵；
+  Slate 的路由还要求窗口持有真实激活状态，post 来的消息不满足，
+  而真实注入输入会先经过 `SetForegroundWindow` 那一跳。两条已知前提：
+  ① 必须先抢到前台（`SetForegroundWindow` 在非前台进程里会被拒，
+  要先 `keybd_event` 打一下 ALT 再 `AttachThreadInput`）；
+  ② `PrintWindow(hwnd,hdc,3)` 的截图尺寸是 **1296×759**，而 client 是 **1280×720**，
+  两者不等，所以 capture 像素**不能**直接当 client 像素用。
+- 做法：验证 -game 面板的点击，用真实注入输入，并且**坐标一律实测**：
+  先截图，再按 fill 颜色量出目标控件的 bbox（本项目的 `停止并导出` 是唯一的
+  accent teal 填充，量到 `x 1187..1270, y 47..70`），点其中心。
+  不要照着肉眼估计的 y 去点——本轮 y 猜 33/45 全落空，实测 52/58 才命中。
+  更稳的办法：照 `TestPlatform.Panel` / `TestPlatform.StartBackend` 的既有模式
+  加一个控制台命令，让它调用按钮处理函数本身（本轮加了
+  `TestPlatform.RunLayout 1|0` → `SetRunExpanded`），并从日志核对，
+  GUI 输入只用来证明按钮真的连着这个函数。
+- 别再试：postclick（`PostMessage` 那条路）在 -game 窗口上就是不通，别浪费时间；
+  也别用「扫一串候选 y 坐标」代替量 bbox——本轮扫了 21 个点只中 1 个。
+- 证据：`Saved/runstate/clicktheory.ps1` 的实测输出——post 于 (1147,58) 后
+  `run layout:` 无新行，real click 于同点后出现
+  `LogTestPlatformUI: run layout: config region re-shown, session still running`；
+  `Engine/Source/Runtime/ApplicationCore/Private/Windows/WindowsApplication.cpp` 的
+  `case WM_LBUTTONDOWN` 分支走 `DeferMessage`。
+
+## 面板显示 0.0 km/h 要先查后端原始 JSON，别当成符号显示错
+
+- 日期：2026-11-29
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal` TestPlatform
+- 现象：运行态截图里速度恒为 `0.0 km/h`，而画面里主车在用正常速度行驶，
+  很容易判成「显示错误」。
+- 根因：`speed_kmh` 一路都在（后端 `_ego_pose()` 用 `actor.get_velocity()` 取模长
+  ×3.6，`/sessions/current` 原样返回，C++ 侧 `TryGetNumberField` 正常解析）。
+  那次 0.0 是**真值**：主车在等红灯。实测已确认——`ego.is_at_traffic_light()=True`、
+  `ego.get_traffic_light()` 返回 id=16 `state=Red`，`throttle=0.000 brake=0.600`，
+  40 m 内只有两个红绿灯、没有其他车辆；此时车已走 86.64 m（不是「计划跑完了」）。
+- 做法：判「显示错 / 后端无值 / 真停滞」只看两件原始事实——
+  ① `curl /sessions/current` 的 `ego.speed_kmh` 与 `ego.control.{throttle,brake}`
+  ② 同一时刻的截图。两者一致就是真值，不一致才是显示错。
+  想知道车为什么停，用 `Saved/runstate/probe_ego.py` 直接读活世界：
+  `ego.is_at_traffic_light()` / `get_traffic_light()` 能一句话定性，
+  不要靠读代码猜。另外截图取证时**必须挑后端报高速度的那一刻**
+  （轮询到 `speed_kmh>15` 再拍），否则拍到的很可能是一次正常等灯。
+- 别再试：不要因为「车在动、数字是 0」就改显示层；也不要相信「两张截图间隔 23 s
+  速度还是 0」这种叙述——`00:23` 与 `22.6 s` 分别是运行条与底栏两种格式的同一个
+  时刻，不是两次采样。**也不要只看行驶距离就推断停滞原因**：曾据「停在计划
+  起点前 8.6 m」推断是 BehaviorAgent 计划用尽，随后实测推翻了它（那次是
+  `map_spawn_point` 出生、红灯前停车；另一次走 86.64 m 也停在红灯前）。
+- 证据：`Saved/runstate/speed2-shots/json-02.json`（`speed_kmh: 25.97`）与
+  `topbar-02.png`（屏上 `25.9 km/h`）；`Saved/runstate/stallpt1-probe.txt`
+  （`is_at_traffic_light()=True`、`get_traffic_light() id=16 state=Red`、
+  `throttle=0.000 brake=0.600`、`travelled=86.64 m`）；`why3-probe.txt`
+  （另一次停在 40 m 内无车、前方 43 m 灯 Yellow 的位置）；
+  `Platform/runs/20261129-153332-415d44/metrics.csv` 的 110 s 零速窗口。
 
 - 日期：2026-11-29
 - 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`

@@ -72,6 +72,14 @@ public:
 	void SetSessionStopping(bool bStopping);
 	bool IsRunMode() const { return bRunMode; }
 	/**
+	 * During a run: re-show the config region (true) or collapse it back (false).
+	 * Exactly what the run bar's 「返回配置」 / 「收起配置」 button calls, so the
+	 * console command `TestPlatform.RunLayout` can exercise the same layout change
+	 * without a click (see the registration in TestPlatformModule.cpp).
+	 */
+	void SetRunExpanded(bool bExpanded);
+	bool IsRunExpanded() const { return bRunExpanded; }
+	/**
 	 * Is a map load in flight according to the backend? GET /sessions/current
 	 * reports state=preview_loading for the whole 30-90 s a load_world blocks the
 	 * simulator, which is the window in which GET /health cannot answer honestly.
@@ -141,10 +149,15 @@ private:
 	EVisibility RunBarVisibility() const;
 	/** 运行中 · 配置已锁定 while the full panel is shown during a run. */
 	EVisibility RunLockHintVisibility() const;
+	/**
+	 * The bottom bar is the config screen's footer and collapses during a run: the
+	 * run bar already carries the status line and both run-time verbs, so leaving
+	 * this bar up printed 「停止并导出」 and 「运行中 · …」 twice in two formats.
+	 */
+	EVisibility BottomBarVisibility() const;
 	/** True while the config controls must be read-only (session running). */
 	bool IsConfigLocked() const { return bRunMode; }
 
-	void SetRunExpanded(bool bExpanded);
 	/** 「停止并导出」: first click arms a 3 s confirmation, the second stops. */
 	void OnStopClicked();
 	void TickStopConfirm();
@@ -273,10 +286,6 @@ private:
 	TSharedPtr<STextBlock> StopLabelText;
 	/** the run bar's 返回配置 label (turns into 收起配置 once the panel is back) */
 	TSharedPtr<STextBlock> ReturnLabelText;
-	/** the bottom bar's 停止 button, shown only while a session really runs (F3) */
-	TSharedPtr<SButton> BottomStopButton;
-	/** its label: the same confirmed verb the run bar carries */
-	TSharedPtr<STextBlock> BottomStopLabel;
 	TSharedPtr<STextBlock> MapChipText;
 	TSharedPtr<STextBlock> WeatherChipText;
 	TSharedPtr<STextBlock> CaptionText;

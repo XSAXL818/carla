@@ -277,6 +277,32 @@ void FTestPlatformModule::StartupModule()
 				}
 			}));
 	}
+	// Same action as the run bar's 「返回配置」 / 「收起配置」 button, exposed so the
+	// run layout can be exercised without a click: a -game window does not take
+	// synthetic mouse input from another process (Slate only routes a press after a
+	// real focus change), so a posted WM_LBUTTONDOWN never flips the layout and
+	// would make the layout look untestable. This calls the same SetRunExpanded the
+	// button's handler calls.
+	if (IConsoleManager::Get().FindConsoleObject(TEXT("TestPlatform.RunLayout")) == nullptr)
+	{
+		IConsoleManager::Get().RegisterConsoleCommand(
+			TEXT("TestPlatform.RunLayout"),
+			TEXT("During a run: 1 re-shows the config region (same as 返回配置), 0 collapses it again (收起配置)."),
+			FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+			{
+				FTestPlatformModule* Module = GModuleInstance;
+				if (!Module || !Module->UI.IsValid())
+				{
+					UE_LOG(LogTestPlatform, Warning,
+						TEXT("TestPlatform.RunLayout: no panel to act on"));
+					return;
+				}
+				const bool bExpand = Args.Num() > 0 && Args[0] != TEXT("0");
+				UE_LOG(LogTestPlatform, Log,
+					TEXT("TestPlatform.RunLayout %s"), bExpand ? TEXT("1") : TEXT("0"));
+				Module->UI->SetRunExpanded(bExpand);
+			}));
+	}
 }
 
 void FTestPlatformModule::ShutdownModule()

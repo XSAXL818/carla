@@ -270,7 +270,12 @@ void STestPlatformUI::Construct(const FArguments& InArgs)
 				.Visibility_Lambda([this]() { return RunLockHintVisibility(); })
 				[MakeRunLockHint()]
 			]
-			+ SVerticalBox::Slot().AutoHeight()[MakeBottomBar()]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBox)
+				.Visibility_Lambda([this]() { return BottomBarVisibility(); })
+				[MakeBottomBar()]
+			]
 		]
 		// loading overlay
 		+ SOverlay::Slot()
@@ -486,8 +491,23 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 			[
 				SNew(SButton).ButtonStyle(&BtnPrimary()).ContentPadding(FMargin(16.f, 7.f))
 				// One handler, but the label and the action agree: outside a run it
-				// enters the world, inside a run it only changes what is shown. It
-				// used to say 「运行中 · 返回配置」 while calling StopSessionNow().
+				// enters the world (LoadSelectedMap + StartSessionNow), and that is
+				// the only thing this button does. It used to say 「运行中 · 返回配置」
+				// while calling StopSessionNow().
+				//
+				// During a run it is *collapsed*, because the verb it would show is
+				// the run bar's: while bRunMode it relabelled itself to
+				// ReturnLabel() and called SetRunExpanded -- byte for byte what the
+				// run bar's 「返回配置」 / 「收起配置」 already does, one row below it.
+				// Two buttons, same label, same action, same screen is not a second
+				// entry point, it is the same entry point twice; and it made the
+				// panel's most prominent slot mean "start a run" in one state and
+				// "toggle a view" in the other. The run bar owns every run-time
+				// verb, so the toggle lives there and only there.
+				.Visibility_Lambda([this]()
+				{
+					return bRunMode ? EVisibility::Collapsed : EVisibility::Visible;
+				})
 				.IsEnabled_Lambda([this]() { return !bStopping; })
 				.OnClicked_Lambda([this]() { OnPrimaryClicked(); return FReply::Handled(); })
 				[
@@ -527,6 +547,24 @@ EVisibility STestPlatformUI::RunLockHintVisibility() const
 	return (bUIVisible && bRunMode && bRunExpanded) ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
+EVisibility STestPlatformUI::BottomBarVisibility() const
+{
+	// The bottom bar is the *config screen's* footer: a status line plus
+	// 「进入 CARLA 世界」. While a run is live the run bar carries both -- the
+	// status line and every verb -- so this bar collapses as a whole.
+	//
+	// Collapsing the bar, rather than gating each control inside it, is what makes
+	// the separation hold: previously the stop button was kept out of the config
+	// screen with `Session.IsRunning() ? Visible : Collapsed` while the run bar was
+	// already showing the same verb, so a run displayed 「停止并导出」 twice in a
+	// row, and printed 「运行中 · …」 twice in two different formats.
+	if (!bUIVisible)
+	{
+		return EVisibility::Collapsed;
+	}
+	return bRunMode ? EVisibility::Collapsed : EVisibility::Visible;
+}
+
 FString STestPlatformUI::RunStatusLine() const
 {
 	// Everything here comes from the FSessionStatus the module already polls;
@@ -563,6 +601,7 @@ FText STestPlatformUI::StopLabel() const
 
 void STestPlatformUI::SetRunExpanded(bool bExpanded)
 {
+	const bool bChanged = (bRunExpanded != bExpanded);
 	bRunExpanded = bExpanded;
 	// Collapsing the panel again is a pure view change: the session keeps running
 	// and the camera keeps following it.
@@ -570,6 +609,18 @@ void STestPlatformUI::SetRunExpanded(bool bExpanded)
 	{
 		SetStatus(LOCTEXT("ConfigLocked",
 			"运行中 · 配置已锁定（返回配置只切换显示，会话仍在运行；停止请用「停止并导出」）").ToString());
+	}
+	if (bChanged)
+	{
+		// Which of the two run layouts is on screen is a fact the log should carry:
+		// the bottom bar must be gone in *both* of them, and that is only checkable
+		// if the layout transition is recorded rather than inferred from pixels.
+		UE_LOG(LogTestPlatformUI, Log,
+			TEXT("run layout: %s (session state %s)"),
+			bExpanded ? TEXT("config region re-shown, session still running")
+				: TEXT("config region collapsed, run bar only"),
+			*Session.State);
+		GLog->Flush();
 	}
 	UpdateChrome();
 }
@@ -585,6 +636,15 @@ void STestPlatformUI::SetSessionRunning(bool bRunning)
 		bRunExpanded = false;
 		bStopArmed = false;
 		bStopping = false;
+		if (bChanged)
+		{
+			// The run-time status line is the run bar's and dies with it. Leaving
+			// the last 「运行中 · …」 in StatusDetail printed it, stale, on the very
+			// config screen the run had just returned to. A caller with a better
+			// fact (StopSessionNow knows the session id, the poll knows the state)
+			// overwrites this immediately after.
+			SetStatus(LOCTEXT("RunEnded", "运行已结束，配置已解锁").ToString());
+		}
 	}
 	else if (bChanged)
 	{
@@ -1792,39 +1852,22 @@ TSharedRef<SWidget> STestPlatformUI::MakeBottomBar()
 				SAssignNew(StatusText, STextBlock).Font(F(10))
 				.ColorAndOpacity(FSlateColor(ColMuted))
 			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.f, 0.f, 8.f, 0.f))
-			[
-				// F3: 停止 belongs to the running state only. `IsActive()` also
-				// counts `preview`, so the button used to sit next to 「进入 CARLA
-				// 世界」 in the config screen with nothing to stop.
-				//
-				// While it is visible it is the *same* confirmed verb the run bar
-				// carries -- one handler, one label -- so no stop path in the panel
-				// can skip the 3 s confirmation.
-				SAssignNew(BottomStopButton, SButton)
-				.ButtonStyle(&BtnGhost()).ContentPadding(FMargin(14.f, 7.f))
-				.Visibility_Lambda([this]()
-				{
-					return Session.IsRunning() ? EVisibility::Visible : EVisibility::Collapsed;
-				})
-				.IsEnabled_Lambda([this]() { return !bStopping; })
-				.OnClicked_Lambda([this]() { OnStopClicked(); return FReply::Handled(); })
-				[
-					SAssignNew(BottomStopLabel, STextBlock)
-					.Text(LOCTEXT("StopAndExport", "停止并导出"))
-					.Font(F(11)).ColorAndOpacity(FSlateColor(ColText))
-				]
-			]
+			// The run bar owns every run-time verb and the run-time status line.
+			//
+			// This slot used to hold a second 「停止并导出」 gated on
+			// Session.IsRunning(). That gate fixed F3 (it kept the button out of the
+			// config screen, where nothing was running) but it also put a *second*
+			// copy of the destructive verb on screen exactly while the run bar was
+			// already carrying it -- and the two sat one above the other.
+			//
+			// The rule is now structural rather than a visibility lambda: while
+			// bRunMode, this whole bar collapses (see BottomBarVisibility), so it
+			// cannot show a verb or a status line the run bar already shows. The
+			// button itself is gone, not merely hidden, so no future gate can bring
+			// a second stop path back.
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
 				SNew(SButton).ButtonStyle(&BtnPrimary()).ContentPadding(FMargin(26.f, 9.f))
-				// The run bar owns the verbs while a session runs; a second
-				// 「返回配置」 here would only be the duplicate primary the review
-				// already flagged.
-				.Visibility_Lambda([this]()
-				{
-					return bRunMode ? EVisibility::Collapsed : EVisibility::Visible;
-				})
 				.IsEnabled_Lambda([this]() { return !bStopping; })
 				.OnClicked_Lambda([this]() { OnPrimaryClicked(); return FReply::Handled(); })
 				[
@@ -2146,8 +2189,13 @@ void STestPlatformUI::SetSessionStatus(const FSessionStatus& Status)
 	}
 	if (Status.IsRunning())
 	{
-		SetStatus(FString::Printf(TEXT("运行中 · %.1f km/h · %.1f s · %d 事件"),
-			Status.SpeedKmh, Status.SimTime, Status.Events));
+		// Only the run-to-run refresh: this line is shown by the **run bar**, and
+		// the run bar is now the only place that prints a run status. It must use
+		// RunStatusLine()'s format, because this string used to reach the bottom
+		// bar as 「运行中 · 0.0 km/h · 22.6 s」 while the run bar said
+		// 「运行中 · 0.0 km/h · 00:23」 -- the same fact, printed twice, in two
+		// formats. One formatter, one format.
+		SetStatus(RunStatusLine());
 	}
 	UpdateChrome();
 }
@@ -2497,17 +2545,20 @@ void STestPlatformUI::UpdateChrome()
 	}
 	if (PrimaryTopLabel.IsValid())
 	{
-		// The label and the action have to be the same verb. Outside a run this
-		// enters the world; inside a run it only changes what is shown.
+		// Collapsed during a run (see MakeTopBar), so there is no run-time label to
+		// keep in step: this button only ever starts one.
 		PrimaryTopLabel->SetText(bBusy || bLoadingMap
 			? LOCTEXT("Working", "处理中…")
-			: (bRunMode ? ReturnLabel() : LOCTEXT("Enter", "进入 CARLA 世界 →")));
+			: LOCTEXT("Enter", "进入 CARLA 世界 →"));
 	}
 	if (PrimaryBottomLabel.IsValid())
 	{
+		// The whole bottom bar is collapsed during a run (BottomBarVisibility), so
+		// this label only ever means "start a run" -- it cannot be the run-time
+		// toggle, and pretending it could is what put a second 返回配置 on screen.
 		PrimaryBottomLabel->SetText(bBusy || bLoadingMap
 			? LOCTEXT("Working2", "加载地图中…")
-			: (bRunMode ? ReturnLabel() : LOCTEXT("Enter2", "进入 CARLA 世界 →")));
+			: LOCTEXT("Enter2", "进入 CARLA 世界 →"));
 	}
 	if (RunBarText.IsValid())
 	{
@@ -2521,14 +2572,9 @@ void STestPlatformUI::UpdateChrome()
 	if (StopLabelText.IsValid())
 	{
 		// 停止并导出 -> 确认停止？ for StopConfirmSeconds; no modal dialog.
+		// This is the only stop label in the panel (the bottom bar's copy is gone),
+		// so the confirmation state cannot be shown in one place and not the other.
 		StopLabelText->SetText(StopLabel());
-	}
-	if (BottomStopLabel.IsValid())
-	{
-		// The bottom bar's stop is the same verb and the same handler as the run
-		// bar's (OnStopClicked), so it cannot skip the confirmation. It is a
-		// secondary entry point: the run bar's copy is the primary one.
-		BottomStopLabel->SetText(StopLabel());
 	}
 }
 
