@@ -2,13 +2,14 @@
 
 本文档写给「在一台新 Windows 机器上 clone 仓库，然后把它跑起来」的情况。按顺序做，每一步都有验证命令。
 
-三条硬事实先讲清楚，避免误判：
+四条硬事实先讲清楚，避免误判：
 
 1. **CARLA 的 UE 5.8 fork 不在 git 里。** Epic 官方启动器装的 UE 5.8 **不能替代**——CARLA fork 带定制插件。必须从原机器整目录拷贝，或按 CARLA 官方 `build-carla-ue58` 流程自行构建。
-2. **`Content/Carla`（约 51 GB）不在 git 里。** `Unreal/CarlaUnreal/.gitignore` 排除了 `/Content/Carla/`。必须从原机器或 CARLA 资源源拷贝；任何脚本都不会替你下载。
+2. **`Content/Carla`（约 51 GB）不在 git 里。** `Unreal/CarlaUnreal/.gitignore` 排除了 `/Content/Carla/`。必须从原机器或 CARLA 资源源拷贝；任何脚本都不会替你下载。**它必须在 configure 之前就位**，否则 configure 直接失败。
 3. **构建产物（`Build/`、`Intermediate/`、`Binaries/`）不在 git 里。** 跨机器无效，必须在目标机器重新生成。
+4. **插件构建输入 `Definitions.def` / `Includes.def` / `Libraries.def` / `Options.def` 不在 git 里。** 它们被 `Plugins/Carla/.gitignore` 排除，**由 CMake 生成**（本文第 6 步）。不生成它们，`Build.bat` 会在 `Carla.Build.cs:50` 读取 `Definitions.def` 时直接失败。
 
-clone 只拿到代码。下面补齐引擎、Python 环境、Content，然后用一个配置文件把所有路径定下来。
+clone 只拿到代码。下面补齐引擎、Python 环境、Content，用 CMake 生成插件构建输入，再用一个配置文件把所有路径定下来。
 
 ---
 
@@ -20,9 +21,10 @@ clone 只拿到代码。下面补齐引擎、Python 环境、Content，然后用
 | 后端 Python（`Platform/backend`） | ✅ | 含 `requirements.txt`、`environment.yml` |
 | 工具脚本（`Platform/tools`） | ✅ | 含 `setup.ps1`、共享解析器、终端片段模板 |
 | 入口关卡 `Content/TestPlatform/` | ✅ | 唯一入库的 Content |
-| **`Content/Carla/`（约 51 GB）** | ❌ | `Unreal/CarlaUnreal/.gitignore` 排除 |
+| **`Content/Carla/`（约 51 GB）** | ❌ | `Unreal/CarlaUnreal/.gitignore` 排除；configure 前必须就位 |
 | **CARLA UE 5.8 fork（几十 GB）** | ❌ | 独立安装 |
 | **`Build/`、`Intermediate/`、`Binaries/`** | ❌ | 跨机器无效，必须重生成 |
+| **`Plugins/Carla/*.def`（四个构建输入）** | ❌ | `Plugins/Carla/.gitignore` 排除；**由第 6 步 CMake 生成** |
 | `platform.config.json` | ❌ | 按机器生成，`.gitignore` 排除；模板 `platform.config.example.json` 入库 |
 
 ---
@@ -36,8 +38,14 @@ clone 只拿到代码。下面补齐引擎、Python 环境、Content，然后用
 | PowerShell | **7.x**（不是 5.1） | `pwsh --version` |
 | Miniconda / Anaconda | 任意近期版本 | `conda --version` |
 | Visual Studio 2022 | 含「使用 C++ 的游戏开发」工作负载 | `& "${env:ProgramFiles}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName` |
+| **CMake** | **≥ 3.27.2**（`CMakePresets.json` 的 `cmakeMinimumRequired`） | `cmake --version` |
+| **Ninja** | 任意近期版本 | `ninja --version` |
 
 > `launch.ps1` 和所有工具脚本都用 `#requires -Version 7.0`。Windows 自带的 `powershell.exe`（5.1）不够，必须装 PowerShell 7（`pwsh.exe`）。
+>
+> 本项目的 CMake 配置用 **Ninja** 生成器（`CMakePresets.json` 里 `"generator": "Ninja"`），所以除 CMake 外还需 Ninja。Ninja 可来自 Visual Studio 2022 的「C++ CMake 工具」组件（随 VS 安装，位于 `…\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe`），也可独立安装（`winget install Ninja-build.Ninja` 或 `pip install ninja`）并加入 `PATH`。`setup.ps1` 会检测 CMake / Ninja，缺失时给出精确修复提示。
+>
+> **首次 configure 需要联网**：`CMake/Dependencies.cmake` 在 configure 时用 FetchContent 从 GitHub（Boost、rpclib、Recast 等）与 sqlite.org 下载依赖源码。首次 configure 必须能访问外网。
 
 ---
 
@@ -68,7 +76,25 @@ git log --oneline -3
 Test-Path D:\Epic\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe   # 必须 True
 ```
 
-### 让工具找到这个引擎
+### 3.1 让 CMake 找到引擎：`CARLA_UNREAL_ENGINE_PATH`
+
+CMake 通过 `CARLA_UNREAL_ENGINE_PATH` 决定要不要构建 `Unreal/` 子目录。**不设它，`BUILD_CARLA_UNREAL` 默认 OFF，整个 `Unreal/` 被跳过，第 6 步的四个 `.def` 永远不会生成**——这是干净机器编译失败的头号原因。
+
+```powershell
+# 当前会话设置（每次 configure 前都要在同一个 shell 里设）
+$env:CARLA_UNREAL_ENGINE_PATH = 'D:\Epic\UE_5.8_Carla'
+
+# 或设为用户级持久变量，之后新开的终端都带它
+setx CARLA_UNREAL_ENGINE_PATH "D:\Epic\UE_5.8_Carla"
+```
+
+`CMake/Options.cmake:156-168` 优先读这个环境变量；`181-191` 用它是否存在来给 `BUILD_CARLA_UNREAL` 定默认值；`CMakeLists.txt:109-110` 只在 `BUILD_CARLA_UNREAL` 为 ON 时 `add_subdirectory(Unreal)`。
+
+> 也可以不设环境变量，在 configure 时显式传 `-DCARLA_UNREAL_ENGINE_PATH="D:\Epic\UE_5.8_Carla"`（见第 6 步）。
+>
+> **注意 `BUILD_CARLA_UNREAL` 是 CMake `option()`，缓存值一旦定了不会被环境变量改变。** 如果你之前已经 configure 过（缓存里是 `OFF`），只设环境变量再 `cmake --preset Release` 不生效；必须要么显式 `-DBUILD_CARLA_UNREAL=ON`，要么删掉 `Build\Release` 重来。
+
+### 3.2 让工具脚本找到引擎
 
 优先级：`-EnginePath` > `TESTPLATFORM_UE_ENGINE` > `platform.config.json` 的 `enginePath` > `.uproject` 的 `EngineAssociation` 到注册表的映射 > 常见安装目录。
 
@@ -86,46 +112,9 @@ Set-ItemProperty -Path 'HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds' -Name $a
 
 ---
 
-## 4. Python 环境与 CARLA 客户端
+## 4. 取得 `Content/Carla`（约 51 GB）
 
-### 4.1 创建 conda 环境
-
-```powershell
-conda env create -f D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend\environment.yml
-conda activate carla-testplatform
-```
-
-`environment.yml` 钉了 python 3.10 和后端依赖（与 `requirements.txt` 一致）。如果只想要依赖：
-
-```powershell
-python -m pip install -r D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend\requirements.txt
-```
-
-### 4.2 构建并安装 CARLA 客户端
-
-`carla` **不是** PyPI 包，也不是 conda 包。它是本地 editable 安装，由 CMake 目标 `carla-python-api-install` 构建。`PythonAPI/carla/pyproject.toml` 不在版本库里，是 CMake configure 时从 `.in` 模板生成的，所以必须先 configure：
-
-```powershell
-Set-Location D:\carla
-cmake --preset Release
-cmake --build Build\Release --target carla-python-api-install
-```
-
-**验证**（必须打印 `1.x`）：
-
-```powershell
-python -c "import importlib.metadata as m; print(m.version('carla'))"
-```
-
-> `carla` 模块没有 `__version__`，用 `importlib.metadata`。**0.10 客户端连 1.0 服务端会静默失败**：连接成功，之后在运行时死掉。`setup.ps1` 会检查主版本号。
-
-### 4.3 导航算法
-
-`BehaviorAgent` / `BasicAgent` 不在安装出来的 `carla` 模块里，后端直接从 `CARLA_ROOT\PythonAPI\carla` 读取。`setup.ps1` 会检查这个目录；`carlaRoot` 默认就是仓库根。
-
----
-
-## 5. 取得 `Content/Carla`（约 51 GB）
+**必须在第 6 步 configure 之前就位**：`Unreal/CMakeLists.txt:54-56` 在 `Content/Carla` 不存在时直接 `carla_error("Missing CARLA content.")`，configure 会失败。
 
 从原机器或 CARLA 资源源把整个目录复制到：
 
@@ -155,7 +144,83 @@ Test-Path D:\carla\Unreal\CarlaUnreal\Content\Carla\Maps\Town10HD_Opt.umap      
 
 ---
 
-## 6. 跑 `setup.ps1`（医生 + 引导）
+## 5. Python 环境与 CARLA 客户端依赖
+
+### 5.1 创建 conda 环境
+
+```powershell
+conda env create -f D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend\environment.yml
+conda activate carla-testplatform
+```
+
+`environment.yml` 钉了 python 3.10 和后端依赖（与 `requirements.txt` 一致）。如果只想要依赖：
+
+```powershell
+python -m pip install -r D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend\requirements.txt
+```
+
+### 5.2 `carla` 客户端由第 6 步构建
+
+`carla` **不是** PyPI 包，也不是 conda 包。它是本地 editable 安装，由 CMake 目标 `carla-python-api-install` 构建（第 6 步）。`PythonAPI/carla/pyproject.toml` 不在版本库里，是 CMake configure 时从 `.in` 模板生成的，所以必须先 configure 再安装。
+
+### 5.3 导航算法
+
+`BehaviorAgent` / `BasicAgent` 不在安装出来的 `carla` 模块里，后端直接从 `CARLA_ROOT\PythonAPI\carla` 读取。`setup.ps1` 会检查这个目录；`carlaRoot` 默认就是仓库根。
+
+---
+
+## 6. CMake configure 并生成插件构建输入（关键步骤，别跳过）
+
+`Plugins/Carla` 编译时读四个构建输入 `Definitions.def` / `Includes.def` / `Libraries.def` / `Options.def`。它们不在 git 里，唯一生产者就是本节命令。不跑它们，第 8 步 `Build.bat` 会在 `Carla.Build.cs:50` 读取 `Definitions.def` 时直接失败。
+
+本节前提（缺一不可）：
+- 已 `conda activate carla-testplatform`（configure 要找到 Python）；
+- `Content/Carla` 已就位（第 4 步）；
+- `CARLA_UNREAL_ENGINE_PATH` 指向引擎根（第 3.1 步）。
+
+```powershell
+conda activate carla-testplatform
+Set-Location D:\carla
+$env:CARLA_UNREAL_ENGINE_PATH = 'D:\Epic\UE_5.8_Carla'   # 见 3.1；也可用 setx 持久化
+
+cmake --preset Release
+```
+
+首次 configure 会联网拉依赖（见第 1 步）。configure 成功后：
+
+```powershell
+cmake --build Build\Release --target carla-unreal-configure carla-unreal-stage-libraries
+cmake --build Build\Release --target carla-python-api-install
+```
+
+各条命令的产出：
+
+| 命令 | 产出 |
+|---|---|
+| `cmake --preset Release` | 在 `Build\Release\Unreal\` 生成四个 `.def`（`file(GENERATE)`），配置整个构建图 |
+| `carla-unreal-configure` | 把四个 `.def` 以**符号链接**放进 `Unreal\CarlaUnreal\Plugins\Carla\`（及 `CarlaTools`），指向 `Build\Release\Unreal\*.def` |
+| `carla-unreal-stage-libraries` | 构建 `carla-server` / `rpc`，把 `carla-server.lib`、`rpc.lib` 复制进 `Unreal\CarlaUnreal\Plugins\Carla\Binaries\Win64\` |
+| `carla-python-api-install` | 构建并把 `carla` 客户端 pip 安装进当前 conda 环境 |
+
+**验证**（必须全部符合）：
+
+```powershell
+Test-Path D:\carla\Unreal\CarlaUnreal\Plugins\Carla\Definitions.def                  # True
+(Get-Item D:\carla\Unreal\CarlaUnreal\Plugins\Carla\Definitions.def).LinkType        # SymbolicLink
+Test-Path D:\carla\Build\Release\Unreal\Libraries.def                                # True
+Test-Path D:\carla\Unreal\CarlaUnreal\Plugins\Carla\Binaries\Win64\carla-server.lib  # True
+python -c "import importlib.metadata as m; print(m.version('carla'))"                # 1.x
+```
+
+> **Windows 符号链接**：`carla-unreal-configure` 用 `cmake -E create_symlink` 建软链，需要 Windows「开发者模式」（设置 → 系统 → 开发者选项）已开启，或以管理员身份运行，否则创建失败。
+>
+> **已 configure 过的树**：`BUILD_CARLA_UNREAL` / `CARLA_UNREAL_ENGINE_PATH` 都是 CMake 缓存值，改变环境变量不会覆盖它们。二选一：用 `cmake --preset Release -DBUILD_CARLA_UNREAL=ON -DCARLA_UNREAL_ENGINE_PATH="D:\Epic\UE_5.8_Carla"` 重配，或删掉 `Build\Release` 后从头执行本节。
+>
+> 这几个 target 的依赖顺序来自仓库自带的 `Skills/ue58/build-carla-ue58/SKILL.md`：LibCarla → Python API → `carla-unreal` → editor。
+
+---
+
+## 7. 跑 `setup.ps1`（医生 + 引导）
 
 先只读检查：
 
@@ -163,7 +228,7 @@ Test-Path D:\carla\Unreal\CarlaUnreal\Content\Carla\Maps\Town10HD_Opt.umap      
 pwsh -NoProfile -File D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\setup.ps1 -Check
 ```
 
-它会逐个检查并打印 PASS/FAIL；FAIL 行下面给出确切的修复命令。**全部 PASS 时退出码为 0**，且 `-Check` 不写任何文件。
+它会逐个检查并打印 PASS/FAIL；FAIL 行下面给出确切的修复命令。它也会检测 CMake / Ninja 是否就绪。**全部 PASS 时退出码为 0**，且 `-Check` 不写任何文件。
 
 然后生成配置：
 
@@ -208,23 +273,25 @@ pwsh -NoProfile -File ...\setup.ps1 -Force -EnginePath D:\Epic\UE_5.8_Carla -Con
 
 ---
 
-## 7. 构建 UE 工程
+## 8. 构建 UE 工程
 
-先删掉从别的机器带来的中间产物（它们会写死原机器的绝对路径）：
+**全新 clone**：什么都不用删，直接执行本节的 `Build.bat`（第 6 步已经 configure 过）。
+
+**从另一台机器拷来的树**：先删掉写死旧绝对路径的中间产物。注意 `Build/` 是第 6 步 configure 的产物、也是四个 `.def` 软链和 `Libraries.def` 里那些 `.lib` 的所在地——**删了 `Build/` 就必须重跑第 6 步**，单独删 `Build/` 再 `Build.bat` 一定失败：
 
 ```powershell
 Set-Location D:\carla
 Remove-Item -Recurse -Force Build -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force Unreal\CarlaUnreal\Intermediate -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force Unreal\CarlaUnreal\Binaries -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force Unreal\CarlaUnreal\Saved -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force Unreal\CarlaUnreal\Intermediate, Unreal\CarlaUnreal\Binaries, Unreal\CarlaUnreal\Saved -ErrorAction SilentlyContinue
 Get-ChildItem Unreal\CarlaUnreal\Plugins -Directory | ForEach-Object {
   Remove-Item -Recurse -Force "$($_.FullName)\Intermediate" -ErrorAction SilentlyContinue
   Remove-Item -Recurse -Force "$($_.FullName)\Binaries" -ErrorAction SilentlyContinue
 }
+# 旧 .def 软链指向旧机器的 Build，删掉让第 6 步重建
+Remove-Item Unreal\CarlaUnreal\Plugins\Carla\*.def -ErrorAction SilentlyContinue
 ```
 
-然后（`<engine>` 换成第 3 步的引擎目录）：
+删除后**重新执行第 6 步**（`$env:CARLA_UNREAL_ENGINE_PATH` → `cmake --preset Release` → 两个 `--target`），再回来编译（`<engine>` 换成第 3 步的引擎目录）：
 
 ```powershell
 & "<engine>\Engine\Build\BatchFiles\Build.bat" CarlaUnrealEditor Win64 Development `
@@ -242,7 +309,7 @@ Test-Path D:\carla\Unreal\CarlaUnreal\Binaries\Win64\UnrealEditor-TestPlatform.d
 
 ---
 
-## 8. 跑起来
+## 9. 跑起来
 
 先确认解析结果（不启动任何东西）：
 
@@ -251,7 +318,7 @@ pwsh -NoProfile -File D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\t
 pwsh -NoProfile -File D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend\launch.ps1 -Check
 ```
 
-两个 `RESOLVED` 行应指向第 6 步写入的引擎和解释器。
+两个 `RESOLVED` 行应指向第 7 步写入的引擎和解释器。
 
 启动后端 + 编辑器（低画质）：
 
@@ -272,22 +339,27 @@ UE 面板也会自动拉起后端：它把解析结果写到 `Unreal\CarlaUnreal
 
 ---
 
-## 9. 常见故障对照
+## 10. 常见故障对照
 
 | 现象 | 原因 / 修复 |
 |---|---|
 | 双击 `.uproject` 提示 Missing Plugin | 用的是 Epic 官方 UE 5.8，不是 CARLA fork。装 fork，并用第 3 步注册表/`enginePath` 指向它 |
+| `configure` 报 `Missing CARLA content.` | `Content/Carla` 还没就位。它必须在 configure 之前存在，见第 4 步 |
+| configure 后 `Build\Release\Unreal` 不存在 / 没有 `carla-unreal-configure` target | 没设 `CARLA_UNREAL_ENGINE_PATH`，`BUILD_CARLA_UNREAL` 默认 OFF，`Unreal/` 整段被跳过。见第 6 步；已 configure 过则用 `-DBUILD_CARLA_UNREAL=ON -DCARLA_UNREAL_ENGINE_PATH=...` 重配或删 `Build\Release` 重来 |
+| 编译失败，报找不到 `Definitions.def` | 没生成插件构建输入。设置 `CARLA_UNREAL_ENGINE_PATH`、确认 `Content/Carla` 已就位，然后重跑第 6 步的 `cmake --preset Release` 与 `cmake --build Build\Release --target carla-unreal-configure`（必要时加 `carla-unreal-stage-libraries`） |
+| `carla-unreal-configure` 创建符号链接失败 | Windows 未开「开发者模式」。设置 → 系统 → 开发者选项 打开，或以管理员身份运行第 6 步 |
+| configure 卡在下载依赖 / 超时 | configure 阶段要联网从 GitHub / sqlite.org 拉 FetchContent 依赖，见第 1 步 |
 | `setup.ps1` 报 `engine hint skipped: CARLA_UNREAL_ENGINE_PATH ...` | 这个 CMake 变量指向未构建的引擎源码树。设置 `enginePath` 或 `TESTPLATFORM_UE_ENGINE`，或让它指向真正的引擎根 |
 | `缺少编辑器二进制：Z:\...`（配置里的路径） | `platform.config.json` 的 `enginePath` 写错了。脚本会命名这个路径和来源，不会回退到别的引擎 |
-| 编译失败，报找不到 `Definitions.def` | 没先 `cmake --preset Release`，`Build/CMakeCache.txt` 不存在 |
-| 编译失败且报原机器的绝对路径 | 没删 `Intermediate`/`Binaries`，见第 7 步 |
+| 编译失败且报原机器的绝对路径 | 没删 `Intermediate`/`Binaries`，见第 8 步 |
 | 编辑器起来但地图是空的 | `Content/Carla` 拷漏了 `__ExternalActors__` 或 `Static` |
 | 面板不出现 | 当前地图不是入口关卡；或 `Config/DefaultEngine.ini` 的 `GameDefaultMap` 没指向 `L_TestPlatformEntry` |
 | 面板显示「配置后端未运行」 | 后端没起，或 `backendPort` 与 `-TestPlatformBackend=` 不一致（默认 8765） |
 | `import carla` 失败 | 没跑 `carla-python-api-install`，或 `pythonExe`/`condaEnv` 指错 |
 | `setup.ps1` 报 `carla 0.10.x, not 1.x` | 指到了旧环境（例如 `carla10`）。0.10 客户端连 1.0 服务端会静默失败；改成含 1.0 客户端的环境 |
 | `setup.ps1` 报 `backend deps` FAIL | `python -m pip install -r ...\Platform\backend\requirements.txt` |
-| `setup.ps1` 报 `content missing` | `Content/Carla` 不在 git 里，见第 5 步 |
+| `setup.ps1` 报 `cmake` / `ninja` FAIL | 按第 1 步装 CMake（≥ 3.27.2）与 Ninja，并放进 `PATH`（或装 VS「C++ CMake 工具」组件） |
+| `setup.ps1` 报 `content missing` | `Content/Carla` 不在 git 里，见第 4 步 |
 | UE 日志里 `pythonExe unresolved in the client` | 没有任何层提供解释器。跑 `setup.ps1` 生成 `platform.config.json`，或设置 `pythonExe`/`condaEnv` |
 | `platform.config.json is not valid JSON` | 修 JSON，或删掉让 `setup.ps1` 重新生成 |
 | 改了 `platform.config.json` 但 UE 面板仍用旧值 | 面板运行时写的 `Saved/TestPlatform/backend.json` 优先于它。删掉那个 runtime 文件或通过面板改 |

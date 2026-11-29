@@ -15,6 +15,8 @@
     single human-facing configuration the runtime scripts and the UE module read.
 
     Dependencies checked:
+      cmake     CMake >= 3.27.2 (the whole build is CMake-driven)
+      ninja     the Ninja generator CMakePresets.json selects
       engine    UnrealEditor.exe of the CARLA UE fork
       project   the .uproject under Unreal\
       python    an interpreter that can import carla 1.x
@@ -145,6 +147,68 @@ try {
     Add-Result 'helper library' $false "cannot load $helper ($($_.Exception.Message))" 'restore the file from git'
     Write-Host ("FAIL  helper library  {0}" -f $_.Exception.Message) -ForegroundColor Red
     exit 1
+}
+
+# --------------------------------------------------------------------------- #
+# 0. build tools: CMake + Ninja (the build is CMake/Ninja driven)
+# --------------------------------------------------------------------------- #
+function Find-BuildTool {
+    # PATH first, then explicit install locations (VS bundles both). Globs let
+    # one pattern cover every Visual Studio edition/version directory.
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [string[]]$FallbackGlobs = @()
+    )
+    $cmd = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $cmd) { return $cmd.Source }
+    foreach ($glob in $FallbackGlobs) {
+        $hit = Get-ChildItem -Path $glob -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $hit) { return $hit.FullName }
+    }
+    return $null
+}
+
+$vsRoots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+$cmakeGlobs = @((Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'))
+$ninjaGlobs = @()
+foreach ($vsRoot in $vsRoots) {
+    $cmakeGlobs += (Join-Path $vsRoot 'Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe')
+    $ninjaGlobs += (Join-Path $vsRoot 'Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe')
+}
+$ninjaGlobs += (Join-Path $env:ProgramFiles 'CMake\bin\ninja.exe')
+
+$cmakeMin = [version]'3.27.2'
+$cmakeExe = Find-BuildTool -Name 'cmake' -FallbackGlobs $cmakeGlobs
+if ($null -eq $cmakeExe) {
+    Add-Result 'cmake' $false 'not found on PATH or in a standard install location' `
+        'install CMake >= 3.27.2 (https://cmake.org/download/) and put its bin directory on PATH'
+} else {
+    $cmakeVersion = $null
+    try {
+        $cmakeVersionText = (& $cmakeExe --version 2>&1 | Select-Object -First 1)
+        if ($cmakeVersionText -match '(\d+\.\d+\.\d+)') { $cmakeVersion = [version]$Matches[1] }
+    } catch {
+        $cmakeVersionText = $_.Exception.Message
+    }
+    if ($null -eq $cmakeVersion) {
+        Add-Result 'cmake' $false ("could not read its version: {0} ({1})" -f $cmakeVersionText, $cmakeExe) `
+            'reinstall CMake >= 3.27.2'
+    } elseif ($cmakeVersion -lt $cmakeMin) {
+        Add-Result 'cmake' $false ("{0} is too old ({1}); need >= {2}" -f $cmakeExe, $cmakeVersion, $cmakeMin) `
+            'install CMake >= 3.27.2 and put it first on PATH'
+    } else {
+        Add-Result 'cmake' $true ("{0} ({1})" -f $cmakeExe, $cmakeVersion)
+    }
+}
+
+$ninjaExe = Find-BuildTool -Name 'ninja' -FallbackGlobs $ninjaGlobs
+if ($null -eq $ninjaExe) {
+    Add-Result 'ninja' $false 'not found on PATH or in a Visual Studio CMake component' `
+        'install Ninja (winget install Ninja-build.Ninja, or pip install ninja), or add the VS 2022 "C++ CMake tools" component; then put ninja on PATH'
+} else {
+    $ninjaVersion = ''
+    try { $ninjaVersion = (& $ninjaExe --version 2>&1 | Select-Object -First 1) } catch { $ninjaVersion = $_.Exception.Message }
+    Add-Result 'ninja' $true ("{0} ({1})" -f $ninjaExe, $ninjaVersion)
 }
 
 # --------------------------------------------------------------------------- #
