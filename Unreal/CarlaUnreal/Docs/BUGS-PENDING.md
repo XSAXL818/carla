@@ -226,7 +226,7 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 
 ---
 
-## B9 🔴 发行版找不到后端（打包设计疏漏）
+## B10 🔴 发行版找不到后端（打包设计疏漏）
 
 **现象**：运行 `Carla-1.0-Win64-Shipping` 后，面板弹出：
 ```
@@ -236,7 +236,7 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 
 **根因**（已核实）：
 1. 面板按 `FPaths::Combine(FPaths::ProjectDir(), "Source/TestPlatform/Platform/backend")` 找后端，但 **cook 不会带 Python 源码**，包里没有 `Source/` 目录
-2. 即使复制进去，Python 解释器路径硬编码为 `C:/SoftWare/MiniConda/envs/chat_carla/python.exe`（开发机路径），发行版用户机器上不一定存在
+2. ~~即使复制进去，Python 解释器路径硬编码为开发机 conda 路径~~ **已修复**：解释器现在按 `platform.config.json` / 环境变量 / conda 发现解析，源码里已无该开发机路径字面量（`git grep` 核对无命中）。发行版仍需让用户提供可用的 Python 或捆绑 `python-embed`，否则面板拉不起后端——这是本条仍未解决的部分。
 
 **已验证**：面板代码确实编译进了 shipping exe（exe 内含 `TestPlatform` 字符串），所以不是"面板没打包"，是"后端没打包"。
 
@@ -257,7 +257,7 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 **三个具体问题**：
 1. 后端被当 UE 资产对待，但 cook 不带它、运行时又需要它——两头不靠
 2. 后端改动与上游 `ue58-dev` 更新混在一个仓库
-3. 打包路径依赖开发机（`DefaultPython` 硬编码 conda 路径）
+3. 发行版没有随包提供 Python（现在按配置/发现解析，但用户机器上未必有可用解释器）
 
 **建议的目标结构**：
 ```

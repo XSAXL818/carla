@@ -6,9 +6,9 @@
 .DESCRIPTION
     Runs standalone on a fresh clone. Each dependency is resolved through
     configuration, environment and discovery, then verified. Every row prints
-    PASS or FAIL; a FAIL carries the exact command or action that fixes it. The
-    script never throws: a broken machine is a list of failed rows, not a stack
-    trace.
+    PASS, WARN or FAIL; a FAIL carries the exact command or action that fixes
+    it, and a WARN prints the command that clears it. The script never throws:
+    a broken machine is a list of failed rows, not a stack trace.
 
     When every row passes, the discovered values are written to
     platform.config.json at the repository root (gitignored). That file is the
@@ -21,13 +21,20 @@
       project   the .uproject under Unreal\
       python    an interpreter that can import carla 1.x
       backend   fastapi / uvicorn / pillow / numpy / networkx
+      conda     the conda launcher README steps 5/6 use (WARN when not on PATH)
       content   Content\Carla\Blueprints and Maps\Town10HD_Opt.umap (not in git)
       source    PythonAPI\carla\agents\navigation (navigation agents)
+      inputs    the four .def build inputs and carla-server.lib step 6 generates
       ports     backendPort and carlaRpcPort are in range
 
+    A tool that exists but is NOT on PATH is reported as WARN, not PASS: CMake
+    resolves the Ninja generator through PATH (or CMAKE_MAKE_PROGRAM), so "the
+    file exists in the Visual Studio tree" is not enough for `cmake --preset`
+    to work in the current shell. A WARN row prints the PATH command to run.
+
 .PARAMETER Check
-    Read-only: resolve and report, write nothing. Exit code 0 only when every
-    row passes.
+    Read-only: resolve and report, write nothing. Exit code 0 when no row fails
+    (WARN rows, such as Ninja present but not on PATH, are allowed).
 
 .PARAMETER Force
     Rewrite platform.config.json even when it already exists.
@@ -86,8 +93,8 @@ function Write-Note([string]$Text) { Write-Host "   $Text" -ForegroundColor Dark
 
 $results = [System.Collections.Generic.List[object]]::new()
 function Add-Result {
-    param([string]$Name, [bool]$Ok, [string]$Detail, [string]$Fix = '')
-    $results.Add([pscustomobject]@{ Name = $Name; Ok = $Ok; Detail = $Detail; Fix = $Fix })
+    param([string]$Name, [bool]$Ok, [string]$Detail, [string]$Fix = '', [switch]$Warn)
+    $results.Add([pscustomobject]@{ Name = $Name; Ok = $Ok; Detail = $Detail; Fix = $Fix; Warn = [bool]$Warn })
 }
 
 function Get-CondaPairFromPython {
@@ -154,16 +161,18 @@ try {
 # --------------------------------------------------------------------------- #
 function Find-BuildTool {
     # PATH first, then explicit install locations (VS bundles both). Globs let
-    # one pattern cover every Visual Studio edition/version directory.
+    # one pattern cover every Visual Studio edition/version directory. The
+    # FromPath flag matters: a hit in the VS tree is not visible to CMake, so
+    # callers report those as WARN rather than PASS.
     param(
         [Parameter(Mandatory)][string]$Name,
         [string[]]$FallbackGlobs = @()
     )
     $cmd = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -ne $cmd) { return $cmd.Source }
+    if ($null -ne $cmd) { return [pscustomobject]@{ Path = $cmd.Source; FromPath = $true } }
     foreach ($glob in $FallbackGlobs) {
         $hit = Get-ChildItem -Path $glob -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($null -ne $hit) { return $hit.FullName }
+        if ($null -ne $hit) { return [pscustomobject]@{ Path = $hit.FullName; FromPath = $false } }
     }
     return $null
 }
@@ -178,7 +187,8 @@ foreach ($vsRoot in $vsRoots) {
 $ninjaGlobs += (Join-Path $env:ProgramFiles 'CMake\bin\ninja.exe')
 
 $cmakeMin = [version]'3.27.2'
-$cmakeExe = Find-BuildTool -Name 'cmake' -FallbackGlobs $cmakeGlobs
+$cmakeHit = Find-BuildTool -Name 'cmake' -FallbackGlobs $cmakeGlobs
+$cmakeExe = if ($null -ne $cmakeHit) { $cmakeHit.Path } else { $null }
 if ($null -eq $cmakeExe) {
     Add-Result 'cmake' $false 'not found on PATH or in a standard install location' `
         'install CMake >= 3.27.2 (https://cmake.org/download/) and put its bin directory on PATH'
@@ -197,18 +207,31 @@ if ($null -eq $cmakeExe) {
         Add-Result 'cmake' $false ("{0} is too old ({1}); need >= {2}" -f $cmakeExe, $cmakeVersion, $cmakeMin) `
             'install CMake >= 3.27.2 and put it first on PATH'
     } else {
-        Add-Result 'cmake' $true ("{0} ({1})" -f $cmakeExe, $cmakeVersion)
+        $cmakeDetail = ("{0} ({1})" -f $cmakeExe, $cmakeVersion)
+        if ($cmakeHit.FromPath) {
+            Add-Result 'cmake' $true $cmakeDetail
+        } else {
+            Add-Result 'cmake' $true ("{0} (NOT on PATH)" -f $cmakeDetail) `
+                ("`$env:PATH = '{0};' + `$env:PATH" -f (Split-Path -Parent $cmakeExe)) -Warn
+        }
     }
 }
 
-$ninjaExe = Find-BuildTool -Name 'ninja' -FallbackGlobs $ninjaGlobs
+$ninjaHit = Find-BuildTool -Name 'ninja' -FallbackGlobs $ninjaGlobs
+$ninjaExe = if ($null -ne $ninjaHit) { $ninjaHit.Path } else { $null }
 if ($null -eq $ninjaExe) {
     Add-Result 'ninja' $false 'not found on PATH or in a Visual Studio CMake component' `
         'install Ninja (winget install Ninja-build.Ninja, or pip install ninja), or add the VS 2022 "C++ CMake tools" component; then put ninja on PATH'
 } else {
     $ninjaVersion = ''
     try { $ninjaVersion = (& $ninjaExe --version 2>&1 | Select-Object -First 1) } catch { $ninjaVersion = $_.Exception.Message }
-    Add-Result 'ninja' $true ("{0} ({1})" -f $ninjaExe, $ninjaVersion)
+    $ninjaDetail = ("{0} ({1})" -f $ninjaExe, $ninjaVersion)
+    if ($ninjaHit.FromPath) {
+        Add-Result 'ninja' $true $ninjaDetail
+    } else {
+        Add-Result 'ninja' $true ("{0} (NOT on PATH)" -f $ninjaDetail) `
+            ("`$env:PATH = '{0};' + `$env:PATH   (or run step 6 in `"Developer PowerShell for VS`")" -f (Split-Path -Parent $ninjaExe)) -Warn
+    }
 }
 
 # --------------------------------------------------------------------------- #
@@ -318,6 +341,26 @@ if ($null -ne $python -and $python.Exists) {
     }
 }
 
+# conda launcher: README steps 5/6 use `conda env create` / `conda activate`.
+# The runtime scripts resolve python directly, so a missing conda is a warning,
+# not a failure -- but the README commands would not run in this shell.
+$condaCmd = Get-Command 'conda' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($null -ne $condaCmd) {
+    Add-Result 'conda' $true $condaCmd.Source
+} else {
+    $condaRootHint = ''
+    if ($null -ne $python -and -not [string]::IsNullOrWhiteSpace($python.CondaRoot)) { $condaRootHint = $python.CondaRoot }
+    if ([string]::IsNullOrWhiteSpace($condaRootHint)) { $condaRootHint = Get-PlatformConfigValue $Config 'condaRoot' }
+    if ([string]::IsNullOrWhiteSpace($condaRootHint)) { $condaRootHint = Get-CondaInfoBase }
+    if (-not [string]::IsNullOrWhiteSpace($condaRootHint)) {
+        $condabin = Join-Path $condaRootHint 'condabin'
+        Add-Result 'conda' $true ("not on PATH; add {0} to PATH or open the Anaconda Prompt" -f $condabin) `
+            ("`$env:PATH = '{0};' + `$env:PATH" -f $condabin) -Warn
+    } else {
+        Add-Result 'conda' $true 'not on PATH (python is configured directly; README conda steps need the Anaconda Prompt)' -Warn
+    }
+}
+
 # --------------------------------------------------------------------------- #
 # 3. CARLA content (not in git)
 # --------------------------------------------------------------------------- #
@@ -369,6 +412,42 @@ if ($null -ne $carlaSource) {
 }
 
 # --------------------------------------------------------------------------- #
+# 4b. step-6 build inputs (generated by CMake; not in git)
+# --------------------------------------------------------------------------- #
+# A fresh clone passes every other row yet cannot compile: Plugins/Carla reads
+# these four .def files, and the plugin links carla-server.lib. Both are
+# produced by README step 6, so report their absence instead of a false
+# "all checks passed".
+if (-not [string]::IsNullOrWhiteSpace($uproject)) {
+    $pluginDir = Join-Path (Split-Path -Parent $uproject) 'Plugins\Carla'
+    $missingInputs = @()
+    $nonSymlink = @()
+    foreach ($defName in @('Definitions.def', 'Includes.def', 'Libraries.def', 'Options.def')) {
+        $defPath = Join-Path $pluginDir $defName
+        if (-not (Test-Path -LiteralPath $defPath -PathType Leaf)) {
+            $missingInputs += "Plugins\Carla\$defName"
+        } else {
+            $linkType = (Get-Item -LiteralPath $defPath -Force).LinkType
+            if ($linkType -ne 'SymbolicLink') { $nonSymlink += $defName }
+        }
+    }
+    $serverLib = Join-Path $pluginDir 'Binaries\Win64\carla-server.lib'
+    if (-not (Test-Path -LiteralPath $serverLib -PathType Leaf)) {
+        $missingInputs += 'Plugins\Carla\Binaries\Win64\carla-server.lib'
+    }
+    $step6Fix = 'run step 6: set CARLA_UNREAL_ENGINE_PATH, then `cmake --preset Release` and ' +
+        '`cmake --build Build\Release --target carla-unreal-configure carla-unreal-stage-libraries`'
+    if ($missingInputs.Count -gt 0) {
+        Add-Result 'build inputs' $false ("missing: {0}" -f ($missingInputs -join '; ')) $step6Fix
+    } elseif ($nonSymlink.Count -gt 0) {
+        Add-Result 'build inputs' $true ("present, but not symbolic links: {0} (regular copies can go stale after re-configure)" -f ($nonSymlink -join ', ')) `
+            're-run step 6 (carla-unreal-configure) to recreate them as symlinks' -Warn
+    } else {
+        Add-Result 'build inputs' $true '4 .def symlinks + carla-server.lib present'
+    }
+}
+
+# --------------------------------------------------------------------------- #
 # 5. ports
 # --------------------------------------------------------------------------- #
 $portsOk = $true
@@ -388,15 +467,22 @@ Add-Result 'ports' $portsOk ($portDetail -join ', ') 'both ports must be 1..6553
 # --------------------------------------------------------------------------- #
 Write-Host ''
 $failed = 0
+$warned = 0
 foreach ($result in $results) {
-    if ($result.Ok) {
-        Write-Host ("PASS  {0,-12} {1}" -f $result.Name, $result.Detail) -ForegroundColor Green
-    } else {
+    if (-not $result.Ok) {
         $failed++
         Write-Host ("FAIL  {0,-12} {1}" -f $result.Name, $result.Detail) -ForegroundColor Red
         if (-not [string]::IsNullOrWhiteSpace($result.Fix)) {
             Write-Host ("      fix: {0}" -f $result.Fix) -ForegroundColor Yellow
         }
+    } elseif ($result.Warn) {
+        $warned++
+        Write-Host ("WARN  {0,-12} {1}" -f $result.Name, $result.Detail) -ForegroundColor Yellow
+        if (-not [string]::IsNullOrWhiteSpace($result.Fix)) {
+            Write-Host ("      fix: {0}" -f $result.Fix) -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host ("PASS  {0,-12} {1}" -f $result.Name, $result.Detail) -ForegroundColor Green
     }
 }
 Write-Host ''
@@ -406,7 +492,11 @@ if ($failed -gt 0) {
     exit 1
 }
 
-Write-Host 'all checks passed.' -ForegroundColor Green
+if ($warned -gt 0) {
+    Write-Host ("all checks passed with {0} warning(s)." -f $warned) -ForegroundColor Yellow
+} else {
+    Write-Host 'all checks passed.' -ForegroundColor Green
+}
 if ($Check) {
     Write-Host 'read-only (-Check): platform.config.json was not written.' -ForegroundColor DarkGray
     exit 0

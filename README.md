@@ -10,11 +10,49 @@
 > → 建 conda 环境 → **CMake configure 并生成插件构建输入** → 跑 `setup.ps1` 生成
 > `platform.config.json` → 用 `Build.bat` 编译 → 用 `run-platform.ps1` 启动。
 
+### 0. 已经有 CARLA UE5 环境？走这条捷径
+
+如果这台机器**已经装好 CARLA 的 UE 5.8 fork、VS/CMake/Ninja，并且已经有一份 `Content/Carla`**
+（例如以前用另一份 clone 构建过 CARLA UE5），这份新 clone 只需要做下面 5 步：
+
+| 步 | 做什么 | 为什么 |
+|---|---|---|
+| 2 | clone `dev` | 新代码只在这份 clone 里 |
+| 6 | `cmake --preset Release` + 两个 `--target` | 四个 `.def` 软链、`carla-server.lib`、`Libraries.def` 里的库都按**本 clone 的绝对路径**生成，不能从旧 clone 搬 |
+| 7 | 跑 `setup.ps1` | `platform.config.json` 记录的是这台机器/这份 clone 的路径 |
+| 8 | 用 `Build.bat` 编译 | `Intermediate/`、`Binaries/` 跨 clone 无效 |
+| 9 | `run-platform.ps1` 启动 | — |
+
+第 1（工具）、3（引擎）、5（conda 环境）步直接复用现有安装；第 4 步**不要复制 51 GB**，
+用目录联接把已有 `Content/Carla` 挂进本 clone（UE 会把它当本地目录；目录联接不需要管理员）：
+
+```cmd
+mklink /J "D:\carla\Unreal\CarlaUnreal\Content\Carla" "D:\old-carla\Unreal\CarlaUnreal\Content\Carla"
+```
+
+PowerShell 里两种等价写法：
+
+```powershell
+cmd /c mklink /J "D:\carla\Unreal\CarlaUnreal\Content\Carla" "D:\old-carla\Unreal\CarlaUnreal\Content\Carla"
+# 或：New-Item -ItemType Junction -Path "D:\carla\Unreal\CarlaUnreal\Content\Carla" -Target "D:\old-carla\Unreal\CarlaUnreal\Content\Carla"
+```
+
+联接目标必须已存在，而本 clone 的 `Content\Carla` 必须尚不存在（它被 gitignore，新 clone 里本来就没有）。验证：
+
+```powershell
+Test-Path D:\carla\Unreal\CarlaUnreal\Content\Carla\Maps\Town10HD_Opt.umap    # True
+(Get-Item D:\carla\Unreal\CarlaUnreal\Content\Carla).LinkType                  # Junction
+```
+
+> **不要从旧 clone 复制** `Build/`、`Plugins/Carla/*.def`、`Plugins/Carla/Binaries/Win64/*.lib`：
+> 它们记录的是旧 clone 的绝对路径，搬过来会指向不存在的文件。第 6 步会按本 clone 重建。
+
 clone 只拿到**代码**。只有三样东西不在 git 里、必须由目标机自备：
 
 1. **CARLA 的 UE 5.8 fork 引擎**（几十 GB）——Epic 官方启动器装的 UE 5.8 **不能替代**，
    CARLA fork 带定制插件。从原机器整目录拷贝，或按 CARLA 官方 `build-carla-ue58` 流程自建。
-2. **`Content/Carla`（约 51 GB）**——`Unreal/CarlaUnreal/.gitignore` 排除了它，任何脚本都不会替你下载。
+2. **`Content/Carla`（约 51 GB）**——`Unreal/CarlaUnreal/.gitignore` 排除了它，任何脚本都不会替你下载
+   （本机已有的话按上方捷径用 `mklink /J` 复用，不必复制）。
 3. **构建产物（`Build/`、`Intermediate/`、`Binaries/`）**——跨机器无效，必须在目标机重新生成。
 
 其余东西全部在仓库里：C++/Python 源码、后端、`Platform/tools` 工具脚本、`environment.yml`、
@@ -39,7 +77,7 @@ clone 只拿到**代码**。只有三样东西不在 git 里、必须由目标�
 | Git | 任意近期版本 | `git --version` |
 | PowerShell | **7.x**（不是 5.1） | `pwsh --version` |
 | Miniconda / Anaconda | 任意近期版本 | `conda --version` |
-| Visual Studio 2022 | 含「使用 C++ 的游戏开发」工作负载 | `& "${env:ProgramFiles}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName` |
+| Visual Studio 2022 | 含「使用 C++ 的游戏开发」工作负载 | `& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName` |
 | **CMake** | **≥ 3.27.2**（`CMakePresets.json` 的 `cmakeMinimumRequired`） | `cmake --version` |
 | **Ninja** | 任意近期版本 | `ninja --version` |
 
@@ -47,10 +85,18 @@ clone 只拿到**代码**。只有三样东西不在 git 里、必须由目标�
 > 必须装 PowerShell 7（`pwsh.exe`）。
 >
 > 本项目的构建系统用 **Ninja** 生成器（见 `CMakePresets.json`），所以 CMake 之外还需要 Ninja。
-> Ninja 可来自 Visual Studio 2022 的「C++ CMake 工具」组件（随 VS 一起装在
-> `…\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe`），也可独立安装
-> （`winget install Ninja-build.Ninja` 或 `pip install ninja`）并放进 `PATH`。
-> `setup.ps1` 会检测这两样并在缺失时给出修复提示。
+> **关键：CMake 只从 `PATH` 解析 Ninja**（或使用缓存里显式的 `CMAKE_MAKE_PROGRAM`）。
+> VS 2022 的「C++ CMake 工具」组件会把 `ninja.exe` 放在
+> `…\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe`，但**不会把这个目录加进普通 PowerShell 的 `PATH`**，
+> 所以「装了 VS 组件」**不等于** `cmake --preset Release` 能用。二选一：
+> - 第 6 步在 **「Developer PowerShell for VS 2022」** 里执行；或
+> - 在当前 shell 先把 Ninja 目录加进 `PATH`（第 6 步给了现成命令）；
+> - 也可独立安装（`winget install Ninja-build.Ninja` / `pip install ninja`）并确保它在 `PATH`。
+>
+> `setup.ps1` 检测到 Ninja「在 VS 目录里但不在 `PATH`」时会报 **WARN**（不是 PASS），并打印需要执行的 `PATH` 命令。
+>
+> **`conda` 也可能不在 `PATH`**。若 `conda --version` 报找不到命令，请用「Anaconda Prompt (Miniconda3)」
+> 执行第 5/6 步，或把 `<Miniconda 安装根>\condabin` 加进 `PATH`；`setup.ps1` 会对此给 WARN。
 >
 > **configure 阶段需要联网**：`CMake/Dependencies.cmake` 用 FetchContent 在 configure 时从
 > GitHub（Boost、rpclib、Recast 等）与 sqlite.org 拉取依赖源码。首次 configure 必须能访问外网，
@@ -117,6 +163,9 @@ Set-ItemProperty -Path 'HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds' -Name $a
 `Maps/`（~11 GB）、`__ExternalActors__/`（~4 GB）、`Blueprints/`（~75 MB）、`OpenDrive/`、
 `road_xodr/`、`Config/`；`HDMaps/`、`HoudiniEngine/`、`Animations/` 可选。
 
+> **本机已经有 `Content/Carla` 的机器**：不要复制 51 GB，按开头「已有环境捷径」用 `mklink /J`
+> 把它以目录联接挂到本 clone 的 `Content\Carla`。
+
 ```powershell
 Test-Path D:\carla\Unreal\CarlaUnreal\Content\Carla\Blueprints                       # True
 Test-Path D:\carla\Unreal\CarlaUnreal\Content\Carla\Maps\Town10HD_Opt.umap           # True
@@ -150,7 +199,22 @@ conda activate carla-testplatform
 本节的前提（缺一不可）：
 - 已 `conda activate carla-testplatform`（configure 要找到 Python）；
 - `Content/Carla` 已就位（否则 `Unreal/CMakeLists.txt:54-56` 直接报 `Missing CARLA content.`）；
-- `CARLA_UNREAL_ENGINE_PATH` 指向引擎根（否则 `BUILD_CARLA_UNREAL` 默认 OFF，`Unreal/` 被跳过）。
+- `CARLA_UNREAL_ENGINE_PATH` 指向引擎根（否则 `BUILD_CARLA_UNREAL` 默认 OFF，`Unreal/` 被跳过）；
+- **当前 shell 能解析到 Ninja**（CMake 只从 `PATH` 找，见第 1 步）。
+
+如果你**不在**「Developer PowerShell for VS」里，先在本 shell 执行下面这段，把 VS 自带的 Ninja 加进 `PATH`
+（不做这步，`cmake --preset Release` 会报 `unable to find a build program corresponding to "Ninja"`）：
+
+```powershell
+$ninja = @(
+  Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe" -ErrorAction SilentlyContinue
+  Get-ChildItem    "${env:ProgramFiles}\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe" -ErrorAction SilentlyContinue
+) | Select-Object -First 1
+$env:PATH = "$($ninja.DirectoryName);$env:PATH"
+ninja --version    # 必须打印版本
+```
+
+然后执行本节命令：
 
 ```powershell
 conda activate carla-testplatform
@@ -176,6 +240,12 @@ cmake --build Build\Release --target carla-python-api-install
 | `carla-unreal-stage-libraries` | 构建 `carla-server` / `rpc`，把 `carla-server.lib`、`rpc.lib` 复制进 `Unreal\CarlaUnreal\Plugins\Carla\Binaries\Win64\` |
 | `carla-python-api-install` | 构建并把 `carla` 客户端 pip 安装进当前 conda 环境 |
 
+> **DLSS SDK（configure 阶段）**：`CMake/DLSS.cmake` 会解析 NVIDIA DLSS SDK，并把它注入所有 UE 构建命令的环境。
+> 解析顺序：`CARLA_DLSS_SDK_PATH`（或环境变量 `DLSS_SDK`）→ `%USERPROFILE%\SDKs\DLSS` →
+> 从 `https://github.com/NVIDIA/DLSS` clone（需联网 + git）→ 仍失败则 configure 报错。
+> 不想用 DLSS 可 `cmake --preset Release -DCARLA_DLSS_SDK_PATH=disabled`。
+> 直连 `Build.bat` 会绕过这层注入，见第 8 步。
+
 **验证**（必须全部符合）：
 
 ```powershell
@@ -196,13 +266,15 @@ python -c "import importlib.metadata as m; print(m.version('carla'))"           
 
 ### 7. 跑 `setup.ps1`（医生 + 引导）
 
-先只读检查（全部 PASS 时退出码为 0，且不写任何文件）：
+先只读检查（全部 PASS 或仅有 WARN 时退出码为 0，且不写任何文件）：
 
 ```powershell
 pwsh -NoProfile -File D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\setup.ps1 -Check
 ```
 
-它会逐个检查并打印 PASS/FAIL；FAIL 行下面给出确切的修复命令。它也会检查 CMake / Ninja 是否就绪。
+它会逐个检查并打印 PASS/WARN/FAIL；FAIL 行下面给出确切的修复命令，WARN 行（例如 Ninja 在 VS 目录里但不在 `PATH`）
+也给出要执行的命令。除 CMake / Ninja / conda 外，它还会检查第 6 步的四个 `.def` 与 `carla-server.lib`，
+所以「从没 configure 过的 clone」不会再被误报为全部通过。
 
 然后生成配置：
 
@@ -273,6 +345,12 @@ Remove-Item Unreal\CarlaUnreal\Plugins\Carla\*.def -ErrorAction SilentlyContinue
     -WaitMutex -MaxParallelActions=6
 ```
 
+> **DLSS_SDK 与直连 `Build.bat`**：第 6 步的 CMake target 会用 `cmake -E env "DLSS_SDK=<解析出的 SDK>"`
+> 包住 `Build.bat`；本节是**直连** `Build.bat`，绕过了这层注入。如果这次编译需要重建引擎的
+> `DLSSRRDenoiser` 插件而当前 shell 没有 `DLSS_SDK`，会报 DLSS 相关错误。此时先设
+> `$env:DLSS_SDK = 'C:\Users\you\SDKs\DLSS'`（或 `setx DLSS_SDK ...`）再编译，
+> 或改用 CMake target：`cmake --build Build\Release --target carla-unreal-editor`。
+
 **验证**：输出尾部是 `Result: Succeeded`，且：
 
 ```powershell
@@ -298,7 +376,9 @@ pwsh -NoProfile -File D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\t
 
 或者只起后端：`...\run-platform.ps1 -NoClient`（停止：`...\run-platform.ps1 -Stop`）。
 
-**成功标志**：配置面板出现 → 顶栏「已连接」→ 中间显示 Town10HD 俯瞰 → 地图列表有 9 张。
+**成功标志**：配置面板出现 → 顶栏「已连接」→ 中间显示 Town10HD 俯瞰 → 地图选择列表有 **9 张**
+（面板只列 `Platform/backend/app/paths.py` 里 `ALLOWED_MAPS` 那 9 张：Town01–07、Town10HD、Town_C；
+模拟器 `get_available_maps` 会返回更多，属正常）。
 UE 面板也会自动拉起后端：它把解析结果写到 `Unreal\CarlaUnreal\Saved\TestPlatform\backend.json`，
 再调用同一个 `launch.ps1`，所以「终端入口」和「面板入口」共用一条启动路径。
 
@@ -320,7 +400,9 @@ UE 面板也会自动拉起后端：它把解析结果写到 `Unreal\CarlaUnreal
 | `import carla` 失败 | 没跑 `carla-python-api-install`，或 `pythonExe`/`condaEnv` 指错 |
 | `setup.ps1` 报 `carla 0.10.x, not 1.x` | 指到了旧环境。0.10 客户端连 1.0 服务端会静默失败；改成含 1.0 客户端的环境 |
 | `setup.ps1` 报 `backend deps` FAIL | `python -m pip install -r ...\Platform\backend\requirements.txt` |
-| `setup.ps1` 报 `cmake` / `ninja` FAIL | 按第 1 步装 CMake（≥ 3.27.2）与 Ninja，并放进 `PATH`（或装 VS「C++ CMake 工具」组件） |
+| `cmake --preset Release` 报 `unable to find a build program corresponding to "Ninja"` | 当前 shell 的 `PATH` 里没有 Ninja（装了 VS「C++ CMake 工具」也不等于在 `PATH`）。按第 6 步在「Developer PowerShell for VS」里执行，或先执行那段 `$env:PATH = ...` |
+| `setup.ps1` 报 `cmake` / `ninja` FAIL（或 WARN `ninja ... NOT on PATH`） | 按第 1 步装 CMake（≥ 3.27.2）与 Ninja 并放进 `PATH`。VS「C++ CMake 工具」只提供 `ninja.exe`，仍需把它的目录加进 `PATH`（WARN 行会打印命令） |
+| `conda` / `pip` 命令找不到 | `conda` 不在 `PATH`。用「Anaconda Prompt」或把 `<Miniconda>\condabin` 加进 `PATH`（见第 1 步） |
 | `setup.ps1` 报 `content missing` | `Content/Carla` 不在 git 里，见第 4 步 |
 | UE 日志里 `pythonExe unresolved in the client` | 没有任何层提供解释器。跑 `setup.ps1` 生成 `platform.config.json`，或设置 `pythonExe`/`condaEnv` |
 | `platform.config.json is not valid JSON` | 修 JSON，或删掉让 `setup.ps1` 重新生成 |

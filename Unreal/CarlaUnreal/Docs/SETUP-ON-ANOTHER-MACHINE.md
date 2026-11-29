@@ -9,6 +9,23 @@
 3. **构建产物（`Build/`、`Intermediate/`、`Binaries/`）不在 git 里。** 跨机器无效，必须在目标机器重新生成。
 4. **插件构建输入 `Definitions.def` / `Includes.def` / `Libraries.def` / `Options.def` 不在 git 里。** 它们被 `Plugins/Carla/.gitignore` 排除，**由 CMake 生成**（本文第 6 步）。不生成它们，`Build.bat` 会在 `Carla.Build.cs:50` 读取 `Definitions.def` 时直接失败。
 
+## 捷径：已经有 CARLA UE5 环境
+
+如果这台机器**已经装好 CARLA 的 UE 5.8 fork、VS/CMake/Ninja，并且已经有一份 `Content/Carla`**（例如以前构建过另一个 CARLA UE5 工程），这份新 clone 只需要做 **第 2、6、7、8、9 步**：
+
+- 第 1 步（工具）、第 3 步（引擎）、第 5 步（conda 环境）复用现有安装；
+- 第 4 步**不要复制 51 GB**，用目录联接把已有 `Content/Carla` 挂进来：
+
+  ```cmd
+  mklink /J "D:\carla\Unreal\CarlaUnreal\Content\Carla" "D:\old-carla\Unreal\CarlaUnreal\Content\Carla"
+  ```
+
+  目标必须已存在，本 clone 的 `Content\Carla` 必须尚不存在（被 gitignore，新 clone 里本来就没有）。
+  验证：`(Get-Item D:\carla\Unreal\CarlaUnreal\Content\Carla).LinkType` → `Junction`。
+
+- 第 6 步**必做**：四个 `.def`、`carla-server.lib`、`Libraries.def` 里的库都按**本 clone 的绝对路径**生成，不能从旧 clone 复制。
+- 第 7、8、9 步必做：`platform.config.json`、`Intermediate/`、`Binaries/` 都是按机器/clone 生成的。
+
 clone 只拿到代码。下面补齐引擎、Python 环境、Content，用 CMake 生成插件构建输入，再用一个配置文件把所有路径定下来。
 
 ---
@@ -37,13 +54,20 @@ clone 只拿到代码。下面补齐引擎、Python 环境、Content，用 CMake
 | Git | 任意近期版本 | `git --version` |
 | PowerShell | **7.x**（不是 5.1） | `pwsh --version` |
 | Miniconda / Anaconda | 任意近期版本 | `conda --version` |
-| Visual Studio 2022 | 含「使用 C++ 的游戏开发」工作负载 | `& "${env:ProgramFiles}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName` |
+| Visual Studio 2022 | 含「使用 C++ 的游戏开发」工作负载 | `& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName` |
 | **CMake** | **≥ 3.27.2**（`CMakePresets.json` 的 `cmakeMinimumRequired`） | `cmake --version` |
 | **Ninja** | 任意近期版本 | `ninja --version` |
 
 > `launch.ps1` 和所有工具脚本都用 `#requires -Version 7.0`。Windows 自带的 `powershell.exe`（5.1）不够，必须装 PowerShell 7（`pwsh.exe`）。
 >
-> 本项目的 CMake 配置用 **Ninja** 生成器（`CMakePresets.json` 里 `"generator": "Ninja"`），所以除 CMake 外还需 Ninja。Ninja 可来自 Visual Studio 2022 的「C++ CMake 工具」组件（随 VS 安装，位于 `…\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe`），也可独立安装（`winget install Ninja-build.Ninja` 或 `pip install ninja`）并加入 `PATH`。`setup.ps1` 会检测 CMake / Ninja，缺失时给出精确修复提示。
+> 本项目的 CMake 配置用 **Ninja** 生成器（`CMakePresets.json` 里 `"generator": "Ninja"`），所以除 CMake 外还需 Ninja。
+> **CMake 只从 `PATH` 解析 Ninja**（或使用显式 `CMAKE_MAKE_PROGRAM`）。VS 2022 的「C++ CMake 工具」组件会把
+> `ninja.exe` 放在 `…\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe`，但**不会把这个目录加入普通 PowerShell 的 `PATH`**，
+> 所以装了 VS 组件仍可能 `cmake --preset Release` 失败。二选一：第 6 步在 **「Developer PowerShell for VS」** 里执行，
+> 或先把该目录加进 `PATH`（第 6 步给了命令）。也可独立安装（`winget install Ninja-build.Ninja` / `pip install ninja`）并确保在 `PATH`。
+> `setup.ps1` 对「在 VS 目录里但不在 `PATH`」的 Ninja 报 **WARN** 并打印 `PATH` 命令。
+>
+> **`conda` 也可能不在 `PATH`**：用「Anaconda Prompt (Miniconda3)」执行第 5/6 步，或把 `<Miniconda>\condabin` 加进 `PATH`；`setup.ps1` 会对此给 WARN。
 >
 > **首次 configure 需要联网**：`CMake/Dependencies.cmake` 在 configure 时用 FetchContent 从 GitHub（Boost、rpclib、Recast 等）与 sqlite.org 下载依赖源码。首次 configure 必须能访问外网。
 
@@ -133,6 +157,8 @@ D:\carla\Unreal\CarlaUnreal\Content\Carla\
 | `OpenDrive/`、`road_xodr/`、`Config/` | 很小 | **必需** |
 | `HDMaps/`、`HoudiniEngine/`、`Animations/` | 1–2 GB | 可选 |
 
+> **本机已有 `Content/Carla`**：不要复制 51 GB，按上方「捷径」用 `mklink /J` 把它以目录联接挂到本 clone 的 `Content\Carla`。
+
 **验证**：
 
 ```powershell
@@ -176,7 +202,22 @@ python -m pip install -r D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platfor
 本节前提（缺一不可）：
 - 已 `conda activate carla-testplatform`（configure 要找到 Python）；
 - `Content/Carla` 已就位（第 4 步）；
-- `CARLA_UNREAL_ENGINE_PATH` 指向引擎根（第 3.1 步）。
+- `CARLA_UNREAL_ENGINE_PATH` 指向引擎根（第 3.1 步）；
+- **当前 shell 能解析到 Ninja**（CMake 只从 `PATH` 找，见第 1 步）。
+
+不在「Developer PowerShell for VS」里时，先执行下面这段把 VS 自带的 Ninja 加进 `PATH`
+（否则 `cmake --preset Release` 报 `unable to find a build program corresponding to "Ninja"`）：
+
+```powershell
+$ninja = @(
+  Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe" -ErrorAction SilentlyContinue
+  Get-ChildItem    "${env:ProgramFiles}\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe" -ErrorAction SilentlyContinue
+) | Select-Object -First 1
+$env:PATH = "$($ninja.DirectoryName);$env:PATH"
+ninja --version    # 必须打印版本
+```
+
+然后执行本节命令：
 
 ```powershell
 conda activate carla-testplatform
@@ -201,6 +242,11 @@ cmake --build Build\Release --target carla-python-api-install
 | `carla-unreal-configure` | 把四个 `.def` 以**符号链接**放进 `Unreal\CarlaUnreal\Plugins\Carla\`（及 `CarlaTools`），指向 `Build\Release\Unreal\*.def` |
 | `carla-unreal-stage-libraries` | 构建 `carla-server` / `rpc`，把 `carla-server.lib`、`rpc.lib` 复制进 `Unreal\CarlaUnreal\Plugins\Carla\Binaries\Win64\` |
 | `carla-python-api-install` | 构建并把 `carla` 客户端 pip 安装进当前 conda 环境 |
+
+> **DLSS SDK（configure 阶段）**：`CMake/DLSS.cmake` 会解析 NVIDIA DLSS SDK 并注入所有 UE 构建命令的环境。
+> 顺序：`CARLA_DLSS_SDK_PATH`（或环境变量 `DLSS_SDK`）→ `%USERPROFILE%\SDKs\DLSS` →
+> 从 `https://github.com/NVIDIA/DLSS` clone（需联网 + git）→ 仍失败则 configure 报错。
+> 不想用 DLSS 可 `cmake --preset Release -DCARLA_DLSS_SDK_PATH=disabled`。直连 `Build.bat` 会绕过注入，见第 8 步。
 
 **验证**（必须全部符合）：
 
@@ -228,7 +274,9 @@ python -c "import importlib.metadata as m; print(m.version('carla'))"           
 pwsh -NoProfile -File D:\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\setup.ps1 -Check
 ```
 
-它会逐个检查并打印 PASS/FAIL；FAIL 行下面给出确切的修复命令。它也会检测 CMake / Ninja 是否就绪。**全部 PASS 时退出码为 0**，且 `-Check` 不写任何文件。
+它会逐个检查并打印 PASS/WARN/FAIL；FAIL 行下面给出确切的修复命令，WARN 行（例如 Ninja 在 VS 目录里但不在 `PATH`）
+也给出要执行的命令。除 CMake / Ninja / conda 外，它还会检查第 6 步的四个 `.def` 与 `carla-server.lib`。
+**全部 PASS 或仅有 WARN 时退出码为 0**，且 `-Check` 不写任何文件。
 
 然后生成配置：
 
@@ -299,6 +347,11 @@ Remove-Item Unreal\CarlaUnreal\Plugins\Carla\*.def -ErrorAction SilentlyContinue
     -WaitMutex -MaxParallelActions=6
 ```
 
+> **DLSS_SDK 与直连 `Build.bat`**：CMake target 会用 `cmake -E env "DLSS_SDK=<sdk>"` 包住 `Build.bat`；本节直连
+> `Build.bat` 绕过这层。若本次编译需要重建 `DLSSRRDenoiser` 插件且当前 shell 没有 `DLSS_SDK`，会报 DLSS 相关错误。
+> 先 `$env:DLSS_SDK = 'C:\Users\you\SDKs\DLSS'`（或 `setx DLSS_SDK ...`）再编译，或改用
+> `cmake --build Build\Release --target carla-unreal-editor`。
+
 **验证**：输出尾部是 `Result: Succeeded`，且：
 
 ```powershell
@@ -333,7 +386,9 @@ pwsh -NoProfile -File ...\run-platform.ps1 -NoClient
 # 停止：pwsh -NoProfile -File ...\run-platform.ps1 -Stop
 ```
 
-**成功标志**：配置面板出现 → 顶栏 `已连接` → 中间显示 Town10HD 俯瞰 → 地图列表有 9 张。
+**成功标志**：配置面板出现 → 顶栏 `已连接` → 中间显示 Town10HD 俯瞰 → 地图选择列表有 **9 张**
+（面板只列 `Platform/backend/app/paths.py` 的 `ALLOWED_MAPS`：Town01–07、Town10HD、Town_C；
+模拟器 `get_available_maps` 会更多，属正常）。
 
 UE 面板也会自动拉起后端：它把解析结果写到 `Unreal\CarlaUnreal\Saved\TestPlatform\backend.json`，再调用同一个 `launch.ps1`。所以「终端入口」和「面板入口」共用一条启动路径。
 
@@ -358,7 +413,10 @@ UE 面板也会自动拉起后端：它把解析结果写到 `Unreal\CarlaUnreal
 | `import carla` 失败 | 没跑 `carla-python-api-install`，或 `pythonExe`/`condaEnv` 指错 |
 | `setup.ps1` 报 `carla 0.10.x, not 1.x` | 指到了旧环境（例如 `carla10`）。0.10 客户端连 1.0 服务端会静默失败；改成含 1.0 客户端的环境 |
 | `setup.ps1` 报 `backend deps` FAIL | `python -m pip install -r ...\Platform\backend\requirements.txt` |
-| `setup.ps1` 报 `cmake` / `ninja` FAIL | 按第 1 步装 CMake（≥ 3.27.2）与 Ninja，并放进 `PATH`（或装 VS「C++ CMake 工具」组件） |
+| `cmake --preset Release` 报 `unable to find a build program corresponding to "Ninja"` | 当前 shell 的 `PATH` 里没有 Ninja（装 VS「C++ CMake 工具」也不等于在 `PATH`）。按第 6 步在「Developer PowerShell for VS」里执行，或先执行那段 `$env:PATH = ...` |
+| `setup.ps1` 报 `cmake` / `ninja` FAIL（或 WARN `ninja ... NOT on PATH`） | 按第 1 步装 CMake（≥ 3.27.2）与 Ninja 并放进 `PATH`；VS「C++ CMake 工具」只提供 `ninja.exe`，仍需把目录加进 `PATH`（WARN 行会打印命令） |
+| `conda` / `pip` 命令找不到 | `conda` 不在 `PATH`。用「Anaconda Prompt」或把 `<Miniconda>\condabin` 加进 `PATH`（见第 1 步） |
+| `setup.ps1` 报 `build inputs` FAIL | 第 6 步没跑完。按 FAIL 行的 fix 重跑 `cmake --preset Release` 与 `carla-unreal-configure` / `carla-unreal-stage-libraries` |
 | `setup.ps1` 报 `content missing` | `Content/Carla` 不在 git 里，见第 4 步 |
 | UE 日志里 `pythonExe unresolved in the client` | 没有任何层提供解释器。跑 `setup.ps1` 生成 `platform.config.json`，或设置 `pythonExe`/`condaEnv` |
 | `platform.config.json is not valid JSON` | 修 JSON，或删掉让 `setup.ps1` 重新生成 |
