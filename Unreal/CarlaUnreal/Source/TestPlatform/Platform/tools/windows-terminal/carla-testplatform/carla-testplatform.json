@@ -1,0 +1,25 @@
+{
+    "$schema": "https://aka.ms/terminal-profiles-schema",
+    "profiles": [
+        {
+            "guid": "{649e7ec7-1f7a-4e10-899c-b80fc60405f2}",
+            "name": "CARLA 测试平台（发行版）",
+            "commandline": "pwsh.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File \"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\tools\\run-platform.ps1\" -Client package",
+            "startingDirectory": "C:\\GameProject\\CarlaUE5\\carla",
+            "icon": "ms-appx:///ProfileIcons/pwsh.png",
+            "colorScheme": "Campbell",
+            "hidden": false,
+            "closeOnExit": "graceful"
+        },
+        {
+            "guid": "{cff32378-82ee-4434-b31e-f2ebfdec4f03}",
+            "name": "CARLA 测试平台（编辑器·低画质）",
+            "commandline": "pwsh.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File \"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\tools\\run-platform.ps1\" -Client editor -ResX 1600 -ResY 900 -Screen 50",
+            "startingDirectory": "C:\\GameProject\\CarlaUE5\\carla",
+            "icon": "ms-appx:///ProfileIcons/pwsh.png",
+            "colorScheme": "Campbell",
+            "hidden": false,
+            "closeOnExit": "graceful"
+        }
+    ]
+}
