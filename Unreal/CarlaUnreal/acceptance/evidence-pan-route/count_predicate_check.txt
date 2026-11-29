@@ -1,0 +1,9 @@
+TARGET=(0, 235, 255) MIN_GB=90 OVER_R=45 B-G floor=-15
+  pure cyan                    rgb=(0, 235, 255) -> COUNT
+  cyan 30% over asphalt        rgb=(63, 137, 145) -> COUNT
+  cyan 20% over asphalt        rgb=(72, 123, 129) -> COUNT
+  old magenta (255,40,210)     rgb=(255, 40, 210) -> reject
+  magenta 30%                  rgb=(140, 78, 132) -> reject
+  teal accent (34,211,166)     rgb=(34, 211, 166) -> reject
+  white paint                  rgb=(255, 255, 255) -> reject
+  grey asphalt                 rgb=(90, 95, 98) -> reject

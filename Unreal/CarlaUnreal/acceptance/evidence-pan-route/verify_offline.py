@@ -10,9 +10,10 @@ Two things are checked, and neither claims to be a rendered observation:
    feel, which only a real drag can show.
 
 2. Fix 2 -- the drawn width. `_route_thickness` is imported from the product
-   itself and evaluated at the two camera distances the panel actually uses
-   (overview and chase), to show the line keeps a constant apparent width in
-   pixels instead of falling to sub-pixel from the overview.
+   itself and evaluated at the two camera poses the panel actually uses. The
+   overview keeps a constant ~8 px apparent width; the chase view is a fixed
+   0.35 m world width capped at ROUTE_MAX_LINE_PIXELS, so it is ~10.4 px at the
+   typical chase distance and never wider than the 12 px hard bound.
 """
 from __future__ import annotations
 
@@ -142,19 +143,21 @@ def check_drag() -> bool:
 def check_thickness() -> bool:
     print()
     print("=" * 78)
-    print("Fix 2 - drawn width at the two camera distances the panel uses")
+    print("Fix 2 - drawn width: preview pixel-adaptive vs follow fixed width")
     print("=" * 78)
     sys.path.insert(0, BACKEND)
     from app import session_runner as sr  # noqa: PLC0415
 
-    print(f"ROUTE_LINE_PIXELS      = {sr.ROUTE_LINE_PIXELS}")
-    print(f"ROUTE_VIEWPORT_W_PX    = {sr.ROUTE_VIEWPORT_W_PX}")
-    print(f"ROUTE_MIN_THICKNESS_M  = {sr.ROUTE_MIN_THICKNESS_M}")
-    print(f"ROUTE_MAX_THICKNESS_M  = {sr.ROUTE_MAX_THICKNESS_M}")
-    print(f"ROUTE_LIFT_M           = {sr.ROUTE_LIFT_M}")
-    print(f"ROUTE_COLOR_RGB        = {sr.ROUTE_COLOR_RGB}")
-    print(f"ROUTE_DRAW_LIFE_S      = {sr.ROUTE_DRAW_LIFE_S}")
-    print(f"ROUTE_DRAW_EVERY_S     = {sr.ROUTE_DRAW_EVERY_S}")
+    print(f"ROUTE_LINE_PIXELS       = {sr.ROUTE_LINE_PIXELS}")
+    print(f"ROUTE_VIEWPORT_W_PX     = {sr.ROUTE_VIEWPORT_W_PX}")
+    print(f"ROUTE_FOLLOW_WIDTH_M    = {sr.ROUTE_FOLLOW_WIDTH_M}")
+    print(f"ROUTE_MAX_LINE_PIXELS   = {sr.ROUTE_MAX_LINE_PIXELS}")
+    print(f"ROUTE_MIN_THICKNESS_M   = {sr.ROUTE_MIN_THICKNESS_M}")
+    print(f"ROUTE_MAX_THICKNESS_M   = {sr.ROUTE_MAX_THICKNESS_M}")
+    print(f"ROUTE_LIFT_M            = {sr.ROUTE_LIFT_M}")
+    print(f"ROUTE_COLOR_RGB         = {sr.ROUTE_COLOR_RGB}")
+    print(f"ROUTE_DRAW_LIFE_S       = {sr.ROUTE_DRAW_LIFE_S}")
+    print(f"ROUTE_DRAW_EVERY_S      = {sr.ROUTE_DRAW_EVERY_S}")
     print()
 
     class Loc:
@@ -171,37 +174,50 @@ def check_thickness() -> bool:
         """
         return thickness_m * focal_px / distance_m
 
-    # Overview: max(60, span*2.2) m over Town10HD (span 323 m measured from the
-    # map's own OpenDRIVE geometry) and the chase pose (back 12 m, up 18 m).
-    distances = [
-        ("overview (Town10HD 710 m)", 710.5),
-        ("overview zoomed out x3", 710.5 * 3),
-        ("chase", math.hypot(12.0, 18.0)),
+    def seg_distance(camera, begin, end):
+        mx, my, mz = ((begin.x + end.x) / 2.0, (begin.y + end.y) / 2.0,
+                      (begin.z + end.z) / 2.0)
+        return math.sqrt((mx - camera.x) ** 2 + (my - camera.y) ** 2
+                         + (mz - camera.z) ** 2)
+
+    # A short route segment through "the ego" at the origin, lifted for drawing.
+    begin = Loc(-1.0, 0.0, sr.ROUTE_LIFT_M)
+    end = Loc(1.0, 0.0, sr.ROUTE_LIFT_M)
+
+    # (name, camera, follow?, expected band)
+    cases = [
+        ("overview Town10HD 710 m", Loc(0.0, 0.0, 710.5), False, (6.0, 10.0)),
+        ("overview zoomed out x3", Loc(0.0, 0.0, 2131.5), False, (6.0, 10.0)),
+        # chase pose relative to the ego: back 12 m, up 18 m (follow_camera)
+        ("chase (back 12, up 18)", Loc(-12.0, 0.0, 18.0), True, (8.0, 12.0)),
+        # worst case: a segment directly under the chase camera (18 m up)
+        ("chase, segment right below", Loc(0.0, 0.0, 18.0), True, (0.0, 12.0)),
     ]
-    # `_route_thickness` takes `self` only for style; bind a bare Session-like
-    # object so the product's own function is what gets evaluated.
     class _Self:
         pass
 
     thickness_fn = sr.Session._route_thickness
     ok = True
-    print(f"{'camera':<28} {'dist':>8} {'thickness':>11} {'apparent':>10} "
-          f"{'old 0.25 m':>11}")
-    for name, d in distances:
-        camera = Loc(0.0, 0.0, d)          # metres
-        begin = Loc(-20.0, 0.0, 1.5)
-        end = Loc(20.0, 0.0, 1.5)
-        t = thickness_fn(_Self(), camera, begin, end)
+    print(f"{'camera':<28} {'branch':>8} {'dist':>7} {'thickness':>10} "
+          f"{'apparent':>9} {'band':>12} verdict")
+    for name, camera, follow, (lo, hi) in cases:
+        t = thickness_fn(_Self(), camera, begin, end, follow=follow)
+        d = seg_distance(camera, begin, end)
         px = apparent_px(t, d)
-        old_px = apparent_px(0.25, d)
-        good = px >= 4.0
+        good = lo <= px <= hi
         ok &= good
-        print(f"{name:<28} {d:8.1f} {t:10.2f}m {px:9.2f}px {old_px:10.2f}px "
+        print(f"{name:<28} {'follow' if follow else 'preview':>8} {d:7.2f} "
+              f"{t:9.3f}m {px:8.2f}px {f'[{lo:.0f},{hi:.0f}]':>12} "
               f"{'PASS' if good else 'FAIL'}")
     print()
-    print(f"  no camera at all -> fallback "
-          f"{sr.ROUTE_FALLBACK_THICKNESS_M} m = "
+    d_ego = math.hypot(12.0, 18.0)
+    print(f"  chase distance to ego = sqrt(12^2+18^2) = {d_ego:.3f} m -> "
+          f"{apparent_px(sr.ROUTE_FOLLOW_WIDTH_M, d_ego):.2f} px for "
+          f"{sr.ROUTE_FOLLOW_WIDTH_M} m")
+    print(f"  no preview camera -> fallback {sr.ROUTE_FALLBACK_THICKNESS_M} m = "
           f"{apparent_px(sr.ROUTE_FALLBACK_THICKNESS_M, 710.5):.2f} px at overview")
+    print(f"  no follow camera  -> fallback {sr.ROUTE_FOLLOW_WIDTH_M} m = "
+          f"{apparent_px(sr.ROUTE_FOLLOW_WIDTH_M, d_ego):.2f} px at chase")
     # The width formula silently doubles or halves if the camera and the route
     # points are in different units. Both come out of CARLA in metres:
     # geom::Location is metres (only the UE side multiplies by 100), route

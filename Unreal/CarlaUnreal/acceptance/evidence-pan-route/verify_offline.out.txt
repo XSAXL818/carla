@@ -18,23 +18,28 @@ drag up      (0.0, -100.0)      down           up             PASS
   overall: PASS
 
 ==============================================================================
-Fix 2 - drawn width at the two camera distances the panel uses
+Fix 2 - drawn width: preview pixel-adaptive vs follow fixed width
 ==============================================================================
-ROUTE_LINE_PIXELS      = 8.0
-ROUTE_VIEWPORT_W_PX    = 1280.0
-ROUTE_MIN_THICKNESS_M  = 0.3
-ROUTE_MAX_THICKNESS_M  = 30.0
-ROUTE_LIFT_M           = 1.5
-ROUTE_COLOR_RGB        = (255, 40, 210)
-ROUTE_DRAW_LIFE_S      = 3.0
-ROUTE_DRAW_EVERY_S     = 1.0
+ROUTE_LINE_PIXELS       = 8.0
+ROUTE_VIEWPORT_W_PX     = 1280.0
+ROUTE_FOLLOW_WIDTH_M    = 0.35
+ROUTE_MAX_LINE_PIXELS   = 12.0
+ROUTE_MIN_THICKNESS_M   = 0.3
+ROUTE_MAX_THICKNESS_M   = 30.0
+ROUTE_LIFT_M            = 1.5
+ROUTE_COLOR_RGB         = (0, 235, 255)
+ROUTE_DRAW_LIFE_S       = 3.0
+ROUTE_DRAW_EVERY_S      = 1.0
 
-camera                           dist   thickness   apparent  old 0.25 m
-overview (Town10HD 710 m)       710.5       8.86m      7.98px       0.23px PASS
-overview zoomed out x3         2131.5      26.62m      7.99px       0.08px PASS
-chase                            21.6       0.30m      8.88px       7.40px PASS
+camera                         branch    dist  thickness  apparent         band verdict
+overview Town10HD 710 m       preview  709.00     8.863m     8.00px       [6,10] PASS
+overview zoomed out x3        preview 2130.00    26.625m     8.00px       [6,10] PASS
+chase (back 12, up 18)         follow   20.40     0.350m    10.98px       [8,12] PASS
+chase, segment right below     follow   16.50     0.309m    12.00px       [0,12] PASS
 
-  no camera at all -> fallback 8.9 m = 8.02 px at overview
+  chase distance to ego = sqrt(12^2+18^2) = 21.633 m -> 10.35 px for 0.35 m
+  no preview camera -> fallback 8.5 m = 7.66 px at overview
+  no follow camera  -> fallback 0.35 m = 10.35 px at chase
   units: camera and route points are both CARLA metres (geom::Location); no x100 in the formula -> consistent
   overall: PASS
 

@@ -1,0 +1,34 @@
+====================================================================================================
+OFFLINE REPRODUCTION   flush=none   behind=True
+====================================================================================================
+ROUTE_LINE_PIXELS=8.0  ROUTE_FOLLOW_WIDTH_M=<n/a>  MAX_LINE_PX=<n/a>  LIFE_S=3.0  DRAW_EVERY_S=1.0
+EASE_S=0.9 (FPreviewCameraRig::EnterFollow)  FOCAL_PX=640
+preview_camera (m)  = (0.0, 0.0, 676.0)
+follow_camera  (m)  = (-12.0, 0.0, 18.0)
+follow_camera is None? False   ego available? True
+chase distance to ego = sqrt(12^2+18^2) = 21.633 m
+
+thickness actually drawn, per phase (segment at the ego):
+  preview (camera at 676 m): 8.431 m   fallback if camera None: 8.500 m
+  running (camera at 21.6 m):  0.300 m   fallback if camera None: 8.500 m
+
+====================================================================================================
+WHAT IS ON SCREEN OVER TIME  (max apparent width over all alive lines)
+====================================================================================================
+ t(s)    state backend cam follow None this-draw thick this-draw px alive max px          alive max src
+-0.50  preview    overview       False         8.431 m        8.0px        8.0px      preview@-2s s=-24
+ 0.00  running      follow       False         0.300 m        9.4px        8.0px      preview@-2s s=-24
+ 0.05  running      follow       False         0.300 m        9.4px        8.0px      preview@-2s s=-12
+ 0.20  running      follow       False         0.300 m        9.4px        8.4px      preview@-2s s=-12
+ 0.45  running      follow       False         0.300 m        9.4px       15.6px      preview@-2s s=-12
+ 0.90  running      follow       False         0.300 m        9.4px      327.1px      preview@-2s s=-12
+ 1.00  running      follow       False         0.300 m        9.4px      327.1px      preview@-1s s=-12
+ 1.50  running      follow       False         0.300 m        9.4px      327.1px      preview@-1s s=-12
+ 2.00  running      follow       False         0.300 m        9.4px       11.6px      running@+0s s=-12
+ 2.95  running      follow       False         0.300 m        9.4px       11.6px      running@+0s s=-12
+ 3.05  running      follow       False         0.300 m        9.4px       11.6px      running@+1s s=-12
+ 3.50  running      follow       False         0.300 m        9.4px       11.6px      running@+1s s=-12
+ 4.00  running      follow       False         0.300 m        9.4px       11.6px      running@+2s s=-12
+
+WORST apparent width on screen: 327.1 px at t=0.90s (preview@-2s s=-12)
+hard limit: 12 px   ->   FAIL

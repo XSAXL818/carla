@@ -16,12 +16,16 @@ import sys
 from PIL import Image
 
 # Keep in sync with session_runner.ROUTE_COLOR_RGB.
-TARGET = (255, 40, 210)
-# A magenta test: red and blue clearly above green. Stated as a predicate rather
-# than a distance because blending toward grey keeps the hue but moves all three
-# channels, so a fixed radius would miss the dimmer, farther parts of the line.
-MIN_RB = 90
-MIN_RB_OVER_G = 45
+TARGET = (0, 235, 255)
+# A cyan test: green and blue clearly above red, and blue not below green (cyan
+# has B >= G, which also rejects the panel's teal accent (34, 211, 166), B < G).
+# Stated as a predicate rather than a distance because blending toward grey keeps
+# the hue but moves all three channels, so a fixed radius would miss the dimmer,
+# farther parts of the line.
+MIN_GB = 90
+MIN_GB_OVER_R = 45
+# Cyan's blue sits at or just above green; allow a little slop for blending.
+B_MINUS_G_FLOOR = -15
 
 
 def count(path):
@@ -32,7 +36,9 @@ def count(path):
     for y in range(h):
         for x in range(w):
             r, g, b = px[x, y]
-            if r >= MIN_RB and b >= MIN_RB and (r - g) >= MIN_RB_OVER_G and (b - g) >= MIN_RB_OVER_G:
+            if (g >= MIN_GB and b >= MIN_GB
+                    and (g - r) >= MIN_GB_OVER_R and (b - r) >= MIN_GB_OVER_R
+                    and (b - g) >= B_MINUS_G_FLOOR):
                 hits += 1
     return hits, w * h
 
@@ -50,7 +56,7 @@ def main():
                   ("PASS" if hits >= 2000 else "FAIL")
         if verdict == "FAIL":
             bad = True
-        print(f"{path:<28} magenta px {hits:>8}  ({pct:6.3f} % of frame)  "
+        print(f"{path:<28} cyan px {hits:>8}  ({pct:6.3f} % of frame)  "
               f"{'expected near zero' if hidden else 'expected thousands':<20} {verdict}")
     return 1 if bad else 0
 

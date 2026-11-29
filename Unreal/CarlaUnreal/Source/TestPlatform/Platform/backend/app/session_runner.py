@@ -71,28 +71,66 @@ _STOPPED = {"stopped", "finished", "error", "created"}
 # 90 deg the focal length is W/2 px, so a width P px at distance d is
 # thickness = 2*P*d/W in world units. 8 px is roughly a lane marking's width
 # on screen -- unmistakable without swallowing the road.
+#
+# The two cameras do *not* get the same strategy any more:
+#
+#   * overview / preview -- keep the pixel-adaptive width above, so the line is
+#     ~8 px from `preview_camera` no matter how high the map overview sits.
+#   * chase / follow ---- use a fixed world width (`ROUTE_FOLLOW_WIDTH_M`, a real
+#     lane marking) so the line is naturally thick up close and thin far away,
+#     the perspective cue the chase view should have. A hard per-pixel ceiling
+#     (`ROUTE_MAX_LINE_PIXELS`) trims the few segments that pass right under the
+#     chase camera, so no view can show a wall of colour.
+#
+# That split also fixes the entry defect. The old single-strategy loop painted
+# the whole route for the 676 m overview (~8.4 m wide) and those lines live for
+# ROUTE_DRAW_LIFE_S. When the panel eased the camera down into the chase pose on
+# `start`, the still-alive overview-sized lines were viewed from ~21 m: an 8.4 m
+# world width is ~265-327 px there, i.e. the reported slab, which only went away
+# when those lines aged out ~3 s later. The loop now flushes the old lines on the
+# tick the view strategy changes (see `_route_view_mode`), so the two
+# calibrations are never on screen together. It also means that if the chase
+# pose is not known yet, the follow branch falls back to the fixed 0.35 m (small
+# at close range) rather than a value sized for the overview.
 ROUTE_LINE_PIXELS = 8.0
 ROUTE_VIEWPORT_W_PX = 1280.0
+# Follow view: fixed world width, like a real lane marking. At the chase pose's
+# distance to the ego (sqrt(12^2+18^2) = 21.6 m) 0.35 m is ~10.4 px; farther
+# segments are thinner, and nearer ones are capped by ROUTE_MAX_LINE_PIXELS.
+ROUTE_FOLLOW_WIDTH_M = 0.35
+# Hard ceiling for the apparent width, in the 1280 px reference viewport. The
+# follow branch caps its fixed width at this many pixels for near segments; the
+# preview branch's 8 px target is already well inside it.
+ROUTE_MAX_LINE_PIXELS = 12.0
+# States in which the panel is rendering the chase/follow camera. Mirrors
+# TestPlatformModule::HandleSessionState, which treats `stopping` as still in a
+# run (`bInRun = running || stopping`) and keeps the camera on the ego.
+_FOLLOW_STATES = ("running", "stopping")
 # Clamps: never thinner than a visible ribbon when the camera is on top of the
 # line, never an absurd slab when the user has zoomed far out. The upper bound
 # has to cover the zoom limit, not just the default pose: AddUserZoom clamps
 # UserZoom to 3.0, so the overview can sit 3x higher than max(60, span*2.2),
 # which for Town10HD is 2131 m and needs ~27 m of world width for 8 px. The cap
-# only ever binds at that distance, where 27 m is still 8 px on screen, so it
-# does not smear the chase view (0.25 m at 20 m, nowhere near the cap).
+# only ever binds at that distance, where 27 m is still 8 px on screen. These
+# clamps apply to the preview branch only; the follow branch uses
+# ROUTE_FOLLOW_WIDTH_M and ROUTE_MAX_LINE_PIXELS instead.
 ROUTE_MIN_THICKNESS_M = 0.30
 ROUTE_MAX_THICKNESS_M = 30.0
-# Used only if the camera pose cannot be read at all; sized for the Town10HD
-# overview (676 m in the measured session), so the line is still ~8 px there.
+# Used only in preview when the overview pose cannot be read at all; sized for
+# the Town10HD overview (676 m in the measured session), so the line is still
+# ~8 px there. The follow branch does not use it (a chase-prep fallback must be
+# small up close): it falls back to ROUTE_FOLLOW_WIDTH_M.
 ROUTE_FALLBACK_THICKNESS_M = 8.5
 # FDebugShapeDrawer draws with SDPG_World, so a line laid on the road surface is
 # depth-tested away by the road mesh and by the ego. Lifting it clears both.
 ROUTE_LIFT_M = 1.5
-# Magenta, picked against the scene rather than for taste: the asphalt is grey,
-# the road paint is white and yellow (which the old orange (255, 180, 84) sat
-# right next to), and the panel's accent is teal (0.133, 0.827, 0.651). Magenta
-# is far from all four.
-ROUTE_COLOR_RGB = (255, 40, 210)
+# Cyan, picked against the scene rather than for taste: the asphalt is grey, the
+# road paint is white and yellow (which the old orange (255, 180, 84) sat right
+# next to), and the panel's accent is teal (0.133, 0.827, 0.651). Cyan keeps the
+# blue/green channels (this build's debug-line path draws on those) clearly above
+# red, so it stays distinct from grey, white paint and the teal accent, and it
+# reads as a deliberate overlay rather than road paint.
+ROUTE_COLOR_RGB = (0, 235, 255)
 # The refresh is what keeps the line on screen; the lifetime only has to outlast
 # a stalled tick. It is kept to a few times the refresh interval on purpose:
 # every refresh adds a fresh copy of all ~260 segments to the world's line
@@ -384,6 +422,11 @@ class Session:
         # preset switch, or the route hidden); the tick loop does the actual
         # flush, because it owns the simulator connection.
         self._route_clear_pending = False
+        # Which calibration the lines currently in the world were drawn with
+        # ("preview" pixel-adaptive vs "follow" fixed world width). The loop
+        # flushes them when this changes, so an overview-sized line never
+        # survives into the chase view (the entry-band defect).
+        self._route_view_mode = "preview"
         self._traffic_report: dict = {}
         self.show_route = bool(config.get("run", {}).get("show_route", True))
         self._route_points: list = []
@@ -1452,11 +1495,11 @@ class Session:
 
         So use the pose the backend itself computed and the panel applies:
         ``preview_camera`` while the panel owns the view, ``follow_camera()``
-        once the run has an ego. Both are already in centimetres (the panel's
-        unit), hence the conversion here.
+        while the run is in a follow state. Both are already in centimetres (the
+        panel's unit), hence the conversion here.
         """
         try:
-            if self.state == "running":
+            if self._route_view_is_follow():
                 pose = self.follow_camera()
             else:
                 pose = self.preview_camera
@@ -1467,22 +1510,48 @@ class Session:
         except Exception:  # noqa: BLE001  (a width hint must never break the loop)
             return None
 
-    def _route_thickness(self, camera, begin, end) -> float:
-        """World-space thickness giving ROUTE_LINE_PIXELS for one segment.
+    def _route_view_is_follow(self) -> bool:
+        """True while the panel is rendering the chase camera.
 
-        The drawn thickness is a world-space width, so the apparent width falls
-        off as 1/distance; this converts the other way. At FOV 90 deg the focal
-        length is half the viewport width in pixels, so a width of P px at
-        distance d needs 2*P*d/W world units. Measured per segment rather than
-        once per polyline because the two ends of a long segment can differ by
-        hundreds of metres from the camera, and one value would look uneven.
+        The panel keys its camera off the polled state exactly the same way
+        (TestPlatformModule::HandleSessionState: ``bInRun = running || stopping``),
+        so this is the same, reliable discriminator -- not a distance guess.
         """
+        return self.state in _FOLLOW_STATES
+
+    def _route_thickness(self, camera, begin, end, *, follow: bool | None = None) -> float:
+        """World-space thickness for one segment, per the active view strategy.
+
+        The drawn thickness is a world-space width, so the apparent width is
+        ``focal_px * thickness / distance`` and falls off as 1/distance.
+
+        * preview / overview -- keep a constant apparent width: at FOV 90 deg
+          the focal length is W/2 px, so P px at distance d needs 2*P*d/W world
+          units. Recomputed per segment because the two ends of a long segment
+          can differ by hundreds of metres from the camera.
+        * follow / chase ----- use a fixed world width, so the line is thicker
+          near the camera and thinner far away (the perspective cue). A per-
+          segment ceiling of ROUTE_MAX_LINE_PIXELS stops the handful of segments
+          that pass right under the camera from ever exceeding the hard bound;
+          it only binds closer than ~18.7 m, where 0.35 m would be wider than
+          12 px.
+
+        ``follow`` defaults to the live view state; tests may pass it to pin a
+        branch without a full Session.
+        """
+        if follow is None:
+            follow = self._route_view_is_follow()
         if camera is None:
-            return ROUTE_FALLBACK_THICKNESS_M
+            # Preview fallback is sized for the overview; the follow fallback
+            # must be safe up close, so it is the small fixed width, not 8.5 m.
+            return ROUTE_FOLLOW_WIDTH_M if follow else ROUTE_FALLBACK_THICKNESS_M
         dx = (begin.x + end.x) * 0.5 - camera.x
         dy = (begin.y + end.y) * 0.5 - camera.y
         dz = (begin.z + end.z) * 0.5 - camera.z
         distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if follow:
+            cap = 2.0 * ROUTE_MAX_LINE_PIXELS * distance / ROUTE_VIEWPORT_W_PX
+            return min(ROUTE_FOLLOW_WIDTH_M, cap)
         thickness = 2.0 * ROUTE_LINE_PIXELS * distance / ROUTE_VIEWPORT_W_PX
         return min(ROUTE_MAX_THICKNESS_M, max(ROUTE_MIN_THICKNESS_M, thickness))
 
@@ -1887,6 +1956,15 @@ class Session:
                 # line here -- on the tick thread, the only thread allowed to
                 # talk to the simulator -- instead of letting it linger until
                 # its lifetime runs out next to the new one.
+                # The view strategy changing (preview <-> follow) is another
+                # reason to flush: an overview-calibrated line (~8.4 m wide) seen
+                # from the chase pose (~21 m) is the entry slab, and it would
+                # otherwise stay up to ROUTE_DRAW_LIFE_S. Flush and repaint on
+                # this tick with the new calibration instead.
+                view_mode = "follow" if self._route_view_is_follow() else "preview"
+                if view_mode != self._route_view_mode:
+                    self._route_view_mode = view_mode
+                    self._route_clear_pending = True
                 bForceRouteDraw = False
                 if self._route_clear_pending:
                     try:
@@ -1904,10 +1982,16 @@ class Session:
                              or self.tick % max(1, int(self._target_hz * ROUTE_DRAW_EVERY_S)) == 0)):
                     try:
                         camera = self._route_camera_position()
-                        for begin, end in zip(self._route_points, self._route_points[1:]):
-                            self.world.debug.draw_line(
-                                begin, end, self._route_thickness(camera, begin, end),
-                                self._route_color, ROUTE_DRAW_LIFE_S, True)
+                        if camera is not None:
+                            for begin, end in zip(self._route_points, self._route_points[1:]):
+                                self.world.debug.draw_line(
+                                    begin, end, self._route_thickness(camera, begin, end),
+                                    self._route_color, ROUTE_DRAW_LIFE_S, True)
+                        # If the pose is unavailable, skip this refresh rather than
+                        # draw at a guessed width: the preview fallback (8.5 m) is
+                        # right from the overview but a slab from up close, so a
+                        # missed refresh is the honest choice. It repaints on the
+                        # next scheduled refresh once the pose is readable.
                     except Exception as exc:  # noqa: BLE001
                         if self._route_draw_error is None:
                             self._route_draw_error = str(exc)
