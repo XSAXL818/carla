@@ -452,6 +452,27 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 					.Font(F(10)).ColorAndOpacity(FSlateColor(ColDim))
 				]
 			]
+			// Live frame rate. Sits next to the sync chip because the two answer the
+			// same question at different levels: 同步模式 is the clock the backend
+			// asked for, this is the rate the process actually renders at. They
+			// disagree when the simulator is slower than the renderer (or the other
+			// way round), and that gap is the point of showing both.
+			//
+			// The top bar is the only region visible in all three layouts (config,
+			// run, expanded), so the readout is never hidden by the panel's own
+			// state. Set by SetFrameRate; never rebuilt, only SetText.
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
+			[
+				SAssignNew(FpsChipBox, SBox)
+				[
+					SNew(SBorder).BorderImage(&Brush(ColCard)).Padding(FMargin(8.f, 4.f))
+					[
+						SAssignNew(FpsChipText, STextBlock)
+						.Text(FText::FromString(TEXT("— fps")))
+						.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+					]
+				]
+			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 			[
 				SNew(SButton).ButtonStyle(&BtnGhost()).ContentPadding(FMargin(14.f, 6.f))
@@ -2129,6 +2150,60 @@ void STestPlatformUI::SetSessionStatus(const FSessionStatus& Status)
 			Status.SpeedKmh, Status.SimTime, Status.Events));
 	}
 	UpdateChrome();
+}
+
+void STestPlatformUI::SetFrameRate(float FrameSeconds, bool bVisible, float MaxFpsClamp)
+{
+	// TestPlatform.Fps 0 hides the chip for a clean capture. Visibility is the
+	// whole chip (border included), not just its text.
+	if (FpsChipBox.IsValid())
+	{
+		FpsChipBox->SetVisibility(bVisible ? EVisibility::Visible : EVisibility::Collapsed);
+	}
+	if (!bVisible || !FpsChipText.IsValid() || FrameSeconds <= 0.f)
+	{
+		return;
+	}
+
+	// A number, from a real measurement: the module passes the smoothed wall-clock
+	// frame interval it measured in TickRuntime. Nothing here is a constant or a
+	// value the backend reported.
+	const int32 Fps = FMath::Max(1, FMath::RoundToInt(1.f / FrameSeconds));
+	const float FrameMs = FrameSeconds * 1000.f;
+	FpsChipText->SetText(FText::FromString(
+		FString::Printf(TEXT("%d fps · %.1f ms"), Fps, FrameMs)));
+
+	// Colour by absolute frame rate only -- a threshold, not a judgement about
+	// whether that is fast enough for any particular map.
+	const FLinearColor ChipColor = (Fps >= 50) ? ColMuted : ((Fps >= 25) ? ColText : ColWarn);
+	FpsChipText->SetColorAndOpacity(FSlateColor(ChipColor));
+
+	FString Tip = FString::Printf(
+		TEXT("实时帧率：%d fps，平均帧时间 %.1f ms（本机实测帧间隔，0.5 s 平滑）"),
+		Fps, FrameMs);
+	if (MaxFpsClamp > 0.f)
+	{
+		// Only claim a clamp when the engine really has one set. "接近" rather than
+		// "等于": the smoothed value never lands exactly on the cap.
+		const int32 ClampFps = FMath::RoundToInt(MaxFpsClamp);
+		if (Fps >= ClampFps - 1)
+		{
+			Tip += FString::Printf(
+				TEXT("；读数已贴住 t.MaxFPS=%d 的上限，也就是说这是被钳住的，不是这台机器的极限"),
+				ClampFps);
+		}
+		else
+		{
+			Tip += FString::Printf(
+				TEXT("；t.MaxFPS=%d 设了上限，当前读数低于它，说明瓶颈在别处"),
+				ClampFps);
+		}
+	}
+	else
+	{
+		Tip += TEXT("；t.MaxFPS 未设上限（<=0），这个数就是当前的真实渲染速度");
+	}
+	FpsChipText->SetToolTipText(FText::FromString(Tip));
 }
 
 void STestPlatformUI::SetSessionLoadInFlight(bool bInFlight)

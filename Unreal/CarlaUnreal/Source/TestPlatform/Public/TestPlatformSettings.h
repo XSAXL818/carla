@@ -37,4 +37,41 @@ public:
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Panel", meta = (DisplayName = "Entry maps"))
 	TArray<FString> EntryMaps;
+
+	// ------------------------------------------------------------------ //
+	// Backend launch configuration
+	//
+	// The runtime used to hard-code the interpreter (a conda env path) and the
+	// backend directory (ProjectDir()/Source/TestPlatform/Platform/backend), which
+	// coupled the client to one machine's layout. These four values are the
+	// in-editor layer of a four-layer resolution: command line > the runtime file
+	// Saved/TestPlatform/backend.json > this page > built-in defaults. The launch
+	// itself always goes through Platform/backend/launch.ps1, so the client no
+	// longer builds a "python run.py" command line at all.
+	// ------------------------------------------------------------------ //
+
+	/**
+	 * Directory that holds run.py (the backend project). Empty keeps the shipped
+	 * layout: <ProjectDir>/Source/TestPlatform/Platform/backend.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "Backend root (holds run.py)"))
+	FString BackendRoot;
+
+	/**
+	 * Root of the conda installation, e.g. C:/SoftWare/MiniConda. Empty = do not
+	 * consult conda at all; PythonExe or the PATH then decide the interpreter.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "Conda root"))
+	FString CondaRoot;
+
+	/** Environment name under CondaRoot/envs. Ignored when CondaRoot is empty. */
+	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "Conda env"))
+	FString CondaEnv;
+
+	/**
+	 * Interpreter to run the backend with. Outranks the conda derivation; empty
+	 * means "derive it from CondaRoot + CondaEnv".
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "Python executable (overrides conda)"))
+	FString PythonExe;
 };

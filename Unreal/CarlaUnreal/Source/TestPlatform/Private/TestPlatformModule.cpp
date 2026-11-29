@@ -6,11 +6,13 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Containers/Ticker.h"
+#include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
@@ -19,6 +21,9 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "UObject/Package.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogTestPlatform, Log, All);
@@ -28,7 +33,17 @@ DEFINE_LOG_CATEGORY_STATIC(LogTestPlatform, Log, All);
 namespace
 {
 	FTestPlatformModule* GModuleInstance = nullptr;
-	const TCHAR* DefaultPython = TEXT("C:/SoftWare/MiniConda/envs/chat_carla/python.exe");
+
+	/**
+	 * Built-in defaults, used only when no other layer (command line, the runtime
+	 * JSON, UTestPlatformSettings) says anything. They are the values this project
+	 * happens to ship with; nothing outside this block hard-codes them, and
+	 * ResolveBackendLaunch records that a value came from here rather than from
+	 * configuration.
+	 */
+	const TCHAR* DefaultBackendRelative = TEXT("Source/TestPlatform/Platform/backend");
+	const TCHAR* DefaultCondaRoot = TEXT("C:/SoftWare/MiniConda");
+	const TCHAR* DefaultCondaEnv = TEXT("chat_carla");
 
 	/**
 	 * Fixed title of the window the backend runs in. The operator finds the
@@ -50,6 +65,22 @@ namespace
 		1,
 		TEXT("Spawn the Python backend automatically when nothing answers on the backend URL (0 disables)."),
 		ECVF_Default);
+
+	/**
+	 * 0 hides the frame-rate chip in the top bar.
+	 *
+	 * The chip is a diagnostic readout, and a screenshot meant to show the panel
+	 * should not have a number changing in it. Default 1 because the readout is
+	 * what the user asked for; the switch exists so a capture can be clean.
+	 */
+	TAutoConsoleVariable<int32> CVarFps(
+		TEXT("TestPlatform.Fps"),
+		1,
+		TEXT("Show the live frame-rate chip in the panel's top bar (0 hides it)."),
+		ECVF_Default);
+
+	/** Time constant of the frame-time EMA: the number stops jittering, still follows a change. */
+	constexpr double FrameRateSmoothingSeconds = 0.5;
 
 	/**
 	 * Split the resolved backend root URL into the host and port that the run.py
@@ -526,28 +557,243 @@ bool FTestPlatformModule::IsPanelShown() const
 
 // ---------------------------------------------------------------------- //
 // backend auto-start
+//
+// The client does not know how to start the backend any more. It resolves the
+// four values (where it lives, which interpreter, which endpoint) from the
+// layers below, writes them to Saved/TestPlatform/backend.json, and runs
+// Platform/backend/launch.ps1, which is the only thing that ever execs run.py.
 // ---------------------------------------------------------------------- //
-FString FTestPlatformModule::BackendDir() const
+
+FString FTestPlatformModule::BackendConfigPath()
 {
-	FString Dir = FPaths::Combine(
-		FPaths::ProjectDir(), TEXT("Source/TestPlatform/Platform/backend"));
-	FPaths::CollapseRelativeDirectories(Dir);
-	return FPaths::ConvertRelativePathToFull(Dir);
+	// Saved/ rather than Config/: this is a runtime file an operator of a shipped
+	// build edits without repackaging, and Saved/ is where a packaged build may
+	// write. It is also outside the project's tracked content.
+	return FPaths::ConvertRelativePathToFull(FPaths::Combine(
+		FPaths::ProjectSavedDir(), TEXT("TestPlatform/backend.json")));
 }
 
-FString FTestPlatformModule::PythonExe() const
+namespace
 {
+	/**
+	 * Reads one string field of the runtime config file. False when the file is
+	 * missing or unreadable, or when the key is absent or empty -- an empty value
+	 * is "this layer says nothing", which is what lets the next layer decide.
+	 */
+	bool ReadBackendConfigField(const FString& File, const TCHAR* Key, FString& OutValue)
+	{
+		OutValue.Reset();
+		FString Text;
+		if (!FFileHelper::LoadFileToString(Text, *File))
+		{
+			return false;
+		}
+		TSharedPtr<FJsonObject> Root;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
+		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+		{
+			return false;
+		}
+		FString Value;
+		if (!Root->TryGetStringField(Key, Value) || Value.TrimStartAndEnd().IsEmpty())
+		{
+			return false;
+		}
+		OutValue = Value.TrimStartAndEnd();
+		return true;
+	}
+
+	/** Normalises a configured directory the way UE paths are used elsewhere here. */
+	FString NormalizeDir(const FString& In)
+	{
+		FString Dir = In;
+		FPaths::CollapseRelativeDirectories(Dir);
+		return FPaths::ConvertRelativePathToFull(Dir);
+	}
+}
+
+FTestPlatformModule::FBackendLaunch FTestPlatformModule::ResolveBackendLaunch() const
+{
+	FBackendLaunch Launch;
+	const FString ConfigFile = BackendConfigPath();
+	const UTestPlatformSettings* Settings = GetDefault<UTestPlatformSettings>();
+
+	// --- 1. command line ---------------------------------------------------
+	FString Value;
+	const bool bCmdBackendRoot = FParse::Value(
+		FCommandLine::Get(), TEXT("TestPlatformBackendRoot="), Value) && !Value.IsEmpty();
+	if (bCmdBackendRoot)
+	{
+		Launch.BackendRoot = NormalizeDir(Value);
+		Launch.BackendRootSource = TEXT("command line (-TestPlatformBackendRoot=)");
+	}
+	Value.Reset();
+	const bool bCmdPython = FParse::Value(
+		FCommandLine::Get(), TEXT("TestPlatformPython="), Value) && !Value.IsEmpty();
+	if (bCmdPython)
+	{
+		Launch.PythonExe = Value;
+		Launch.PythonExeSource = TEXT("command line (-TestPlatformPython=)");
+	}
+
+	// --- 2. the runtime config file ---------------------------------------
+	if (Launch.BackendRoot.IsEmpty()
+		&& ReadBackendConfigField(ConfigFile, TEXT("backendRoot"), Value))
+	{
+		Launch.BackendRoot = NormalizeDir(Value);
+		Launch.BackendRootSource = FString::Printf(TEXT("runtime config %s"), *ConfigFile);
+	}
+	if (Launch.PythonExe.IsEmpty()
+		&& ReadBackendConfigField(ConfigFile, TEXT("pythonExe"), Value))
+	{
+		Launch.PythonExe = Value;
+		Launch.PythonExeSource = FString::Printf(TEXT("runtime config %s"), *ConfigFile);
+	}
+
+	// --- 3. UTestPlatformSettings (Project Settings > Game > Test Platform)
+	if (Settings != nullptr)
+	{
+		if (Launch.BackendRoot.IsEmpty() && !Settings->BackendRoot.TrimStartAndEnd().IsEmpty())
+		{
+			Launch.BackendRoot = NormalizeDir(Settings->BackendRoot);
+			Launch.BackendRootSource = TEXT("Project Settings (UTestPlatformSettings.BackendRoot)");
+		}
+		if (Launch.PythonExe.IsEmpty() && !Settings->PythonExe.TrimStartAndEnd().IsEmpty())
+		{
+			Launch.PythonExe = Settings->PythonExe.TrimStartAndEnd();
+			Launch.PythonExeSource = TEXT("Project Settings (UTestPlatformSettings.PythonExe)");
+		}
+		// conda is a derivation, not an override: keep the two halves for the JSON
+		// and for launch.ps1, which does the same derivation on its side.
+		Launch.CondaRoot = Settings->CondaRoot.TrimStartAndEnd();
+		Launch.CondaEnv = Settings->CondaEnv.TrimStartAndEnd();
+	}
+
+	// --- 4. built-in defaults ---------------------------------------------
+	if (Launch.BackendRoot.IsEmpty())
+	{
+		Launch.BackendRoot = NormalizeDir(
+			FPaths::Combine(FPaths::ProjectDir(), DefaultBackendRelative));
+		Launch.BackendRootSource = TEXT("built-in default (project layout)");
+	}
+	if (Launch.CondaRoot.IsEmpty())
+	{
+		Launch.CondaRoot = DefaultCondaRoot;
+	}
+	if (Launch.CondaEnv.IsEmpty())
+	{
+		Launch.CondaEnv = DefaultCondaEnv;
+	}
+	if (Launch.PythonExe.IsEmpty())
+	{
+		// Same derivation launch.ps1 performs, so both agree before the JSON is
+		// even written; the source string says it was derived, not configured.
+		Launch.PythonExe = FPaths::Combine(
+			Launch.CondaRoot, FString::Printf(TEXT("envs/%s/python.exe"), *Launch.CondaEnv));
+		Launch.PythonExeSource = FString::Printf(
+			TEXT("derived from condaRoot+condaEnv (%s + %s)"), *Launch.CondaRoot, *Launch.CondaEnv);
+	}
+
+	// The endpoint is not a launch setting: the HTTP client, the /health probe and
+	// the spawned process all have to agree, and -TestPlatformBackend= is the one
+	// place that decides it (FTestPlatformApi::RootUrl). The host/port are parsed
+	// from it by the caller and travel to launch.ps1 in the JSON.
+	return Launch;
+}
+
+bool FTestPlatformModule::WriteBackendConfigFile(const FBackendLaunch& Launch, FString& OutError) const
+{
+	const FString Path = BackendConfigPath();
+	const FString Dir = FPaths::GetPath(Path);
+	if (!FPaths::DirectoryExists(Dir) && !IFileManager::Get().MakeDirectory(*Dir, /*Tree*/true))
+	{
+		OutError = FString::Printf(TEXT("无法创建 %s"), *Dir);
+		return false;
+	}
+
+	// Built as JSON rather than by hand so a Windows path's backslashes are
+	// escaped: launch.ps1 would otherwise read "C:\temp\new" as "C:<tab>emp".
+	TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetStringField(TEXT("backendRoot"), Launch.BackendRoot);
+	Root->SetStringField(TEXT("pythonExe"), Launch.PythonExe);
+	Root->SetStringField(TEXT("condaRoot"), Launch.CondaRoot);
+	Root->SetStringField(TEXT("condaEnv"), Launch.CondaEnv);
+	Root->SetStringField(TEXT("host"), Launch.Host);
+	Root->SetNumberField(TEXT("port"), FCString::Atoi(*Launch.Port));
+	// Provenance travels with the values: a support case reading only this file
+	// can still tell a configured path from a fallback.
+	TSharedRef<FJsonObject> Sources = MakeShared<FJsonObject>();
+	Sources->SetStringField(TEXT("backendRoot"), Launch.BackendRootSource);
+	Sources->SetStringField(TEXT("pythonExe"), Launch.PythonExeSource);
+	Root->SetObjectField(TEXT("sources"), Sources);
+
+	FString Text;
+	const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Text);
+	if (!FJsonSerializer::Serialize(Root, Writer))
+	{
+		OutError = TEXT("无法序列化后端启动配置");
+		return false;
+	}
+	if (!FFileHelper::SaveStringToFile(Text, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	{
+		OutError = FString::Printf(TEXT("无法写入 %s"), *Path);
+		return false;
+	}
+	return true;
+}
+
+FString FTestPlatformModule::BackendDir() const
+{
+	// The resolved root, not a project-relative guess: an operator who points the
+	// backend elsewhere must get that backend, both for run.py and launch.ps1.
+	const FBackendLaunch Launch = ResolveBackendLaunch();
+	return Launch.BackendRoot;
+}
+
+FString FTestPlatformModule::LaunchScriptPath() const
+{
+	const FString Script = FPaths::Combine(BackendDir(), TEXT("launch.ps1"));
+	return FPaths::FileExists(Script) ? Script : FString();
+}
+
+FString FTestPlatformModule::PowerShellExe() const
+{
+	// launch.ps1 needs PowerShell 7 (`#requires -Version 7.0`), not Windows
+	// PowerShell 5.1. The Store install exposes an execution alias per user, so
+	// that path is checked first: it does not depend on PATH, which the editor's
+	// own environment may not carry.
 	FString Override;
-	if (FParse::Value(FCommandLine::Get(), TEXT("TestPlatformPython="), Override)
-		&& !Override.IsEmpty())
+	if (FParse::Value(FCommandLine::Get(), TEXT("TestPlatformPwsh="), Override) && !Override.IsEmpty())
 	{
-		return Override;
+		if (FPaths::FileExists(Override))
+		{
+			return Override;
+		}
+		UE_LOG(LogTestPlatform, Warning,
+			TEXT("pwsh override %s does not exist"), *Override);
+		return FString();
 	}
-	if (FPaths::FileExists(DefaultPython))
+	const FString LocalAppData = FPlatformMisc::GetEnvironmentVariable(TEXT("LOCALAPPDATA"));
+	if (!LocalAppData.IsEmpty())
 	{
-		return DefaultPython;
+		const FString Alias = FPaths::Combine(
+			LocalAppData, TEXT("Microsoft/WindowsApps/pwsh.exe"));
+		if (FPaths::FileExists(Alias))
+		{
+			return Alias;
+		}
 	}
-	return TEXT("python.exe");
+	const FString ProgramFiles = FPlatformMisc::GetEnvironmentVariable(TEXT("ProgramFiles"));
+	if (!ProgramFiles.IsEmpty())
+	{
+		const FString Installed = FPaths::Combine(ProgramFiles, TEXT("PowerShell/7/pwsh.exe"));
+		if (FPaths::FileExists(Installed))
+		{
+			return Installed;
+		}
+	}
+	// PATH lookup: CreateProc reports the failure if it is absent too.
+	return TEXT("pwsh.exe");
 }
 
 bool FTestPlatformModule::StartBackendNow(FString& OutError)
@@ -568,16 +814,37 @@ bool FTestPlatformModule::StartBackendNow(FString& OutError)
 		return false;
 	}
 	// Fail here, while the UI can still show the reason, rather than opening a
-	// terminal window that immediately prints a missing-file error.
-	const FString Dir = BackendDir();
-	if (!FPaths::FileExists(FPaths::Combine(Dir, TEXT("run.py"))))
+	// terminal window that immediately prints a missing-file error. The check
+	// runs on the *resolved* launch configuration, so the message names the path
+	// that was actually chosen and the layer that chose it.
+	const FBackendLaunch Launch = ResolveBackendLaunch();
+	const FString Dir = Launch.BackendRoot;
+	const FString RunPy = FPaths::Combine(Dir, TEXT("run.py"));
+	if (!FPaths::FileExists(RunPy))
 	{
-		OutError = FString::Printf(TEXT("无法启动后端：找不到 %s"), *FPaths::Combine(Dir, TEXT("run.py")));
+		OutError = FString::Printf(TEXT("无法启动后端：找不到 %s（来自 %s）"),
+			*RunPy, *Launch.BackendRootSource);
 		return false;
 	}
-	if (!FPaths::FileExists(PythonExe()))
+	const FString LaunchScript = FPaths::Combine(Dir, TEXT("launch.ps1"));
+	if (!FPaths::FileExists(LaunchScript))
 	{
-		OutError = FString::Printf(TEXT("无法启动后端：找不到解释器 %s"), *PythonExe());
+		// launch.ps1 is the only launch path (see SpawnBackend): a backend root
+		// without it cannot be started at all, and saying so now is better than
+		// opening a window that dies on a missing script.
+		OutError = FString::Printf(TEXT("无法启动后端：%s 里没有 launch.ps1（来自 %s）"),
+			*Dir, *Launch.BackendRootSource);
+		return false;
+	}
+	if (!FPaths::FileExists(Launch.PythonExe))
+	{
+		OutError = FString::Printf(TEXT("无法启动后端：找不到解释器 %s（来自 %s）"),
+			*Launch.PythonExe, *Launch.PythonExeSource);
+		return false;
+	}
+	if (PowerShellExe().IsEmpty())
+	{
+		OutError = TEXT("无法启动后端：找不到 PowerShell 7（pwsh.exe），launch.ps1 需要它");
 		return false;
 	}
 	if (bBackendProbeInFlight)
@@ -764,19 +1031,73 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 	// and the rate limit, but the caller has already probed /health: a backend
 	// that answers is never duplicated.
 	LastBackendAttempt = FPlatformTime::Seconds();
-	const FString Dir = BackendDir();
-	const FString Script = FPaths::Combine(Dir, TEXT("run.py"));
-	const FString Exe = PythonExe();
-	if (!FPaths::FileExists(Script) || !FPaths::FileExists(Exe))
+
+	// Resolve every layer here, then hand the result to launch.ps1. The client no
+	// longer decides how the backend starts: it does not build a "python run.py"
+	// command line, so neither the interpreter nor the backend directory is
+	// baked into this module any more.
+	FBackendLaunch Launch = ResolveBackendLaunch();
+	Launch.Host = Host;
+	Launch.Port = FString::FromInt(Port);
+	const FString Dir = Launch.BackendRoot;
+
+	// Pre-check both files launch.ps1 needs, for the same reason StartBackendNow
+	// does: a backendRoot that points at the wrong directory must fail here, with
+	// a log line naming the layer that supplied it, instead of opening a window
+	// that prints the error and nothing else. Without this the automatic path
+	// reported only "backend window opened" and the real reason was visible solely
+	// to whoever looked at that window.
+	const FString RunPy = FPaths::Combine(Dir, TEXT("run.py"));
+	if (!FPaths::FileExists(RunPy))
 	{
 		UE_LOG(LogTestPlatform, Warning,
-			TEXT("cannot start backend: script=%s exe=%s"), *Script, *Exe);
+			TEXT("cannot start backend: no run.py in %s (backendRoot %s)"),
+			*Dir, *Launch.BackendRootSource);
 		return false;
 	}
+	const FString LaunchScript = FPaths::Combine(Dir, TEXT("launch.ps1"));
+	if (!FPaths::FileExists(LaunchScript))
+	{
+		UE_LOG(LogTestPlatform, Warning,
+			TEXT("cannot start backend: no launch.ps1 in %s (backendRoot %s)"),
+			*Dir, *Launch.BackendRootSource);
+		return false;
+	}
+	const FString Pwsh = PowerShellExe();
+	if (Pwsh.IsEmpty())
+	{
+		UE_LOG(LogTestPlatform, Warning,
+			TEXT("cannot start backend: no PowerShell 7 (pwsh.exe); launch.ps1 requires it"));
+		return false;
+	}
+
+	// The configuration file is the contract with launch.ps1: the script re-reads
+	// it (it resolves the same layers on its own), and an operator can edit it in
+	// a shipped build without repackaging. Written before the window opens so the
+	// window always runs the configuration this attempt resolved.
+	FString ConfigError;
+	if (!WriteBackendConfigFile(Launch, ConfigError))
+	{
+		UE_LOG(LogTestPlatform, Warning, TEXT("cannot start backend: %s"), *ConfigError);
+		return false;
+	}
+	const FString ConfigFile = BackendConfigPath();
+
 	// run.py reads these at import time; the spawned process inherits them, so
 	// the backend it starts binds to the same endpoint the HTTP client uses.
 	FPlatformMisc::SetEnvironmentVar(TEXT("TESTPLATFORM_HOST"), *Host);
 	FPlatformMisc::SetEnvironmentVar(TEXT("TESTPLATFORM_PORT"), *FString::FromInt(Port));
+	// launch.ps1 takes the config path from here as well as from -Config: see the
+	// quoting note below for why the command line cannot always carry it.
+	FPlatformMisc::SetEnvironmentVar(TEXT("TESTPLATFORM_LAUNCH_CONFIG"), *ConfigFile);
+
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("backend launch resolved: backendRoot=%s (%s), python=%s (%s), condaRoot=%s, condaEnv=%s, endpoint=%s:%d"),
+		*Dir, *Launch.BackendRootSource, *Launch.PythonExe, *Launch.PythonExeSource,
+		*Launch.CondaRoot, *Launch.CondaEnv, *Host, Port);
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("backend launch config written: %s (launch.ps1 %s, pwsh %s)"),
+		*ConfigFile, *LaunchScript, *Pwsh);
 
 	// One shot for the automatic path. The latch is taken before either launch
 	// so a manual close can never be answered with a second window: nothing
@@ -798,25 +1119,35 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 	//     rename the window that is supposed to be recognisable.
 	//   * cmd /k keeps the window open after python exits, so a traceback stays
 	//     readable instead of vanishing with the process.
-	//   * wt re-tokenises this command line before handing it to the child, so a
-	//     nested quote around the interpreter does not survive. The interpreter
-	//     path must therefore stay free of spaces (the conda path is); a python
-	//     path with spaces needs a wrapper script instead.
+	//   * wt re-tokenises the command line and strips one level of quotes: a
+	//     quoted argument nested inside the cmd /k string loses its quotes (tested
+	//     on this machine -- "-Config \"C:\a b\c.json\"" arrives as "C:\a" + "b\c.json\").
+	//     So the inner command carries no quoted paths at all: the script is
+	//     started by its bare name from the backend directory (-d sets the cwd),
+	//     and the config path travels in TESTPLATFORM_LAUNCH_CONFIG, where spaces
+	//     are safe. That is why launch.ps1 reads that variable.
+	//   * -Host/-Port are passed explicitly, not only through the JSON: the
+	//     endpoint is -TestPlatformBackend='s decision and an explicit parameter is
+	//     the layer launch.ps1 trusts, so the spawned process cannot bind anywhere
+	//     but the address the HTTP client is polling.
 	uint32 ProcessId = 0;
 	const FString Launcher = TerminalLauncher();
 	if (!Launcher.IsEmpty())
 	{
+		const FString Inner = FString::Printf(
+			TEXT("chcp 65001>nul&&set TESTPLATFORM_LAUNCH_CONFIG=%s&&pwsh -NoProfile -ExecutionPolicy Bypass -File launch.ps1 -Host %s -Port %d"),
+			*ConfigFile, *Host, Port);
 		const FString Params = FString::Printf(
-			TEXT("-w -1 nt --title \"%s\" --suppressApplicationTitle -d \"%s\" cmd /k \"chcp 65001>nul && \"%s\" run.py\""),
-			BackendWindowTitle, *Dir, *Exe);
+			TEXT("-w -1 nt --title \"%s\" --suppressApplicationTitle -d \"%s\" cmd /k \"%s\""),
+			BackendWindowTitle, *Dir, *Inner);
 		BackendProcess = FPlatformProcess::CreateProc(
 			*Launcher, *Params, /*Detached*/true, /*Hidden*/false, /*ReallyHidden*/false,
 			&ProcessId, 0, *Dir, nullptr, nullptr);
 		if (BackendProcess.IsValid())
 		{
 			UE_LOG(LogTestPlatform, Log,
-				TEXT("backend window opened via Windows Terminal %s (launcher pid %u): title \"%s\", dir %s, endpoint %s:%d, command \"%s\" run.py"),
-				*Launcher, ProcessId, BackendWindowTitle, *Dir, *Host, Port, *Exe);
+				TEXT("backend window opened via Windows Terminal %s (launcher pid %u): title \"%s\", dir %s, endpoint %s:%d, command launch.ps1 -Config %s"),
+				*Launcher, ProcessId, BackendWindowTitle, *Dir, *Host, Port, *ConfigFile);
 			return true;
 		}
 		UE_LOG(LogTestPlatform, Warning,
@@ -832,9 +1163,13 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 	// Fallback: a plain visible console window with the same fixed title and the
 	// same live output. `start` is what gives it a window of its own; its first
 	// quoted argument is the title and the rest is the command. Never hidden.
+	//
+	// `start` re-parses the line itself, so the script path is quoted here (cmd
+	// handles it) and the config path still travels in the environment.
 	const FString Shell = ConsoleShell();
 	const FString Params = FString::Printf(
-		TEXT("/c start \"%s\" \"%s\" run.py"), BackendWindowTitle, *Exe);
+		TEXT("/c start \"%s\" /D \"%s\" cmd /k \"set TESTPLATFORM_LAUNCH_CONFIG=%s&&pwsh -NoProfile -ExecutionPolicy Bypass -File launch.ps1 -Host %s -Port %d\""),
+		BackendWindowTitle, *Dir, *ConfigFile, *Host, Port);
 	BackendProcess = FPlatformProcess::CreateProc(
 		*Shell, *Params, /*Detached*/true, /*Hidden*/false, /*ReallyHidden*/false,
 		&ProcessId, 0, *Dir, nullptr, nullptr);
@@ -845,8 +1180,8 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 		return false;
 	}
 	UE_LOG(LogTestPlatform, Log,
-		TEXT("backend window opened via plain console %s (launcher pid %u): title \"%s\", dir %s, endpoint %s:%d, command \"%s\" run.py"),
-		*Shell, ProcessId, BackendWindowTitle, *Dir, *Host, Port, *Exe);
+		TEXT("backend window opened via plain console %s (launcher pid %u): title \"%s\", dir %s, endpoint %s:%d, command launch.ps1 -Config %s"),
+		*Shell, ProcessId, BackendWindowTitle, *Dir, *Host, Port, *ConfigFile);
 	return true;
 }
 
@@ -855,6 +1190,41 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 // ---------------------------------------------------------------------- //
 bool FTestPlatformModule::TickRuntime(float DeltaTime)
 {
+	// Frame rate first, before any early return: the readout has to describe the
+	// process's real frame interval, and most of the returns below are exactly the
+	// states (idle editor, no viewport, /Temp world, a map that is not the entry
+	// level) in which a frozen number would be worst. Measured from
+	// FPlatformTime::Seconds() rather than the DeltaTime argument, so it cannot be
+	// a value something else already smoothed or scaled -- this is the wall clock
+	// between two ticks, which is what a frame rate means.
+	{
+		const double Now = FPlatformTime::Seconds();
+		if (LastFrameTimeSeconds > 0.0)
+		{
+			const double Raw = Now - LastFrameTimeSeconds;
+			// Guard against a hitched or paused frame: a delta of zero (two ticks in
+			// the same timer tick) or a multi-second one (a load, a breakpoint) is
+			// not a frame interval and must not drag the average with it.
+			if (Raw > 1.0e-5 && Raw < 1.0)
+			{
+				if (SmoothedFrameSeconds <= 0.0)
+				{
+					SmoothedFrameSeconds = Raw;
+				}
+				else
+				{
+					// Exponential moving average with a ~0.5 s time constant: alpha is
+					// derived from the elapsed time, so the smoothing behaves the same
+					// at 15 fps and at 120 fps instead of depending on the frame count.
+					const double Alpha = FMath::Clamp(Raw / FrameRateSmoothingSeconds, 0.02, 1.0);
+					SmoothedFrameSeconds += (Raw - SmoothedFrameSeconds) * Alpha;
+				}
+			}
+		}
+		LastFrameTimeSeconds = Now;
+		PushFrameRateToUI();
+	}
+
 	if (GEngine == nullptr)
 	{
 		return true;
@@ -1111,6 +1481,33 @@ void FTestPlatformModule::ApplyInputMode(bool bCaptureForUI)
 		PlayerController->bShowMouseCursor = false;
 	}
 	bUICaptured = bCaptureForUI;
+}
+
+void FTestPlatformModule::PushFrameRateToUI()
+{
+	if (!UI.IsValid() || SmoothedFrameSeconds <= 0.0)
+	{
+		return;
+	}
+	// Only touch the widget when the rendered text would actually change. A steady
+	// frame rate then costs two integer comparisons per frame and no Slate work;
+	// the widget is never rebuilt, only its text replaced (see STestPlatformUI).
+	const int32 Fps = FMath::RoundToInt(1.0 / SmoothedFrameSeconds);
+	const int32 FrameTenthsMs = FMath::RoundToInt(SmoothedFrameSeconds * 1000.0 * 10.0);
+	const bool bVisible = CVarFps.GetValueOnGameThread() != 0;
+	if (Fps == LastPushedFps && FrameTenthsMs == LastPushedFrameTenthsMs
+		&& bVisible == bLastPushedFpsVisible)
+	{
+		return;
+	}
+	LastPushedFps = Fps;
+	LastPushedFrameTenthsMs = FrameTenthsMs;
+	bLastPushedFpsVisible = bVisible;
+	// GEngine->GetMaxFPS() is t.MaxFPS as the engine sees it (0 = uncapped). It
+	// lets the tooltip say whether the number is the machine's own limit or a cap
+	// somebody set, which is the first thing to check when the chip looks wrong.
+	const float MaxFpsClamp = GEngine != nullptr ? GEngine->GetMaxFPS() : 0.f;
+	UI->SetFrameRate(static_cast<float>(SmoothedFrameSeconds), bVisible, MaxFpsClamp);
 }
 
 // ---------------------------------------------------------------------- //

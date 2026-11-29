@@ -50,6 +50,18 @@ public:
 	bool IsUIVisible() const { return bUIVisible; }
 	void SetSessionStatus(const FSessionStatus& Status);
 	/**
+	 * Live frame rate for the top bar chip. The module measures it (see
+	 * FTestPlatformModule::TickRuntime) and calls this only when the displayed
+	 * text changes, so this is a SetText, not a rebuild.
+	 *
+	 * FrameSeconds is the smoothed wall-clock frame interval in seconds; bVisible
+	 * is TestPlatform.Fps != 0 and hides the chip entirely for clean captures.
+	 * MaxFpsClamp is the engine's t.MaxFPS (0 or less = uncapped), passed in so the
+	 * tooltip can say whether the number is the machine's limit or an imposed one;
+	 * the UI does not read the engine itself.
+	 */
+	void SetFrameRate(float FrameSeconds, bool bVisible, float MaxFpsClamp);
+	/**
 	 * The session entered or left its running state. Running does **not** hide the
 	 * panel any more: it collapses the config area (left/right columns and the
 	 * mid-lower cards) and shows the run bar, so the run can be stopped from the
@@ -242,6 +254,14 @@ private:
 	TSharedPtr<SBorder> ServerDot;
 	/** 同步模式 chip: the clock the backend reports, never a constant */
 	TSharedPtr<STextBlock> SyncChipText;
+	/**
+	 * <n> fps chip, right of the sync chip. The top bar is the only part of the
+	 * panel that is visible in every layout (config, run, expanded), which is why
+	 * the readout lives there. Its text is set by SetFrameRate, never rebuilt.
+	 */
+	TSharedPtr<STextBlock> FpsChipText;
+	/** the whole chip (border included) so TestPlatform.Fps 0 can hide it */
+	TSharedPtr<SBox> FpsChipBox;
 	TSharedPtr<SBox> LoadingBox;
 	TSharedPtr<STextBlock> LoadingText;
 	TSharedPtr<SEditableTextBox> SearchBox;

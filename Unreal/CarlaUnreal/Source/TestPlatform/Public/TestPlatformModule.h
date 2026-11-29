@@ -87,8 +87,45 @@ private:
 		FHttpResponsePtr Response, bool bConnectedSuccessfully);
 	/** bExplicit is the user-requested launch: it bypasses latch and rate limit. */
 	bool SpawnBackend(const FString& Host, int32 Port, bool bExplicit = false);
+
+	// ---- backend launch configuration (see TestPlatformSettings.h) ----
+	/**
+	 * Where the backend comes from, after all four layers have been consulted:
+	 * command line, Saved/TestPlatform/backend.json, UTestPlatformSettings, the
+	 * built-in defaults. Every field also records which layer supplied it, so the
+	 * log line and the JSON handed to launch.ps1 say where each value came from
+	 * instead of presenting a fallback as configuration.
+	 */
+	struct FBackendLaunch
+	{
+		FString BackendRoot;
+		FString BackendRootSource;
+		FString PythonExe;
+		FString PythonExeSource;
+		FString CondaRoot;
+		FString CondaEnv;
+		FString Host;
+		FString Port;
+
+		bool IsValid() const { return !BackendRoot.IsEmpty() && !PythonExe.IsEmpty(); }
+	};
+
+	/** Resolve the launch configuration once per start attempt (never cached across edits). */
+	FBackendLaunch ResolveBackendLaunch() const;
+	/**
+	 * Writes the resolved configuration to Saved/TestPlatform/backend.json -- the
+	 * file launch.ps1 reads. Returns false and OutError when the directory or file
+	 * cannot be written, which is a launch failure worth reporting in the panel.
+	 */
+	bool WriteBackendConfigFile(const FBackendLaunch& Launch, FString& OutError) const;
+	/** Path of that runtime config file (also what launch.ps1 is pointed at). */
+	static FString BackendConfigPath();
+	/** Directory that holds run.py: BackendRoot, or the shipped project layout. */
 	FString BackendDir() const;
-	FString PythonExe() const;
+	/** launch.ps1 inside BackendDir; empty when it is not there. */
+	FString LaunchScriptPath() const;
+	/** pwsh.exe: the shell launch.ps1 needs; empty when PowerShell 7 is absent. */
+	FString PowerShellExe() const;
 
 	/** wt.exe (or the -TestPlatformBackendLauncher= override) for the visible
 	 *  backend window; empty when no usable launcher exists. */
@@ -191,6 +228,29 @@ private:
 	FProcHandle BackendProcess;
 	TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> PollRequest;
 	TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> BackendProbeRequest;
+
+	// ---- frame rate readout (top bar chip) ----
+	/**
+	 * Smoothed frame interval, in seconds, measured from the delta of
+	 * FPlatformTime::Seconds() at the very top of TickRuntime -- before any early
+	 * return, so an idle editor (no game viewport, no session) still reports the
+	 * real frame rate of the process. An exponential moving average with a ~0.5 s
+	 * time constant: raw per-frame deltas are too noisy to read.
+	 */
+	double SmoothedFrameSeconds = 0.0;
+	/** FPlatformTime::Seconds() at the previous TickRuntime; 0 until the first. */
+	double LastFrameTimeSeconds = 0.0;
+	/**
+	 * Pushes the smoothed frame time to the UI. Called from TickRuntime only when
+	 * the displayed text would change (fps rounded to an integer, or the ms value
+	 * by a tenth), so a steady frame rate costs one comparison per frame and no
+	 * widget work.
+	 */
+	void PushFrameRateToUI();
+	/** Last values pushed, so the UI is only touched when the text changes. */
+	int32 LastPushedFps = -1;
+	int32 LastPushedFrameTenthsMs = -1;
+	bool bLastPushedFpsVisible = true;
 };
 
 

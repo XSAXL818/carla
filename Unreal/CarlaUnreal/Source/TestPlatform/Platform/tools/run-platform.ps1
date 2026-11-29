@@ -28,6 +28,12 @@
 .PARAMETER NoClient
     Backend only. Useful when the client is already running or being debugged.
 
+.PARAMETER Config
+    The backend launch configuration JSON (same file the UE client writes to
+    Saved/TestPlatform/backend.json). Default: that path when it exists. The
+    backend is started through Platform/backend/launch.ps1 with this file, which
+    is the same path the client uses -- one launch path, two entry points.
+
 .PARAMETER Stop
     Stop the backend listening on the -Backend endpoint, then exit.
 
@@ -58,6 +64,10 @@ param(
     [int]$Screen = 70,
 
     [string]$Backend = 'http://127.0.0.1:8765',
+
+    # The backend launch configuration. Empty = use Saved/TestPlatform/backend.json
+    # when the UE client has written it, otherwise launch.ps1's own defaults.
+    [string]$Config = '',
 
     # empty = the project/package default map (the entry level with the panel)
     [string]$Map = '',
@@ -169,10 +179,14 @@ function Get-BackendPaneProcess {
     # bind. Matched on the port as well, so a pane left over from a run against a
     # different port is never mistaken for ours. CIM rather than Get-Process:
     # its CommandLine is readable for other users' and elevated processes too.
+    #
+    # The pane runs launch.ps1 now (not run.py directly); the run.py alternative
+    # keeps a pane started by an older build findable for -Stop.
     param([int]$Port)
     return @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction SilentlyContinue |
         Where-Object {
-            $_.CommandLine -like '*run.py*' -and $_.CommandLine -like "*TESTPLATFORM_PORT=$Port*"
+            ($_.CommandLine -like '*launch.ps1*' -or $_.CommandLine -like '*run.py*') -and
+            $_.CommandLine -like "*TESTPLATFORM_PORT=$Port*"
         })
 }
 
@@ -271,8 +285,8 @@ function Find-WtExe {
 
 function Start-BackendInPane {
     param(
-        [string]$Wt, [string]$Title, [string]$Dir, [string]$Python,
-        [string]$Host_, [int]$Port, [string]$LogDir
+        [string]$Wt, [string]$Title, [string]$Dir, [string]$LaunchScript,
+        [string]$ConfigFile, [string]$Host_, [int]$Port, [string]$LogDir
     )
     # Inside Windows Terminal, "-w 0" is this window: the backend lands beside
     # this tab. Outside it (a plain console, or a script run by another host)
@@ -283,12 +297,32 @@ function Start-BackendInPane {
     } else {
         $verb = '-w -1 new-tab'
     }
+    # The launch itself is launch.ps1's job (the same script the UE client runs),
+    # so this pane only carries what launch.ps1 cannot derive for itself: which
+    # config file, and which endpoint to bind.
+    #
     # wt.exe is an execution alias: it hands the request to the already running
     # WindowsTerminal.exe and exits 0 whatever happens. That terminal does not
-    # inherit this process's environment, so the endpoint is set on the command
-    # line - TESTPLATFORM_HOST/PORT must not be relied on through inheritance.
+    # inherit this process's environment, so both values go on the command line.
+    #
+    # The endpoint is passed as -Host/-Port rather than through TESTPLATFORM_HOST/
+    # PORT: this script's -Backend is the authority for the endpoint, and an
+    # explicit parameter is the layer that outranks the config file's own host and
+    # port. (Handing it over as an environment variable would instead make the
+    # config file win, because launch.ps1 does not read those as a layer.)
+    #
+    # The config path travels in TESTPLATFORM_LAUNCH_CONFIG rather than as
+    # "-Config <path>": wt re-tokenises the line and strips one level of quotes,
+    # so a path with a space in it cannot survive as a quoted argument (verified
+    # on this machine). An environment value keeps its spaces.
     # No spaces around "&&": "set X=1 && ..." would put the space in the value.
-    $inner = "chcp 65001>nul&&set TESTPLATFORM_HOST=$Host_&&set TESTPLATFORM_PORT=$Port&&$Python run.py"
+    $envPrefix = "chcp 65001>nul"
+    if (-not [string]::IsNullOrWhiteSpace($ConfigFile)) {
+        $envPrefix += "&&set TESTPLATFORM_LAUNCH_CONFIG=$ConfigFile"
+    }
+    # launch.ps1 is invoked by bare name from -d <backend dir>: that is what keeps
+    # a quoted path out of the command line entirely.
+    $inner = "$envPrefix&&pwsh -NoProfile -ExecutionPolicy Bypass -File launch.ps1 -Host $Host_ -Port $Port"
     # One pre-quoted string, not an array: Start-Process joins an array with
     # single spaces and adds no quotes, so the space inside the title would
     # split the command line. wt.exe then exits 0 without opening anything -
@@ -305,21 +339,30 @@ function Start-BackendInPane {
 }
 
 function Start-BackendHeadless {
-    param([string]$Dir, [string]$Python, [string]$Host_, [int]$Port, [string]$LogDir)
+    param([string]$Dir, [string]$LaunchScript, [string]$ConfigFile,
+          [string]$Host_, [int]$Port, [string]$LogDir)
     New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $outLog = Join-Path $LogDir "backend-$stamp.out.log"
     $errLog = Join-Path $LogDir "backend-$stamp.err.log"
-    $previousHost = $env:TESTPLATFORM_HOST
-    $previousPort = $env:TESTPLATFORM_PORT
-    $env:TESTPLATFORM_HOST = $Host_
-    $env:TESTPLATFORM_PORT = "$Port"
+    # Still launch.ps1, only without a visible pane: the resolution logic (which
+    # interpreter, which backend root) must not fork into a second copy here.
+    # -Host/-Port are explicit parameters for the same reason as in the pane:
+    # this script's -Backend outranks whatever host/port the config file carries.
+    $previousConfig = $env:TESTPLATFORM_LAUNCH_CONFIG
+    if (-not [string]::IsNullOrWhiteSpace($ConfigFile)) {
+        $env:TESTPLATFORM_LAUNCH_CONFIG = $ConfigFile
+    }
+    $pwshExe = (Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source
+    if ([string]::IsNullOrWhiteSpace($pwshExe)) { $pwshExe = 'pwsh.exe' }
     try {
-        $process = Start-Process -FilePath $Python -ArgumentList 'run.py' -WorkingDirectory $Dir `
-            -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
+        $process = Start-Process -FilePath $pwshExe `
+            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $LaunchScript,
+                            '-Host', $Host_, '-Port', "$Port") `
+            -WorkingDirectory $Dir -WindowStyle Hidden `
+            -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
     } finally {
-        $env:TESTPLATFORM_HOST = $previousHost
-        $env:TESTPLATFORM_PORT = $previousPort
+        $env:TESTPLATFORM_LAUNCH_CONFIG = $previousConfig
     }
     return [pscustomobject]@{ Process = $process; StdOut = $outLog; StdErr = $errLog }
 }
@@ -397,8 +440,10 @@ $repoRoot = $repoRootSetting.Value
 $ueRoot = Join-Path $repoRoot 'Unreal\CarlaUnreal'
 $platformRoot = Join-Path $ueRoot 'Source\TestPlatform\Platform'
 
-$pythonSetting = Resolve-Setting -EnvName 'TESTPLATFORM_PYTHON' `
-    -Default 'C:\SoftWare\MiniConda\envs\chat_carla\python.exe' -Label 'Python 解释器'
+# No Python setting here any more: the interpreter is resolved by launch.ps1 from
+# the same four layers the UE client uses (parameter > config file > defaults).
+# Duplicating it in this script is what made the terminal entry and the in-client
+# start drift apart.
 $projectSetting = Resolve-Setting -EnvName 'TESTPLATFORM_PROJECT' `
     -Default (Join-Path $ueRoot 'CarlaUnreal.uproject') -Label 'UE 工程文件'
 $engineSetting = Resolve-Setting -EnvName 'TESTPLATFORM_UE_ENGINE' `
@@ -408,14 +453,34 @@ $packageSetting = Resolve-Setting -EnvName 'TESTPLATFORM_PACKAGE_EXE' `
 $backendDirSetting = Resolve-Setting -EnvName 'TESTPLATFORM_BACKEND_DIR' `
     -Default (Join-Path $platformRoot 'backend') -Label '后端目录'
 
+# The backend launch configuration: the file the UE client writes when it starts
+# the backend, or the one -Config names. Its absence is not an error -- launch.ps1
+# then falls back to its own defaults -- but which file is in play is printed,
+# because "the client is configured one way and this script another" is exactly
+# the split this shares the launch path to avoid.
+$configFile = $Config
+if ([string]::IsNullOrWhiteSpace($configFile)) {
+    $clientConfig = Join-Path $ueRoot 'Saved\TestPlatform\backend.json'
+    if (Test-Path -LiteralPath $clientConfig) { $configFile = $clientConfig }
+}
+
 $logDirSetting = Resolve-Setting -EnvName 'TESTPLATFORM_LOG_DIR' `
     -Default (Join-Path $platformRoot 'runs\launcher') -Label '启动器日志目录'
 
 try {
-    $python = Assert-ExistingFile $pythonSetting
     $backendDir = Assert-ExistingDir $backendDirSetting
     if (-not (Test-Path -LiteralPath (Join-Path $backendDir 'run.py'))) {
         throw "缺少后端入口：$(Join-Path $backendDir 'run.py')（目录来自 $($backendDirSetting.Source)）"
+    }
+    # launch.ps1 is the single launch path (the UE client runs the same script);
+    # a backend directory without it cannot be started, so say so here rather
+    # than failing later with a missing-script error in a pane.
+    $launchScript = Join-Path $backendDir 'launch.ps1'
+    if (-not (Test-Path -LiteralPath $launchScript)) {
+        throw "缺少启动脚本：$launchScript（后端目录来自 $($backendDirSetting.Source)）"
+    }
+    if ([string]::IsNullOrWhiteSpace((Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source)) {
+        throw '找不到 PowerShell 7（pwsh.exe）：launch.ps1 需要它。装 PowerShell 7 后重试。'
     }
     $clientExe = $null
     $project = $null
@@ -443,6 +508,11 @@ if (-not $NoClient) {
 
 # ---- 3. backend: reuse a healthy one, otherwise start it visibly
 Write-Step '检查后端'
+if ([string]::IsNullOrWhiteSpace($configFile)) {
+    Write-Info '没有后端配置文件（UE 客户端还没写过 Saved/TestPlatform/backend.json）；launch.ps1 用自己的默认值'
+} else {
+    Write-Info "后端配置：$configFile"
+}
 if (Test-BackendHealthy $backendUrl 3) {
     Write-Ok "$backendUrl/health 已应答，复用现有后端（不再拉起第二个）"
 } else {
@@ -450,28 +520,26 @@ if (Test-BackendHealthy $backendUrl 3) {
     $paneTitle = "CARLA 后端 $backendHost`:$backendPort"
     $wt = Find-WtExe
     if ($wt) {
-        if ($python.Contains(' ')) {
-            # wt re-tokenises the command line and a nested quoted interpreter
-            # path does not survive it (same constraint as TestPlatformModule.cpp).
-            Write-Note "Python 路径含空格（$python），无法放进终端分栏；改用后台进程 + 日志文件"
+        # No python-path-with-spaces branch any more: the pane starts launch.ps1 by
+        # bare name and the interpreter never appears on the command line, so a
+        # path with spaces is no longer a reason to skip the visible pane.
+        $verb = Start-BackendInPane -Wt $wt -Title $paneTitle -Dir $backendDir `
+            -LaunchScript $launchScript -ConfigFile $configFile `
+            -Host_ $backendHost -Port $backendPort -LogDir $logDir
+        Write-Info "已在 Windows Terminal 里开分栏（$verb）：$paneTitle"
+        if (Wait-BackendHealthy $backendUrl $BackendTimeoutSeconds -Port $backendPort -PaneGraceSeconds 8) {
+            Write-Ok "后端已在分栏里应答 $backendUrl/health"
+            $started = $true
         } else {
-            $verb = Start-BackendInPane -Wt $wt -Title $paneTitle -Dir $backendDir -Python $python `
-                -Host_ $backendHost -Port $backendPort -LogDir $logDir
-            Write-Info "已在 Windows Terminal 里开分栏（$verb）：$paneTitle"
-            if (Wait-BackendHealthy $backendUrl $BackendTimeoutSeconds -Port $backendPort -PaneGraceSeconds 8) {
-                Write-Ok "后端已在分栏里应答 $backendUrl/health"
-                $started = $true
-            } else {
-                # wt.exe exits 0 whether or not it opened anything, so the pane
-                # process is the only evidence that the request landed. A pane
-                # that exists but never answers is the operator's to read; a
-                # pane that never appeared means wt.exe silently did nothing.
-                $panes = @(Get-BackendPaneProcess -Port $backendPort)
-                if ($panes.Count -gt 0) {
-                    Stop-Here "分栏已打开（标题「$paneTitle」，cmd pid $($panes[0].ProcessId)），但 $BackendTimeoutSeconds 秒内 $backendUrl/health 没有应答。请看那个分栏里的报错；没有另起第二个后端。"
-                }
-                Write-Note "wt.exe 报告成功但没有任何后端进程出现（静默失败）；改用后台进程 + 日志文件"
+            # wt.exe exits 0 whether or not it opened anything, so the pane
+            # process is the only evidence that the request landed. A pane
+            # that exists but never answers is the operator's to read; a
+            # pane that never appeared means wt.exe silently did nothing.
+            $panes = @(Get-BackendPaneProcess -Port $backendPort)
+            if ($panes.Count -gt 0) {
+                Stop-Here "分栏已打开（标题「$paneTitle」，cmd pid $($panes[0].ProcessId)），但 $BackendTimeoutSeconds 秒内 $backendUrl/health 没有应答。请看那个分栏里的报错；没有另起第二个后端。"
             }
+            Write-Note "wt.exe 报告成功但没有任何后端进程出现（静默失败）；改用后台进程 + 日志文件"
         }
     } else {
         Write-Note '找不到 wt.exe，无法开分栏；改用后台进程 + 日志文件'
@@ -483,8 +551,8 @@ if (Test-BackendHealthy $backendUrl 3) {
         if (Test-BackendHealthy $backendUrl 3) {
             Write-Ok "$backendUrl/health 已应答，复用刚才那次启动"
         } else {
-            $headless = Start-BackendHeadless -Dir $backendDir -Python $python `
-                -Host_ $backendHost -Port $backendPort -LogDir $logDir
+            $headless = Start-BackendHeadless -Dir $backendDir -LaunchScript $launchScript `
+                -ConfigFile $configFile -Host_ $backendHost -Port $backendPort -LogDir $logDir
             Write-Info "后台进程已启动，pid $($headless.Process.Id)"
             Write-Info "日志：$($headless.StdOut)"
             Write-Info "      $($headless.StdErr)"
