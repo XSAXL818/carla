@@ -192,6 +192,15 @@ _WEATHER_FIELDS = frozenset({
     "rayleigh_scattering_scale", "dust_storm",
 })
 
+# Inclusive bounds the catalogue already publishes to the panel, keyed by field
+# name: this is the single source of truth, so a slider range and the backend
+# check cannot drift apart. Only nine of the fourteen fields above appear here;
+# a field without a published bound is merely required to be a finite number.
+_WEATHER_BOUNDS: dict[str, tuple[Any, Any]] = {
+    entry["key"]: (entry.get("min"), entry.get("max"))
+    for entry in catalog.WEATHER_CUSTOM_KEYS
+}
+
 
 def _carla():
     import carla  # noqa: PLC0415  (lazy on purpose)
@@ -658,17 +667,31 @@ class Session:
             settings.fixed_delta_seconds = 0.0
             self.world.apply_settings(settings)
 
-    def _apply_weather(self):
+    def _resolve_weather(self, preset, custom):
+        """Validate a (preset, custom) pair and return its WeatherParameters.
+
+        Pure: it never touches ``self.world``, so the same check can run at write
+        time (in the ``created`` state, before a world exists) and when preview
+        applies the stored config. Unknown presets and bad custom values raise
+        SessionError naming the offending input.
+        """
         carla = _carla()
+        if not isinstance(preset, str):
+            raise SessionError(f"weather.preset 必须是字符串，收到 {preset!r}")
+        if preset == "custom":
+            return self._custom_weather(custom)
+        preset_obj = getattr(carla.WeatherParameters, preset, None)
+        # The class also carries methods/attributes (clone, _fields, ...); only a
+        # real WeatherParameters instance is a usable preset.
+        if not isinstance(preset_obj, carla.WeatherParameters):
+            raise SessionError(f"未知天气预设 {preset}")
+        return preset_obj
+
+    def _apply_weather(self):
         weather_cfg = self.config.get("weather", {}) or {}
         preset = weather_cfg.get("preset", "ClearNoon")
-        if preset == "custom":
-            self.world.set_weather(self._custom_weather(weather_cfg.get("custom")))
-            return
-        preset_obj = getattr(carla.WeatherParameters, preset, None)
-        if preset_obj is None:
-            raise SessionError(f"未知天气预设 {preset}")
-        self.world.set_weather(preset_obj)
+        self.world.set_weather(
+            self._resolve_weather(preset, weather_cfg.get("custom")))
 
     def _custom_weather(self, custom):
         """Build the WeatherParameters for ``preset == "custom"``.
@@ -710,6 +733,20 @@ class Session:
             if not math.isfinite(number):
                 raise SessionError(
                     f"weather.custom.{key} 必须是有限数值，收到 {value!r}")
+            # Range check runs after the finite check so NaN/inf never produce a
+            # nonsense bounds message. Fields with no published bound are only
+            # required to be finite numbers.
+            low, high = _WEATHER_BOUNDS.get(key, (None, None))
+            if ((low is not None and number < low)
+                    or (high is not None and number > high)):
+                if low is not None and high is not None:
+                    allowed = f"{low:g}–{high:g}"
+                elif low is not None:
+                    allowed = f"≥ {low:g}"
+                else:
+                    allowed = f"≤ {high:g}"
+                raise SessionError(
+                    f"weather.custom.{key} 应在 {allowed} 之间，收到 {value!r}")
             setattr(params, key, number)
         return params
 
@@ -1743,8 +1780,20 @@ class Session:
         return self.status()
 
     def set_weather(self, preset: str, custom: dict | None = None) -> dict:
-        """Apply weather to the live world (preview keeps running, so it is visible)."""
+        """Validate, store, then apply to the live world (preview repaints once).
+
+        Validation happens before the config is touched and does not need a
+        world, so an unknown preset or an out-of-range custom value is rejected
+        with a 400 even in the ``created`` state. It used to live in
+        ``_apply_weather`` and was skipped whenever ``self.world`` was None, so
+        invalid weather was stored and only reported later at preview. A valid
+        setting is still stored (and applied at preview) exactly as before.
+        """
         weather = self.config.setdefault("weather", {})
+        # ``custom=None`` means "keep the block already stored"; validate exactly
+        # what preview would later apply.
+        effective_custom = custom if custom is not None else weather.get("custom")
+        self._resolve_weather(preset, effective_custom)
         weather["preset"] = preset
         if custom is not None:
             weather["custom"] = custom
