@@ -22,6 +22,11 @@ CMakeSettings.json
 .env
 .venv
 
+# Per-machine platform configuration (written by setup.ps1).
+# Ship platform.config.example.json instead.
+platform.config.json
+platform.config.local.json
+
 # Compiled objects and libraries (outside Build/)
 *.a
 *.o

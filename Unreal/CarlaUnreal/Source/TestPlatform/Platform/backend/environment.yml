@@ -1,0 +1,31 @@
+# Conda environment for the CARLA test-platform backend.
+#
+#   conda env create -f environment.yml
+#   conda activate carla-testplatform
+#
+# Versions mirror Platform/backend/requirements.txt (the file the setup guide and
+# setup.ps1 point at). Python 3.10 is what the backend and the CARLA client are
+# built against.
+#
+# The `carla` client is deliberately NOT listed here. It is not a PyPI or conda
+# package: it is built from this checkout's PythonAPI/carla and installed
+# editable by the CMake target `carla-python-api-install`
+# (see README.md, and Unreal/CarlaUnreal/Docs/SETUP-ON-ANOTHER-MACHINE.md,
+# "CARLA Python client"). A 0.10 client
+# against a 1.0 server connects and then fails at runtime, so verify with:
+#
+#   python -c "import importlib.metadata as m; print(m.version('carla'))"
+#
+# which must print 1.x.
+name: carla-testplatform
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      - fastapi==0.128.8
+      - uvicorn==0.39.0
+      - pillow==11.3.0
+      - numpy==1.26.4
+      - networkx==3.4.2

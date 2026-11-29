@@ -17,14 +17,25 @@
     Resolution order, per value, highest first:
 
       1. explicit parameter        -BackendRoot / -Python / -Host / -Port
-      2. the -Config JSON file     backendRoot / pythonExe / condaRoot / condaEnv / host / port
-                                   carlaRoot / carlaMapsDir
-      3. this script's own default backendRoot = $PSScriptRoot; host 127.0.0.1; port 8765
-                                   carlaRoot / carlaMapsDir derived from the workspace layout
+      2. the -Config JSON file     the UE panel's runtime override
+                                   (Saved/TestPlatform/backend.json)
+      3. environment               TESTPLATFORM_PYTHON / TESTPLATFORM_CONDA_ROOT /
+                                   TESTPLATFORM_CONDA_ENV / TESTPLATFORM_CARLA_MAPS_DIR /
+                                   CARLA_ROOT / CARLA_PORT
+      4. platform.config.json      the human-facing file at the repository root
+                                   (setup.ps1 writes it; gitignored)
+      5. discovery                 workspace layout, `conda info --base`,
+                                   conda's environment list, PATH
 
     The interpreter is derived in this order (each layer says so in the output):
 
-      -Python  >  pythonExe  >  condaRoot + condaEnv ("<condaRoot>/envs/<env>/python.exe")
+      -Python  >  Saved pythonExe  >  TESTPLATFORM_PYTHON  >  platform pythonExe
+      >  condaRoot + condaEnv ("<condaRoot>/envs/<env>/python.exe", from the same
+         layers)  >  shared discovery (conda environment list, then PATH)
+
+    There is deliberately no machine-literal conda pair. When no layer names an
+    interpreter, the same resolve-config.ps1 discovery setup.ps1 uses decides, so
+    a fresh clone never inherits this machine's conda.
 
     carlaRoot / carlaMapsDir are not consumed by this script -- they are exported
     as CARLA_ROOT / CARLA_MAPS_DIR, which is what the backend's app/paths.py reads.
@@ -114,6 +125,14 @@ function Stop-Unresolved([string]$Name, [string]$Value, [string]$Source, [string
     exit 2
 }
 
+# Shared resolver for the repo-root platform.config.json. Same file setup.ps1
+# writes and the UE module reads; no second convention.
+$resolver = Join-Path $PSScriptRoot '..\tools\lib\resolve-config.ps1'
+if (-not (Test-Path -LiteralPath $resolver -PathType Leaf)) {
+    Stop-Unresolved 'resolve-config.ps1' $resolver 'installed layout' 'restore Platform\tools\lib\resolve-config.ps1 from git'
+}
+. $resolver
+
 # --------------------------------------------------------------------------- #
 # layer 2: the config file
 # --------------------------------------------------------------------------- #
@@ -154,9 +173,23 @@ function Get-ConfigValue([string]$Key) {
     return [string]$prop.Value
 }
 
+# The repo-root platform.config.json (the file setup.ps1 writes). It sits below the
+# Saved runtime file above and above discovery/built-ins, and is the same file the
+# tools scripts read. Missing is not an error; malformed is.
+$platformRepoRoot = Get-PlatformRepoRoot -StartDir $PSScriptRoot
+$platformInfo = Get-PlatformConfigInfo -RepoRoot $platformRepoRoot
+$platformConfig = $null
+try {
+    $platformConfig = Read-PlatformConfig -Info $platformInfo
+} catch {
+    Stop-Unresolved 'platform.config.json' $platformInfo.Path $platformInfo.Source $_.Exception.Message
+}
+function Get-PlatformValue([string]$Key) { return (Get-PlatformConfigValue $platformConfig $Key) }
+
 Write-Host ''
 Write-Host 'CARLA TestPlatform backend launch' -ForegroundColor White
 Write-Host ("  config file  = {0}  ({1})" -f $(if ([string]::IsNullOrWhiteSpace($Config)) { '(none)' } else { $Config }), $configSource) -ForegroundColor DarkGray
+Write-Host ("  platform cfg = {0}  ({1})" -f $(if ([string]::IsNullOrWhiteSpace($platformInfo.Path)) { '(none)' } else { $platformInfo.Path }), $platformInfo.Source) -ForegroundColor DarkGray
 
 # --------------------------------------------------------------------------- #
 # backendRoot: parameter > config file > this script's own directory
@@ -181,15 +214,44 @@ if (-not (Test-Path -LiteralPath $runPy -PathType Leaf)) {
 Write-Resolved 'backendRoot' $BackendRoot $rootSource
 
 # --------------------------------------------------------------------------- #
-# interpreter: -Python > pythonExe > condaRoot+condaEnv > PATH (said out loud)
+# interpreter:
+#   -Python > Saved pythonExe > env TESTPLATFORM_PYTHON > platform pythonExe
+#   > conda pair (Saved > env > platform.config.json > conda discovery)
+#   > shared discovery (conda environment list, PATH)
 #
-# A value supplied by -Python / pythonExe / condaRoot+condaEnv that does not
-# exist on disk stops the launch and names the layer. Only when *no* layer says
-# anything is the built-in default (this project's conda) tried, and only when
-# that is missing too does PATH decide -- with a warning, never silently.
+# A value supplied by an explicit layer that does not exist on disk stops the
+# launch and names that layer. When no explicit layer says anything, the shared
+# resolve-config.ps1 discovery decides; only when it finds nothing either does
+# PATH decide -- with a warning, never silently. There is no machine-literal
+# conda pair here (the C++ client and setup.ps1 have none either).
 # --------------------------------------------------------------------------- #
-$builtinCondaRoot = 'C:/SoftWare/MiniConda'
-$builtinCondaEnv = 'chat_carla'
+
+function Get-CondaLayer {
+    # First layer that names a root or an environment, as one pair so a root and
+    # an environment from different layers are never mixed by accident.
+    $savedRoot = Get-ConfigValue 'condaRoot'
+    $savedEnv = Get-ConfigValue 'condaEnv'
+    if (-not [string]::IsNullOrWhiteSpace($savedRoot) -or -not [string]::IsNullOrWhiteSpace($savedEnv)) {
+        return [pscustomobject]@{ Root = $savedRoot; Env = $savedEnv; Source = 'config file'; Explicit = $true }
+    }
+    $envRoot = [Environment]::GetEnvironmentVariable('TESTPLATFORM_CONDA_ROOT')
+    $envEnv = [Environment]::GetEnvironmentVariable('TESTPLATFORM_CONDA_ENV')
+    if (-not [string]::IsNullOrWhiteSpace($envRoot) -or -not [string]::IsNullOrWhiteSpace($envEnv)) {
+        return [pscustomobject]@{ Root = $envRoot; Env = $envEnv; Source = 'environment'; Explicit = $true }
+    }
+    $platformRoot = Get-PlatformValue 'condaRoot'
+    $platformEnv = Get-PlatformValue 'condaEnv'
+    if (-not [string]::IsNullOrWhiteSpace($platformRoot) -or -not [string]::IsNullOrWhiteSpace($platformEnv)) {
+        return [pscustomobject]@{ Root = $platformRoot; Env = $platformEnv; Source = 'platform.config.json'; Explicit = $true }
+    }
+    $discoveredRoot = Get-CondaInfoBase
+    $discoveredEnv = [Environment]::GetEnvironmentVariable('CONDA_DEFAULT_ENV')
+    if ($discoveredEnv -eq 'base') { $discoveredEnv = $null }
+    if (-not [string]::IsNullOrWhiteSpace($discoveredRoot) -or -not [string]::IsNullOrWhiteSpace($discoveredEnv)) {
+        return [pscustomobject]@{ Root = $discoveredRoot; Env = $discoveredEnv; Source = 'conda discovery'; Explicit = $false }
+    }
+    return $null
+}
 
 $pythonExe = $null
 $pythonSource = $null
@@ -202,27 +264,40 @@ if (-not [string]::IsNullOrWhiteSpace($Python)) {
 } elseif (-not [string]::IsNullOrWhiteSpace((Get-ConfigValue 'pythonExe'))) {
     $pythonExe = Get-ConfigValue 'pythonExe'
     $pythonSource = 'from config file (pythonExe)'
+} elseif (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('TESTPLATFORM_PYTHON'))) {
+    $pythonExe = [Environment]::GetEnvironmentVariable('TESTPLATFORM_PYTHON')
+    $pythonSource = 'from env TESTPLATFORM_PYTHON'
+} elseif (-not [string]::IsNullOrWhiteSpace((Get-PlatformValue 'pythonExe'))) {
+    $pythonExe = Get-PlatformValue 'pythonExe'
+    $pythonSource = 'from platform.config.json (pythonExe)'
 } else {
-    $condaRoot = Get-ConfigValue 'condaRoot'
-    $condaEnv = Get-ConfigValue 'condaEnv'
-    if ([string]::IsNullOrWhiteSpace($condaRoot) -and [string]::IsNullOrWhiteSpace($condaEnv)) {
-        # Layer 4: this project's built-in default. Named as a default, not as
-        # configuration, so an operator reading the block knows nothing set it.
-        $condaRoot = $builtinCondaRoot
-        $condaEnv = $builtinCondaEnv
-        $explicitLayer = $false
-        $condaSource = 'built-in default'
+    $pair = Get-CondaLayer
+    if ($null -ne $pair) {
+        $condaRoot = $pair.Root
+        $condaEnv = $pair.Env
+        $condaSource = $pair.Source
+        $explicitLayer = $pair.Explicit
+        if (-not [string]::IsNullOrWhiteSpace($condaRoot) -and -not [string]::IsNullOrWhiteSpace($condaEnv)) {
+            $pythonExe = Join-Path (Join-Path (Join-Path $condaRoot 'envs') $condaEnv) 'python.exe'
+            $pythonSource = "from condaRoot+condaEnv ($condaRoot + $condaEnv, $condaSource)"
+        } elseif (-not [string]::IsNullOrWhiteSpace($condaRoot)) {
+            # condaRoot without condaEnv: the base environment, still a derivation
+            # rather than a guess, and named as such.
+            $pythonExe = Join-Path $condaRoot 'python.exe'
+            $pythonSource = "from condaRoot only, no condaEnv ($condaRoot, $condaSource)"
+        }
     } else {
-        $condaSource = 'from config file'
-    }
-    if (-not [string]::IsNullOrWhiteSpace($condaRoot) -and -not [string]::IsNullOrWhiteSpace($condaEnv)) {
-        $pythonExe = Join-Path (Join-Path (Join-Path $condaRoot 'envs') $condaEnv) 'python.exe'
-        $pythonSource = "from condaRoot+condaEnv ($condaRoot + $condaEnv, $condaSource)"
-    } elseif (-not [string]::IsNullOrWhiteSpace($condaRoot)) {
-        # condaRoot without condaEnv: the base environment, still a derivation
-        # rather than a guess, and named as such.
-        $pythonExe = Join-Path $condaRoot 'python.exe'
-        $pythonSource = "from condaRoot only, no condaEnv ($condaRoot, $condaSource)"
+        # No explicit layer and conda is not on PATH. Discover through the same
+        # shared resolver setup.ps1 uses: conda's environment list first, then
+        # PATH. A conda discovery that is not just PATH is taken here; a plain
+        # PATH hit is left to the explicit fallback below so it still prints its
+        # warning.
+        $discovered = Resolve-PlatformPython -Config $platformConfig -ProbeInstalledCarla
+        if (-not [string]::IsNullOrWhiteSpace($discovered.Value) -and $discovered.Source -ne 'PATH') {
+            $pythonExe = $discovered.Value
+            $pythonSource = "from $($discovered.Source) (shared resolver)"
+            $explicitLayer = $false
+        }
     }
 }
 
@@ -232,10 +307,10 @@ if (-not [string]::IsNullOrWhiteSpace($pythonExe) -and
         Stop-Unresolved 'python' $pythonExe $pythonSource `
             'that interpreter does not exist; fix the layer named above (-Python, pythonExe, or condaRoot/condaEnv)'
     }
-    # The built-in default conda is not installed here. Say exactly what was
-    # missing before falling through, so "why is it running that python?" has
-    # an answer in the log rather than being a mystery.
-    Write-Host ("  WARNING: built-in default interpreter is missing: {0} (condaRoot {1}, condaEnv {2})" -f `
+    # A conda discovery supplied this path but it is not on disk. Say exactly
+    # what was missing before falling through, so "why is it running that
+    # python?" has an answer in the log rather than being a mystery.
+    Write-Host ("  WARNING: conda-discovered interpreter is missing: {0} (condaRoot {1}, condaEnv {2}); run tools\setup.ps1 to record this machine's interpreter" -f `
         $pythonExe, $condaRoot, $condaEnv) -ForegroundColor Yellow
     $pythonExe = $null
     $pythonSource = $null
@@ -246,12 +321,12 @@ if ([string]::IsNullOrWhiteSpace($pythonExe)) {
     # PATH python is usually the wrong one -- hence the warning, not silence.
     $onPath = Get-Command 'python.exe' -ErrorAction SilentlyContinue
     if ($null -eq $onPath) {
-        Stop-Unresolved 'python' '(nothing configured, no built-in default on disk, python.exe not on PATH)' `
+        Stop-Unresolved 'python' '(nothing configured, discovery found no conda environment, python.exe not on PATH)' `
             'no layer supplied a usable interpreter' `
             'pass -Python, or set pythonExe or condaRoot+condaEnv in the config file'
     }
     $pythonExe = $onPath.Source
-    $pythonSource = 'from PATH (fallback: no configured interpreter, built-in default missing)'
+    $pythonSource = 'from PATH (fallback: no configured interpreter and discovery found none)'
     Write-Host '  WARNING: falling back to python.exe on PATH; it may not have the backend dependencies.' -ForegroundColor Yellow
 }
 $pythonExe = (Resolve-Path -LiteralPath $pythonExe).Path
@@ -271,11 +346,16 @@ if (-not [string]::IsNullOrWhiteSpace($HostName)) {
 }
 Write-Resolved 'host' $HostName $hostSource
 
+$platformPort = Get-PlatformValue 'backendPort'
 if ($PortNumber -gt 0) {
     $portSource = 'from -Port'
 } elseif (-not [string]::IsNullOrWhiteSpace((Get-ConfigValue 'port'))) {
     $PortNumber = [int](Get-ConfigValue 'port')
     $portSource = 'from config file'
+} elseif (-not [string]::IsNullOrWhiteSpace($platformPort) -and
+          $platformPort -match '^\d+$' -and [int]$platformPort -gt 0) {
+    $PortNumber = [int]$platformPort
+    $portSource = 'from platform.config.json (backendPort)'
 } else {
     $PortNumber = 8765
     $portSource = 'built-in default'
@@ -299,11 +379,27 @@ Write-Resolved 'port' "$PortNumber" $portSource
 $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../../../..')).Path
 $layoutMapsDir = Join-Path $workspaceRoot 'Unreal/CarlaUnreal/Content/Carla/Maps'
 
+# platform.config.json names either the Maps directory directly or the Content
+# directory it lives under; both are accepted.
+$platformMaps = Get-PlatformValue 'carlaMapsDir'
+if ([string]::IsNullOrWhiteSpace($platformMaps)) {
+    $platformContent = Get-PlatformValue 'contentDir'
+    if (-not [string]::IsNullOrWhiteSpace($platformContent)) {
+        $platformMaps = Join-Path $platformContent 'Carla\Maps'
+    }
+}
+
 if (-not [string]::IsNullOrWhiteSpace($CarlaMapsDir)) {
     $mapsSource = 'from -CarlaMapsDir'
 } elseif (-not [string]::IsNullOrWhiteSpace((Get-ConfigValue 'carlaMapsDir'))) {
     $CarlaMapsDir = Get-ConfigValue 'carlaMapsDir'
     $mapsSource = 'from config file'
+} elseif (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('TESTPLATFORM_CARLA_MAPS_DIR'))) {
+    $CarlaMapsDir = [Environment]::GetEnvironmentVariable('TESTPLATFORM_CARLA_MAPS_DIR')
+    $mapsSource = 'from env TESTPLATFORM_CARLA_MAPS_DIR'
+} elseif (-not [string]::IsNullOrWhiteSpace($platformMaps)) {
+    $CarlaMapsDir = $platformMaps
+    $mapsSource = 'from platform.config.json (carlaMapsDir/contentDir)'
 } else {
     $CarlaMapsDir = $layoutMapsDir
     $mapsSource = 'built-in default (workspace layout)'
@@ -322,6 +418,12 @@ if (-not [string]::IsNullOrWhiteSpace($CarlaRoot)) {
 } elseif (-not [string]::IsNullOrWhiteSpace((Get-ConfigValue 'carlaRoot'))) {
     $CarlaRoot = Get-ConfigValue 'carlaRoot'
     $carlaRootSource = 'from config file'
+} elseif (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('CARLA_ROOT'))) {
+    $CarlaRoot = [Environment]::GetEnvironmentVariable('CARLA_ROOT')
+    $carlaRootSource = 'from env CARLA_ROOT'
+} elseif (-not [string]::IsNullOrWhiteSpace((Get-PlatformValue 'carlaRoot'))) {
+    $CarlaRoot = Get-PlatformValue 'carlaRoot'
+    $carlaRootSource = 'from platform.config.json (carlaRoot)'
 } else {
     $CarlaRoot = $workspaceRoot
     $carlaRootSource = 'built-in default (workspace layout)'
@@ -330,6 +432,29 @@ if (-not (Test-Path -LiteralPath $CarlaRoot -PathType Container)) {
     Write-Host ("  WARNING: carlaRoot does not exist: {0}  ({1})" -f $CarlaRoot, $carlaRootSource) -ForegroundColor Yellow
 }
 Write-Resolved 'carlaRoot' $CarlaRoot $carlaRootSource
+
+# --------------------------------------------------------------------------- #
+# carlaRpcPort: platform.config.json > env CARLA_PORT > 2000
+# What app/paths.py reads as CARLA_PORT when it connects to the simulator.
+# --------------------------------------------------------------------------- #
+$platformRpcPort = Get-PlatformValue 'carlaRpcPort'
+$envRpcPort = [Environment]::GetEnvironmentVariable('CARLA_PORT')
+if (-not [string]::IsNullOrWhiteSpace($platformRpcPort) -and
+    $platformRpcPort -match '^\d+$' -and [int]$platformRpcPort -gt 0) {
+    $carlaRpcPort = [int]$platformRpcPort
+    $rpcSource = 'from platform.config.json (carlaRpcPort)'
+} elseif (-not [string]::IsNullOrWhiteSpace($envRpcPort) -and
+          $envRpcPort -match '^\d+$' -and [int]$envRpcPort -gt 0) {
+    $carlaRpcPort = [int]$envRpcPort
+    $rpcSource = 'from env CARLA_PORT'
+} else {
+    $carlaRpcPort = 2000
+    $rpcSource = 'built-in default'
+}
+if ($carlaRpcPort -le 0 -or $carlaRpcPort -gt 65535) {
+    Stop-Unresolved 'carlaRpcPort' "$carlaRpcPort" $rpcSource 'must be 1..65535'
+}
+Write-Resolved 'carlaRpcPort' "$carlaRpcPort" $rpcSource
 
 # --------------------------------------------------------------------------- #
 # start (or just report)
@@ -341,6 +466,7 @@ $env:TESTPLATFORM_HOST = $HostName
 $env:TESTPLATFORM_PORT = "$PortNumber"
 $env:CARLA_MAPS_DIR = $CarlaMapsDir
 $env:CARLA_ROOT = $CarlaRoot
+$env:CARLA_PORT = "$carlaRpcPort"
 
 if ($Check) {
     # One machine-readable line for automation to assert on. Keep the shape

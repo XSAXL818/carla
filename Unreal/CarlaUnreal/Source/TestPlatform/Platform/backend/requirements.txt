@@ -1,7 +1,8 @@
 # Python backend for the CARLA test platform (Source/TestPlatform/Platform/backend).
 #
-# Versions are the ones actually installed in C:\SoftWare\MiniConda\envs\chat_carla
-# (Python 3.10.21), read with `python -m pip list --format=freeze` on 2026-11-27.
+# Versions are the ones the backend was developed against (Python 3.10.21), read
+# with `python -m pip list --format=freeze`; see environment.yml for a conda env
+# that installs exactly this set.
 # Transitive pins that came with them here were starlette 0.49.3 / pydantic 2.12.5 /
 # anyio 4.12.1; those are left to pip instead of being frozen in this file.
 #

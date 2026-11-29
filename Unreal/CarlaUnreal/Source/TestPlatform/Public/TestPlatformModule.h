@@ -90,11 +90,12 @@ private:
 
 	// ---- backend launch configuration (see TestPlatformSettings.h) ----
 	/**
-	 * Where the backend comes from, after all four layers have been consulted:
-	 * command line, Saved/TestPlatform/backend.json, UTestPlatformSettings, the
-	 * built-in defaults. Every field also records which layer supplied it, so the
-	 * log line and the JSON handed to launch.ps1 say where each value came from
-	 * instead of presenting a fallback as configuration.
+	 * Where the backend comes from, after every layer has been consulted:
+	 * command line, Saved/TestPlatform/backend.json, environment, the repo-root
+	 * platform.config.json, UTestPlatformSettings, the built-in defaults. Every
+	 * field also records which layer supplied it, so the log line and the JSON
+	 * handed to launch.ps1 say where each value came from instead of presenting a
+	 * fallback as configuration.
 	 */
 	struct FBackendLaunch
 	{
@@ -126,11 +127,12 @@ private:
 		FString CarlaMapsDir;
 		FString CarlaMapsDirSource;
 		/**
-		 * Which layer produced each value: 4 command line, 3 runtime config file,
-		 * 2 Project Settings, 1 built-in default, 0 unset. WriteBackendConfigFile
-		 * only rewrites a key when the resolved rank is *above* the file (i.e. the
-		 * user spelled it on the command line) -- so a value the operator wrote
-		 * into the file is never replaced by this module's own derivation.
+		 * Which layer produced each value: 6 command line, 5 runtime config file,
+		 * 4 environment, 3 Project Settings, 2 platform.config.json, 1 built-in
+		 * default, 0 unset. WriteBackendConfigFile only rewrites a key when the
+		 * resolved rank is *above* the file (i.e. the user spelled it on the
+		 * command line) -- so a value the operator wrote into the file is never
+		 * replaced by this module's own derivation.
 		 */
 		int32 BackendRootRank = 0;
 		int32 PythonExeRank = 0;
@@ -148,9 +150,11 @@ private:
 	/** Range of the rank field above, see FBackendLaunch::BackendRootRank. */
 	static constexpr int32 RankUnset = 0;
 	static constexpr int32 RankDefault = 1;
-	static constexpr int32 RankProjectSettings = 2;
-	static constexpr int32 RankConfigFile = 3;
-	static constexpr int32 RankCommandLine = 4;
+	static constexpr int32 RankPlatformConfig = 2;
+	static constexpr int32 RankProjectSettings = 3;
+	static constexpr int32 RankEnv = 4;
+	static constexpr int32 RankConfigFile = 5;
+	static constexpr int32 RankCommandLine = 6;
 
 	/** Resolve the launch configuration once per start attempt (never cached across edits). */
 	FBackendLaunch ResolveBackendLaunch() const;

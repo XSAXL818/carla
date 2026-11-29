@@ -92,7 +92,11 @@
 		},
 		{
 			"Name": "NFORDenoise",
-			"Enabled": true
+			"Enabled": true,
+			"SupportedTargetPlatforms": [
+				"Win64",
+				"Linux"
+			]
 		},
 		{
 			"Name": "NNEDenoiser",
@@ -100,7 +104,11 @@
 		},
 		{
 			"Name": "DLSSRRDenoiser",
-			"Enabled": true
+			"Enabled": true,
+			"SupportedTargetPlatforms": [
+				"Linux",
+				"Win64"
+			]
 		},
 		{
 			"Name": "ModelContextProtocol",

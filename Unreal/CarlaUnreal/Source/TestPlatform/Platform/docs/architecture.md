@@ -8,7 +8,7 @@
 | 角色 | 进程 | 职责 | 不做什么 |
 |---|---|---|---|
 | **UE 客户端** `CarlaUnreal` | 编辑器或 `-game` 打包版 | 宿主 CARLA 世界（RPC `:2000`）、渲染、**配置界面**、运行中的速度/状态显示（面板内） | 不驱动 ego、不生成交通、不写指标 |
-| **Python 后端** | `chat_carla` conda 环境 | 作为唯一 `carla.Client` 控制世界：加载地图、设天气、生成主车与交通、调用智驾算法、录制、采指标、导出、存会话记录 | 不渲染、不拥有窗口 |
+| **Python 后端** | 独立的 Python 进程（`carla-testplatform` conda 环境，或由 `platform.config.json` 指定） | 作为唯一 `carla.Client` 控制世界：加载地图、设天气、生成主车与交通、调用智驾算法、录制、采指标、导出、存会话记录 | 不渲染、不拥有窗口 |
 | **CARLA 内置算法** | 后端内进程 | `BehaviorAgent` / `BasicAgent` 按路线行驶并输出控制量（`session_runner.py`） | 不直接碰 `world` |
 
 **关键约束**：同步模式下 tick 的所有权必须唯一 —— 只有后端 `world.tick()`。UE 侧只渲染、只读状态。否则两边抢 tick 会互相卡死。
@@ -285,7 +285,7 @@
 | 迭代速度 | 慢（改一次要编 C++ / 重开编辑），接受这个代价 |
 | 依赖 | 无额外依赖：不引 WebBrowser 模块，不带 CEF |
 
-UE 侧 C++ 负责：把 Slate 面板挂到 game viewport、按后端状态驱动预览/跟车相机、启动并轮询 Python 后端。入口是控制台命令 `TestPlatform.Panel`（0 隐藏），没有编辑器菜单项。后端自动启动由控制台变量 `TestPlatform.BackendAutoStart` 控制（默认 1；设为 0 时只连不拉）；解释器默认取 `C:/SoftWare/MiniConda/envs/chat_carla/python.exe`，不存在时退回 PATH 上的 `python.exe`，也可用命令行 `-TestPlatformPython=` 指定。拉起前先向解析出的基址发一次 `GET /health`（走 HTTP 模块线程，超时 2 s，不占游戏线程）；有应答就不重复拉起，没有应答才启动一次 `run.py`，并且发起过一次拉起后不再重复探测。
+UE 侧 C++ 负责：把 Slate 面板挂到 game viewport、按后端状态驱动预览/跟车相机、启动并轮询 Python 后端。入口是控制台命令 `TestPlatform.Panel`（0 隐藏），没有编辑器菜单项。后端自动启动由控制台变量 `TestPlatform.BackendAutoStart` 控制（默认 1；设为 0 时只连不拉）；解释器按 命令行 `-TestPlatformPython=` > 运行期 `Saved/TestPlatform/backend.json` > 环境变量 `TESTPLATFORM_PYTHON`/`TESTPLATFORM_CONDA_ROOT`+`TESTPLATFORM_CONDA_ENV` > 仓库根 `platform.config.json` > 发现（conda 环境清单、PATH）逐层解析；客户端一层都没解析到时留空，交给 `launch.ps1` 用同一套链路解析（不再内置任何开发机路径）。拉起前先向解析出的基址发一次 `GET /health`（走 HTTP 模块线程，超时 2 s，不占游戏线程）；有应答就不重复拉起，没有应答才启动一次后端（`launch.ps1` 解析解释器后 exec `run.py`），并且发起过一次拉起后不再重复探测。
 
 面板不要求后端在打开时就位：`/health` 每 2 s 探一次（就绪后回到 5 s），后端一旦应答就每 3 s 重试一次目录（`/maps`、`/vehicles`、`/weather`、`/traffic`、`/algorithms`，同一轮未返回前不叠加），目录就绪后停止重试。因此后端晚于面板启动（自动拉起、手动运行或点「启动后端」）也会在几秒内被接管，卡片自动消失，不需要点「重试」。卡片按 `/health` 的实时结果区分三种状态：探测中（尚无应答）、后端已应答但目录未读完（“正在接管”）、后端不可达（“配置后端未运行”）；后端窗口被关掉后卡片会重新出现，即使目录还缓存着。
 
@@ -362,7 +362,7 @@ Source/TestPlatform/
 
 本节命令的工作目录是仓库根 `C:\GameProject\CarlaUE5\carla`（即 `CARLA_ROOT`），文中路径都相对它。
 
-后端跑在本机的 `chat_carla` conda 环境里（`C:\SoftWare\MiniConda\envs\chat_carla`，Python 3.10.21）。干净检出后按四步装：
+后端跑在一个独立的 conda 环境里（仓库 `environment.yml` 的默认环境名是 `carla-testplatform`，Python 3.10；具体解释器由 `platform.config.json`/环境变量/发现决定，见根 `README.md`）。干净检出后按四步装：
 
 1. **依赖**：`python -m pip install -r Unreal/CarlaUnreal/Source/TestPlatform/Platform/backend/requirements.txt`。
    里面钉的是这台解释器里实测的版本（`fastapi==0.128.8`、`uvicorn==0.39.0`、`pillow==11.3.0`、
@@ -375,12 +375,12 @@ Source/TestPlatform/
    **必须先 configure 再安装**，只做 editable 安装是不够的：
    `cmake --preset Release`（`CMakePresets.json`，构建目录 `Build/Release`）生成 `PythonAPI/carla/pyproject.toml`，
    再 `cmake --build Build/Release --target carla-python-api-install` 构建并装进 PATH 上的 `python`（激活的
-   `chat_carla`；主 Python 版本走 editable 安装，其它已配置版本装对应 wheel，见 `PythonAPI/CMakeLists.txt:175-251`）。
+   激活的 `carla-testplatform`；主 Python 版本走 editable 安装，其它已配置版本装对应 wheel，见 `PythonAPI/CMakeLists.txt:175-251`）。
    装好后是 site-packages 里的 `carla.cp310-win_amd64.pyd`；本机这份的 `direct_url.json` 指向
    `C:\GameProject\CarlaUE5\CarlaUE5\PythonAPI\carla`，与本仓库的 `CARLA_ROOT` 不保证是同一棵树。
 3. **导航算法**：`BehaviorAgent` / `BasicAgent` 不在 wheel/pyd 里，后端把 `CARLA_ROOT/PythonAPI/carla` 直接插进
-   `sys.path`（`paths.PYTHON_API_CARLA`；`CARLA_ROOT` 默认 `C:\GameProject\CarlaUE5\carla`，可用同名环境变量
-   覆盖）。所以 `CARLA_ROOT` 必须指向含 `PythonAPI/carla/agents` 的源码树，否则 `POST /sessions/{id}/start`
+   `sys.path`（`paths.PYTHON_API_CARLA`；`CARLA_ROOT` 默认由仓库布局派生（向上找到含 `PythonAPI/carla` 的
+   目录），可用同名环境变量覆盖）。所以 `CARLA_ROOT` 必须指向含 `PythonAPI/carla/agents` 的源码树，否则 `POST /sessions/{id}/start`
    在 `_build_agent()` 里抛 `ImportError`。
 4. **启动**：`cd Unreal/CarlaUnreal/Source/TestPlatform/Platform/backend` 后 `python run.py`
    （默认 `127.0.0.1:8765`，可用 `TESTPLATFORM_HOST` / `TESTPLATFORM_PORT` 改；UE 侧用

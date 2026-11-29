@@ -58,8 +58,8 @@ public:
 	FString BackendRoot;
 
 	/**
-	 * Root of the conda installation, e.g. C:/SoftWare/MiniConda. Empty = do not
-	 * consult conda at all; PythonExe or the PATH then decide the interpreter.
+	 * Root of the conda installation. Empty = do not consult conda at all;
+	 * platform.config.json, PythonExe, or the PATH then decide the interpreter.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "Conda root"))
 	FString CondaRoot;

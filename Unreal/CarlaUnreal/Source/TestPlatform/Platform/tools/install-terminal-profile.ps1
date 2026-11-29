@@ -100,13 +100,13 @@ Write-Info "目标：$destinationFile"
 
 $content = Get-Content -LiteralPath $sourceFile -Raw
 
-# Rewrite the checkout path so a moved (or copied) repository installs profiles
-# that point at the code that is actually here. The literal below is the path
-# the repository lives at on the machine the fragment was written on.
-$authoredRoot = 'C:\GameProject\CarlaUE5\carla'
-if ($repoRoot -ne $authoredRoot) {
-    $content = $content.Replace($authoredRoot, $repoRoot)
-    Write-Info "已把片段里的仓库路径改写为 $repoRoot"
+# The fragment ships with __CARLA_ROOT__ instead of a machine path, so a clone on
+# any drive installs profiles that point at the code that is actually here. The
+# replacement value is JSON-escaped because it is substituted before parsing.
+if ($content.Contains('__CARLA_ROOT__')) {
+    $escapedRoot = $repoRoot.Replace('\', '\\').Replace('"', '\"')
+    $content = $content.Replace('__CARLA_ROOT__', $escapedRoot)
+    Write-Info "已把片段里的 __CARLA_ROOT__ 替换为 $repoRoot"
 }
 
 # Fail loudly rather than installing a profile whose target is not there.

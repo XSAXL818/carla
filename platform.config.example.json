@@ -1,0 +1,28 @@
+{
+  "_readme": "Copy this file to platform.config.json at the repository root (it is gitignored) and fill in only what detection cannot find. Every key is optional: an empty or missing key means 'keep looking'. Run Unreal/CarlaUnreal/Source/TestPlatform/Platform/tools/setup.ps1 to detect what is on this machine and write platform.config.json for you. Point TESTPLATFORM_CONFIG at another file to use it instead.",
+  "_precedence": "Runtime scripts: command line > environment variable > this file > discovery (repository layout, registry, conda) > built-in fallback. A value supplied here that does not exist on disk is a hard error naming this file; it never falls through to a different path.",
+
+  "_enginePath_help": "UE engine ROOT directory (e.g. ...\\UE_5.8_Carla) or the UnrealEditor.exe itself. Must be the CARLA UE 5.8 fork, not stock UE. Detection: TESTPLATFORM_UE_ENGINE, CARLA_UNREAL_ENGINE_PATH, UE_ROOT, then .uproject EngineAssociation -> HKCU\\SOFTWARE\\Epic Games\\Unreal Engine\\Builds, then common install directories.",
+  "enginePath": "",
+
+  "_condaRoot_help": "Conda installation root (the directory that contains envs\\). Detection: TESTPLATFORM_CONDA_ROOT, CONDA_PREFIX, `conda info --base`, %USERPROFILE%\\.conda\\environments.txt. There is no machine-literal fallback; if nothing is found, set this or pythonExe.",
+  "condaRoot": "",
+
+  "_condaEnv_help": "Environment name under <condaRoot>\\envs. Detection: TESTPLATFORM_CONDA_ENV, CONDA_DEFAULT_ENV, then a scan for an environment whose carla client reports 1.x.",
+  "condaEnv": "",
+
+  "_pythonExe_help": "Interpreter that runs the backend. Outranks condaRoot/condaEnv. Detection: TESTPLATFORM_PYTHON, then the conda derivation, then a scan of conda environments and PATH. It must import carla 1.x.",
+  "pythonExe": "",
+
+  "_carlaRoot_help": "CARLA checkout that holds PythonAPI\\carla (the navigation agents live there). Detection: CARLA_ROOT, then the repository this file is in.",
+  "carlaRoot": "",
+
+  "_contentDir_help": "The UE project's Content directory (the one holding Carla\\Blueprints and Carla\\Maps). Detection: TESTPLATFORM_CONTENT_DIR, then <uproject dir>\\Content. The 51 GB Content\\Carla is not in git; see README.md and Unreal\\CarlaUnreal\\Docs\\SETUP-ON-ANOTHER-MACHINE.md.",
+  "contentDir": "",
+
+  "_backendPort_help": "Port the FastAPI backend listens on (default 8765). Detection: TESTPLATFORM_PORT, then 8765.",
+  "backendPort": 0,
+
+  "_carlaRpcPort_help": "Port the CARLA server RPC listens on (default 2000). Detection: CARLA_PORT, then 2000.",
+  "carlaRpcPort": 0
+}

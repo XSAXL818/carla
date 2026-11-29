@@ -13,7 +13,7 @@ import time
 
 from . import paths
 
-try:  # the carla wheel is installed in the chat_carla env
+try:  # built from PythonAPI/carla into the backend's configured interpreter
     import carla  # type: ignore
 except Exception as exc:  # pragma: no cover - reported through status()
     carla = None

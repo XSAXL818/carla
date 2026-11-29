@@ -34,7 +34,11 @@ param(
     [string]$Map = '',
     # force the panel on any -Map; same switch the module reads as
     # -TestPlatformForceUI, so the readiness wait below still applies.
-    [switch]$ForceUI
+    [switch]$ForceUI,
+    # explicit overrides; normally enginePath/pythonExe in platform.config.json,
+    # their environment variables, or discovery decide (see lib\resolve-config.ps1).
+    [string]$EnginePath = '',
+    [string]$PythonExe = ''
 )
 
 # Normalisation follows FTestPlatformApi::RootUrl(): trim, add http:// when the
@@ -67,14 +71,51 @@ $backendHost = $backendUri.Host
 $backendPort = $backendUri.Port
 
 $ErrorActionPreference = 'Continue'
-$engine = 'G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe'
-$project = 'C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject'
-$backendDir = 'C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend'
-$python = 'C:\SoftWare\MiniConda\envs\chat_carla\python.exe'
 
-foreach ($path in @($engine, $project, $backendDir, $python)) {
-    if (-not (Test-Path $path)) { throw "missing: $path" }
+# One message shape for every missing dependency: what was resolved, where the
+# value came from, and the fix. No machine-literal paths live in this script.
+function Stop-Clean([string]$Message) {
+    Write-Host $Message -ForegroundColor Red
+    exit 2
 }
+
+. (Join-Path $PSScriptRoot 'lib\resolve-config.ps1')
+
+$repoRoot = Get-PlatformRepoRoot -StartDir $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($repoRoot)) {
+    Stop-Clean "cannot find the CARLA repository: no ancestor of $PSScriptRoot holds both PythonAPI and Unreal"
+}
+$configInfo = Get-PlatformConfigInfo -RepoRoot $repoRoot
+$platformConfig = $null
+try {
+    $platformConfig = Read-PlatformConfig -Info $configInfo
+} catch {
+    Stop-Clean ("platform config error: {0}" -f $_.Exception.Message)
+}
+
+$project = Find-PlatformUproject -RepoRoot $repoRoot
+if ([string]::IsNullOrWhiteSpace($project)) {
+    Stop-Clean "cannot find a .uproject under $(Join-Path $repoRoot 'Unreal')"
+}
+
+$engineResolved = Resolve-PlatformEngine -CliPath $EnginePath -RepoRoot $repoRoot -Uproject $project -Config $platformConfig
+if (-not $engineResolved.Exists) {
+    Stop-Clean ("missing UnrealEditor.exe: {0} (from {1}); fix that value or run tools\setup.ps1" -f `
+        $engineResolved.Executable, $engineResolved.Source)
+}
+$engine = $engineResolved.Executable
+
+$backendDir = Join-Path $repoRoot 'Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend'
+if (-not (Test-Path -LiteralPath $backendDir -PathType Container)) {
+    Stop-Clean "missing backend directory: $backendDir (run setup.ps1 from a full clone)"
+}
+
+$pythonResolved = Resolve-PlatformPython -CliPath $PythonExe -Config $platformConfig -ProbeInstalledCarla
+if (-not $pythonResolved.Exists) {
+    Stop-Clean ("missing python interpreter: {0} (from {1}); fix that value or run tools\setup.ps1" -f `
+        $pythonResolved.Value, $pythonResolved.Source)
+}
+$python = $pythonResolved.Value
 
 # The panel whitelist the module reads (UTestPlatformSettings::EntryMaps), so the
 # readiness wait below can know whether the panel is supposed to appear. Only

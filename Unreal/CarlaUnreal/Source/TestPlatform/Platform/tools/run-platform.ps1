@@ -45,12 +45,16 @@
     pwsh -NoProfile -File run-platform.ps1 -Stop
 
 .NOTES
-    Every path below is a default for this machine and every one of them can be
-    overridden by an environment variable (named in the error message when a
-    file is missing): CARLA_ROOT, TESTPLATFORM_PYTHON, TESTPLATFORM_PROJECT,
+    Paths are resolved through lib\resolve-config.ps1: command line > environment
+    variable > platform.config.json at the repository root > discovery (repository
+    layout, .uproject EngineAssociation -> registry) > built-in layout defaults.
+    A value that wins but does not exist is a hard error naming its layer.
+
+    Environment variables: CARLA_ROOT, TESTPLATFORM_PROJECT,
     TESTPLATFORM_UE_ENGINE, TESTPLATFORM_PACKAGE_EXE, TESTPLATFORM_BACKEND_DIR,
     TESTPLATFORM_LOG_DIR, and TESTPLATFORM_WT (a launcher path, or "none" to
-    force the log-file fallback).
+    force the log-file fallback). The interpreter and the other backend paths are
+    resolved by launch.ps1 from the same layers.
 #>
 [CmdletBinding()]
 param(
@@ -81,10 +85,21 @@ param(
     [int]$ReadyTimeoutSeconds = 300,
 
     # how long to wait for the backend to answer /health after starting it
-    [int]$BackendTimeoutSeconds = 45
+    [int]$BackendTimeoutSeconds = 45,
+
+    # explicit engine override; otherwise platform.config.json, the environment,
+    # the .uproject association registry entry, or a common install directory decide.
+    [string]$EnginePath = '',
+
+    # resolve and print every path, then exit without starting anything
+    [switch]$Check
 )
 
 $ErrorActionPreference = 'Continue'
+
+# Shared config/env/discovery resolver, also used by setup.ps1, launch.ps1 and
+# run-editor-lowquality.ps1. Paths are never machine literals.
+. (Join-Path $PSScriptRoot 'lib\resolve-config.ps1')
 
 # --------------------------------------------------------------------------- #
 # output helpers
@@ -408,6 +423,25 @@ function Stop-Backend {
 # --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
+# The repo-root config is read before the endpoint is normalised: backendPort in
+# this file is the default when -Backend was not given explicitly.
+$earlyRepoRoot = Find-RepoRoot
+$platformInfo = Get-PlatformConfigInfo -RepoRoot $earlyRepoRoot
+$platformConfig = $null
+try {
+    $platformConfig = Read-PlatformConfig -Info $platformInfo
+} catch {
+    Stop-Here ("平台配置文件错误：{0}" -f $_.Exception.Message)
+}
+if (-not $PSBoundParameters.ContainsKey('Backend')) {
+    $configuredPort = Get-PlatformConfigValue $platformConfig 'backendPort'
+    # 0 means "not configured" (the example file ships 0), not port zero.
+    if (-not [string]::IsNullOrWhiteSpace($configuredPort) -and
+        $configuredPort -match '^\d+$' -and [int]$configuredPort -gt 0) {
+        $Backend = "http://127.0.0.1:$configuredPort"
+    }
+}
+
 $backendUrl = $null
 try {
     $backendUrl = ConvertTo-BackendUrl $Backend
@@ -441,13 +475,34 @@ $ueRoot = Join-Path $repoRoot 'Unreal\CarlaUnreal'
 $platformRoot = Join-Path $ueRoot 'Source\TestPlatform\Platform'
 
 # No Python setting here any more: the interpreter is resolved by launch.ps1 from
-# the same four layers the UE client uses (parameter > config file > defaults).
+# the same layers the UE client uses (parameter > environment > config > default).
 # Duplicating it in this script is what made the terminal entry and the in-client
 # start drift apart.
+$uproject = Find-PlatformUproject -RepoRoot $repoRoot
+$defaultProject = if (-not [string]::IsNullOrWhiteSpace($uproject)) {
+    $uproject
+} else {
+    Join-Path $ueRoot 'CarlaUnreal.uproject'
+}
 $projectSetting = Resolve-Setting -EnvName 'TESTPLATFORM_PROJECT' `
-    -Default (Join-Path $ueRoot 'CarlaUnreal.uproject') -Label 'UE 工程文件'
-$engineSetting = Resolve-Setting -EnvName 'TESTPLATFORM_UE_ENGINE' `
-    -Default 'G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe' -Label '编辑器二进制'
+    -Default $defaultProject -Label 'UE 工程文件'
+
+# -EnginePath > TESTPLATFORM_UE_ENGINE > platform.config.json enginePath > the
+# .uproject EngineAssociation registry entry > common install dirs. A value from
+# one of the first three that is missing on disk stops here; it never silently
+# becomes a different engine.
+$engineResolved = Resolve-PlatformEngine -CliPath $EnginePath -RepoRoot $repoRoot `
+    -Uproject $defaultProject -Config $platformConfig
+if (-not $engineResolved.Exists) {
+    Stop-Here ("缺少编辑器二进制：{0}（来自 {1}）；修正该值或运行 tools\setup.ps1" -f `
+        $engineResolved.Executable, $engineResolved.Source)
+}
+$engineSetting = [pscustomobject]@{
+    Label   = '编辑器二进制'
+    Value   = $engineResolved.Executable
+    Source  = $engineResolved.Source
+    EnvName = 'TESTPLATFORM_UE_ENGINE'
+}
 $packageSetting = Resolve-Setting -EnvName 'TESTPLATFORM_PACKAGE_EXE' `
     -Default (Join-Path $repoRoot 'Build\Package\Carla-1.0-Win64-Shipping\CarlaUnreal.exe') -Label '发行版客户端'
 $backendDirSetting = Resolve-Setting -EnvName 'TESTPLATFORM_BACKEND_DIR' `
@@ -496,6 +551,18 @@ try {
     Stop-Here $_.Exception.Message
 }
 $logDir = $logDirSetting.Value
+
+if ($Check) {
+    # Resolve and report, start nothing. Same provenance shape as launch.ps1 -Check:
+    # what was resolved, then where it came from.
+    Write-Host ''
+    Write-Host ("RESOLVED repoRoot={0} engine={1} project={2} backendDir={3} backend={4} config={5}" -f `
+        $repoRoot, $engineResolved.Executable, $projectSetting.Value, $backendDir, $backendUrl,
+        $(if ([string]::IsNullOrWhiteSpace($configFile)) { '(none)' } else { $configFile }))
+    Write-Host ("   engine  ({0})" -f $engineResolved.Source) -ForegroundColor DarkGray
+    Write-Host ("   config  ({0})" -f $platformInfo.Source) -ForegroundColor DarkGray
+    exit 0
+}
 
 # ---- 2. one UE client at a time (checked before anything is started)
 if (-not $NoClient) {
