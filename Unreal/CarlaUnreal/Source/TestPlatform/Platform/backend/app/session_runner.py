@@ -160,6 +160,37 @@ TRAFFIC_MIN_GAP_M = 25.0
 PLAN_SAMPLING_M = 2.0
 PLAN_TURN_LOOKAHEAD_M = 10.0
 TURN_THRESHOLD_DEG = 35.0
+# Upper bound on how long route planning waits for a freshly loaded map to
+# finish building its waypoint/topology data (see _wait_for_map_ready). The map
+# normally settles in a few seconds; 30 s is a hard ceiling so a genuinely
+# broken map fails visibly instead of hanging the preview.
+MAP_READY_TIMEOUT_S = 30.0
+MAP_READY_POLL_S = 0.2
+
+# CARLA's synchronous mode requires
+#   fixed_delta_seconds <= max_substep_delta_time * max_substeps
+# or the engine logs "fixed_delta_seconds is greater than max_substep_delta_time
+# * max_substeps" and stops guaranteeing the requested physics resolution. The
+# engine defaults are 0.01 s * 10 = 0.1 s, which the panel's 5 Hz (delta 0.2 s)
+# and slower rates exceed.
+#
+# There is a second, independent limit: max_substeps must be in [1, 16] (the
+# engine warns "the number of substeps is not valid ... range [1-16]"). So the
+# count cannot simply grow to cover a slower rate -- the substep *size* has to
+# grow once 16 steps are reached. MAX_SUBSTEPS is that hard ceiling.
+PHYSICS_SUBSTEP_S = 0.01
+MAX_SUBSTEPS = 16
+
+# The scalar fields of carla.WeatherParameters, i.e. everything a custom weather
+# block may set. The class also exposes preset names (ClearNoon, ...) as
+# attributes; a plain hasattr() check would accept those keys and silently attach
+# a junk instance attribute instead of reporting the typo.
+_WEATHER_FIELDS = frozenset({
+    "cloudiness", "precipitation", "precipitation_deposits", "wind_intensity",
+    "sun_azimuth_angle", "sun_altitude_angle", "fog_density", "fog_distance",
+    "fog_falloff", "wetness", "scattering_intensity", "mie_scattering_scale",
+    "rayleigh_scattering_scale", "dust_storm",
+})
 
 
 def _carla():
@@ -525,13 +556,27 @@ class Session:
             return ""
 
     def _set_settings(self, hz: float):
-        carla = _carla()
         settings = self.world.get_settings()
         settings.synchronous_mode = True
-        settings.fixed_delta_seconds = 1.0 / max(0.1, hz)
+        delta = 1.0 / max(0.1, hz)
+        settings.fixed_delta_seconds = delta
+        # Constraints (see PHYSICS_SUBSTEP_S / MAX_SUBSTEPS):
+        #   1 <= max_substeps <= 16
+        #   fixed_delta_seconds <= max_substep_delta_time * max_substeps
+        # Use 10 ms substeps where 16 of them suffice, and grow the substep size
+        # (not the count) beyond that, so every allowed rate -- down to 1 Hz --
+        # is covered without the engine's "not valid" warnings. The 1.05 margin
+        # keeps the product above delta after the engine stores these as 32-bit
+        # floats; without it 0.2 s / 16 rounds to just under 0.2.
+        substeps = max(1, min(MAX_SUBSTEPS, int(math.ceil(delta / PHYSICS_SUBSTEP_S))))
+        substep_dt = (delta / substeps) * 1.05
+        while substep_dt * substeps < delta:
+            substep_dt *= 1.05
+        settings.max_substep_delta_time = substep_dt
+        settings.max_substeps = substeps
         self.world.apply_settings(settings)
-        self._requested_delta = 1.0 / max(0.1, hz)
-        self._fixed_delta = self._requested_delta
+        self._requested_delta = delta
+        self._fixed_delta = delta
 
     def _tick_delta(self) -> float:
         """Seconds this tick advanced; never ``None``.
@@ -615,19 +660,58 @@ class Session:
 
     def _apply_weather(self):
         carla = _carla()
-        weather_cfg = self.config.get("weather", {})
+        weather_cfg = self.config.get("weather", {}) or {}
         preset = weather_cfg.get("preset", "ClearNoon")
-        if preset == "custom" and weather_cfg.get("custom"):
-            params = carla.WeatherParameters()
-            for key, value in weather_cfg["custom"].items():
-                if hasattr(params, key):
-                    setattr(params, key, value)
-            self.world.set_weather(params)
+        if preset == "custom":
+            self.world.set_weather(self._custom_weather(weather_cfg.get("custom")))
             return
         preset_obj = getattr(carla.WeatherParameters, preset, None)
         if preset_obj is None:
             raise SessionError(f"未知天气预设 {preset}")
         self.world.set_weather(preset_obj)
+
+    def _custom_weather(self, custom):
+        """Build the WeatherParameters for ``preset == "custom"``.
+
+        Custom weather is a *baseline plus the fields the operator moved*, not
+        a bare struct: ``carla.WeatherParameters()`` is all zeros (sun altitude
+        0 = on the horizon, fog_distance 0), which renders as a dim, fog-less
+        scene nobody asked for when the panel is on "custom" and every slider is
+        still untouched. ClearNoon -- the platform's own default preset -- is a
+        sane daylight baseline, so an empty/missing ``custom`` block is simply
+        ClearNoon and a partial block starts from it.
+
+        Unknown keys and non-numeric/non-finite values are errors, not silently
+        dropped: a typo used to do nothing at all, which looks like the weather
+        being ignored. The message names the offending key (and the accepted
+        field names for an unknown one) so the operator can fix it.
+        """
+        carla = _carla()
+        params = carla.WeatherParameters()
+        baseline = carla.WeatherParameters.ClearNoon
+        for field in _WEATHER_FIELDS:
+            setattr(params, field, getattr(baseline, field))
+        if custom is None:
+            return params
+        if not isinstance(custom, dict):
+            raise SessionError(
+                f"weather.custom 必须是对象（键为天气字段名），收到 {type(custom).__name__}")
+        unknown = sorted(k for k in custom if k not in _WEATHER_FIELDS)
+        if unknown:
+            raise SessionError(
+                "weather.custom 含未知字段：" + "、".join(unknown)
+                + "；可用字段：" + "、".join(sorted(_WEATHER_FIELDS)))
+        for key, value in custom.items():
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                raise SessionError(
+                    f"weather.custom.{key} 必须是数字，收到 {value!r}") from None
+            if not math.isfinite(number):
+                raise SessionError(
+                    f"weather.custom.{key} 必须是有限数值，收到 {value!r}")
+            setattr(params, key, number)
+        return params
 
     def _spawn_point_from_waypoint(self, wp):
         carla = _carla()
@@ -747,6 +831,81 @@ class Session:
             resolved.append(waypoint)
         return resolved
 
+    def _map_topology_size(self):
+        """Number of segments in the map's topology graph, or None if unreadable."""
+        if self.map is None:
+            return None
+        try:
+            return len(self.map.get_topology())
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _wait_for_map_ready(self):
+        """Resolve every preset waypoint, waiting (bounded) for the map to settle.
+
+        The first plan after a fresh ``load_world`` used to race the simulator's
+        map build: every ``get_waypoint_xodr()`` returned ``None``, so all 47 hops
+        were counted failed, the plan was empty, spawn failed, and only a second
+        attempt -- by then the map had settled -- worked. The empty topology also
+        makes ``GlobalRoutePlanner``'s graph empty, which would silently turn
+        every ``trace_route`` into ``[]``.
+
+        So before planning, wait until the map can answer at all: the topology
+        graph is non-empty (its edges are what ``trace_route`` walks) and one
+        known preset waypoint resolves. Poll up to ``MAP_READY_TIMEOUT_S``, then
+        do one full resolution for the plan. Once the map is ready, any waypoint
+        that still fails is a genuine preset problem, not a race, and the log
+        reports the resolvable count so the two are never conflated.
+
+        Returns ``(resolved, ready)``; ``resolved`` is what ``_build_plan`` uses,
+        so the full resolution runs exactly once.
+        """
+        expected = len(self.route_waypoints)
+        first = self.route_waypoints[0] if self.route_waypoints else None
+        started = time.time()
+        attempts = 0
+        topology_n = None
+        probe_ok = False
+        while True:
+            attempts += 1
+            # Cheap readiness probe: the topology must be non-empty (that is
+            # the edge source for trace_route) and one known preset waypoint
+            # must resolve. Only once both hold is the full resolution below
+            # worth its ~13 RPCs per waypoint.
+            topology_n = self._map_topology_size()
+            probe_ok = False
+            if first is not None and self.map is not None:
+                try:
+                    probe_ok = self.map.get_waypoint_xodr(
+                        int(first["road_id"]), int(first["lane_id"]),
+                        float(first["s"])) is not None
+                except Exception:  # noqa: BLE001
+                    probe_ok = False
+            if expected == 0 or (bool(topology_n) and probe_ok):
+                break
+            if time.time() - started >= MAP_READY_TIMEOUT_S:
+                break
+            time.sleep(MAP_READY_POLL_S)
+
+        # One full resolution, used both for the plan and for the log. If the
+        # cheap probe never passed, this is still the honest count to report.
+        resolved = self._resolve_route_waypoints()
+        resolved_n = sum(1 for w in resolved if w is not None)
+        ready = expected == 0 or (bool(topology_n) and probe_ok)
+        elapsed = time.time() - started
+        detail = (
+            f"地图就绪检查：{'通过' if ready else '超时'}，"
+            f"等待上限 {MAP_READY_TIMEOUT_S:.0f} s，实际 {elapsed:.2f} s，"
+            f"尝试 {attempts} 次，航点 {resolved_n}/{expected} 可解析，"
+            f"拓扑 {topology_n if topology_n is not None else '不可用'}")
+        self.events.append({
+            "t": round(self.sim_time, 2),
+            "kind": "map_ready" if ready else "map_ready_timeout",
+            "detail": detail,
+        })
+        print(f"[session {self.id}] {detail}", flush=True)
+        return resolved, ready
+
     # ------------------------------------------------------------------ #
     # plan building
     # ------------------------------------------------------------------ #
@@ -774,7 +933,13 @@ class Session:
         return self._import_agents("agents.navigation.local_planner", "RoadOption")
 
     def _global_planner(self):
-        """A GlobalRoutePlanner over this session's map, built once."""
+        """A GlobalRoutePlanner over this session's map, built once.
+
+        The map is only handed over after ``_wait_for_map_ready`` has confirmed
+        the topology is non-empty, and ``preview()`` drops the cached planner
+        whenever it installs a new map, so a graph built from a half-loaded map
+        can never be reused.
+        """
         if getattr(self, "_grp", None) is None:
             GlobalRoutePlanner = self._import_agents(
                 "agents.navigation.global_route_planner", "GlobalRoutePlanner")
@@ -865,11 +1030,12 @@ class Session:
         which is exactly how the preset's intermediate waypoints used to be
         thrown away.
         """
-        resolved = self._resolve_route_waypoints()
+        resolved, map_ready = self._wait_for_map_ready()
         if len(resolved) < 2:
             return []
         raw: list = []
-        stats = {"hops": 0, "walked": 0, "traced": 0, "failed": 0}
+        stats = {"hops": 0, "walked": 0, "traced": 0, "failed": 0,
+                 "map_ready": map_ready}
         for wp_a, wp_b in zip(resolved, resolved[1:]):
             if wp_a is None or wp_b is None:
                 stats["failed"] += 1
@@ -1394,6 +1560,9 @@ class Session:
                 self.world = self.client.get_world()
                 self.map = self.world.get_map()
 
+            # A GlobalRoutePlanner is built from one map's topology; a new world
+            # means a new map, so a cached planner must never survive it.
+            self._grp = None
             self._run_async()
             # reset before spawning, so the spawn/traffic reports survive
             self.tick = 0
