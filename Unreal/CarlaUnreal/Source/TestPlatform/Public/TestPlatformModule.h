@@ -98,6 +98,15 @@ private:
 	void OnSessionStateResponse(FHttpRequestPtr Request,
 		FHttpResponsePtr Response, bool bConnectedSuccessfully);
 	void HandleSessionState(const FString& State, const TSharedPtr<FJsonObject>& Root);
+	/**
+	 * Put the panel into (or out of) its run layout.
+	 *
+	 * A run no longer takes the panel off the screen: it collapses the config area
+	 * and shows the run bar, which is the only place the 停止 verb exists. So
+	 * "hidden for a run" here means "in run mode", and it is the latch the stop
+	 * path restores from -- see HandleSessionState.
+	 */
+	void SetPanelRunMode(bool bRunning);
 
 	TSharedPtr<STestPlatformUI> UI;
 	TWeakObjectPtr<ACameraActor> CameraActor;
@@ -111,6 +120,29 @@ private:
 	bool bPollInFlight = false;
 	bool bPanelAdded = false;
 	bool bUICaptured = false;
+	/**
+	 * The session state at which the panel entered its run layout.
+	 *
+	 * F2 root cause 1: `stop()` sets state="stopping" and joins the tick thread
+	 * (up to 5 s) before it reaches "stopped", so a 0.2 s poll almost always sees
+	 * "stopping" first. Restoring only when Previous ∈ {running, preview} then
+	 * missed the transition and the panel never came back. The latch below is the
+	 * fix: remember what the panel was doing, and restore on the way out of a run
+	 * whatever the intermediate state was.
+	 */
+	bool bRunLayoutActive = false;
+	/** The session state the last HandleSessionState() saw, for one log line per change. */
+	FString RunLayoutState;
+	/**
+	 * The session is in `error`. The panel has to stay on screen while that is
+	 * true: it is the only place the error is reported, so removing it hides the
+	 * failure. Cleared when a new session starts or the gate resets for a new run.
+	 *
+	 * F2 root cause 2 was the opposite reading -- an error was allowed to make
+	 * `bAllowed` false, which took the panel off the viewport for the rest of the
+	 * run (see the map gate in TickRuntime).
+	 */
+	bool bSessionErrored = false;
 
 	// ---- map gate (see IsEntryMap / UTestPlatformSettings) ----
 	/** Whitelist read once at startup from UTestPlatformSettings. */

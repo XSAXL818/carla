@@ -41,9 +41,24 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
+	/**
+	 * Is the panel on screen at all? While a session runs this is still true: the
+	 * panel keeps a minimal state (top bar + run bar) instead of disappearing, so
+	 * the run can be stopped from the UI (see MakeRunBar).
+	 */
 	void SetUIVisible(bool bVisible);
 	bool IsUIVisible() const { return bUIVisible; }
 	void SetSessionStatus(const FSessionStatus& Status);
+	/**
+	 * The session entered or left its running state. Running does **not** hide the
+	 * panel any more: it collapses the config area (left/right columns and the
+	 * mid-lower cards) and shows the run bar, so the run can be stopped from the
+	 * UI instead of only through the HTTP API.
+	 */
+	void SetSessionRunning(bool bRunning);
+	/** A stop request is in flight: the run bar says 停止中… and its buttons are dead. */
+	void SetSessionStopping(bool bStopping);
+	bool IsRunMode() const { return bRunMode; }
 	/**
 	 * Is a map load in flight according to the backend? GET /sessions/current
 	 * reports state=preview_loading for the whole 30-90 s a load_world blocks the
@@ -92,8 +107,39 @@ private:
 	TSharedRef<SWidget> MakeRightColumn();
 	TSharedRef<SWidget> MakeCenterOverlays();
 	TSharedRef<SWidget> MakeBottomBar();
+	/**
+	 * The compact bar that replaces the config screen while a session runs.
+	 *
+	 * It carries the only two run-time verbs, and they are deliberately distinct:
+	 * 「返回配置」 re-shows the full panel and keeps the session running, while
+	 * 「停止并导出」 stops the session. Before this bar existed the panel
+	 * collapsed as a whole (the 停止 button went with it), and the one reachable
+	 * button was labelled 「运行中 · 返回配置」 while it actually destroyed the
+	 * session -- a data-loss trap that only looked harmless because the panel was
+	 * unreachable at the time.
+	 */
+	TSharedRef<SWidget> MakeRunBar();
+	/** 运行中 · 配置已锁定 — shown with the full panel while a session runs. */
+	TSharedRef<SWidget> MakeRunLockHint();
 	TSharedRef<SWidget> MakeLoadingOverlay();
 	TSharedRef<SWidget> MakeViewportCatcher();
+
+	/** EVisibility for a region of the panel, in the three layouts it has. */
+	EVisibility ConfigVisibility() const;
+	EVisibility RunBarVisibility() const;
+	/** 运行中 · 配置已锁定 while the full panel is shown during a run. */
+	EVisibility RunLockHintVisibility() const;
+	/** True while the config controls must be read-only (session running). */
+	bool IsConfigLocked() const { return bRunMode; }
+
+	void SetRunExpanded(bool bExpanded);
+	/** 「停止并导出」: first click arms a 3 s confirmation, the second stops. */
+	void OnStopClicked();
+	void TickStopConfirm();
+	FText StopLabel() const;
+	FText ReturnLabel() const;
+	/** 运行中 · <speed> km/h · <mm:ss> · <n> 事件 — from FSessionStatus, no new data. */
+	FString RunStatusLine() const;
 
 	TSharedRef<SWidget> NumberedTitle(const FString& Number, const FString& Title,
 		const FString& Aside = FString());
@@ -162,6 +208,7 @@ private:
 
 	// ---- behaviour
 	void OnSelectMap(const FString& MapId);
+	/** The bottom-bar / top-bar primary button: enter the world, or return to config. */
 	void OnPrimaryClicked();
 	void BeginLoadAndStart();
 	void LoadSelectedMap(TFunction<void(bool)> Done);
@@ -200,6 +247,16 @@ private:
 	TSharedPtr<SEditableTextBox> SearchBox;
 	TSharedPtr<STextBlock> PrimaryTopLabel;
 	TSharedPtr<STextBlock> PrimaryBottomLabel;
+	/** the run bar's live line: 运行中 · <speed> km/h · <mm:ss> · <n> 事件 */
+	TSharedPtr<STextBlock> RunBarText;
+	/** the run bar's 停止并导出 label (turns into 确认停止？ while armed) */
+	TSharedPtr<STextBlock> StopLabelText;
+	/** the run bar's 返回配置 label (turns into 收起配置 once the panel is back) */
+	TSharedPtr<STextBlock> ReturnLabelText;
+	/** the bottom bar's 停止 button, shown only while a session really runs (F3) */
+	TSharedPtr<SButton> BottomStopButton;
+	/** its label: the same confirmed verb the run bar carries */
+	TSharedPtr<STextBlock> BottomStopLabel;
 	TSharedPtr<STextBlock> MapChipText;
 	TSharedPtr<STextBlock> WeatherChipText;
 	TSharedPtr<STextBlock> CaptionText;
@@ -257,6 +314,20 @@ private:
 	/** turntable frames rendered by tools/render_vehicle_turntable.py */
 	static constexpr int32 SpinFrames = 16;
 	double LoadStartedAt = 0.0;
+
+	// ---- run mode (the minimal visible state a running session keeps) ----
+	/** A session is running: config is collapsed (or read-only when re-shown). */
+	bool bRunMode = false;
+	/** A stop request is in flight (the backend answered 停止中… not yet). */
+	bool bStopping = false;
+	/** 「返回配置」 was pressed: the full panel is shown again, still read-only. */
+	bool bRunExpanded = false;
+	/** 「停止并导出」 armed its confirmation; the same button turns into 确认停止？ */
+	bool bStopArmed = false;
+	/** FPlatformTime::Seconds() when the confirmation was armed (3 s window). */
+	double StopArmedAt = 0.0;
+	/** Stop confirmation window, in seconds: no modal, the button is its own dialog. */
+	static constexpr double StopConfirmSeconds = 3.0;
 };
 
 

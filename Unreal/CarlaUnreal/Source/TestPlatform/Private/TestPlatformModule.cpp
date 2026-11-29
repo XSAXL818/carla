@@ -415,6 +415,36 @@ void FTestPlatformModule::ClearExpectedPreview(const TCHAR* Why)
 	ExpectedPreviewMap.Reset();
 }
 
+void FTestPlatformModule::SetPanelRunMode(bool bRunning)
+{
+	if (bRunLayoutActive == bRunning && !RunLayoutState.IsEmpty())
+	{
+		return;
+	}
+	const FString PreviousLayout = RunLayoutState;
+	RunLayoutState = bRunning ? TEXT("run") : TEXT("config");
+	// Log the transition once, with the session state that caused it: this is the
+	// line that proves the panel came back after a stop or an error (F2).
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("panel layout: %s (session state %s, was %s)"),
+		bRunning ? TEXT("minimal run state: top bar + run bar, config collapsed")
+			: TEXT("config screen restored"),
+		*LastSessionState,
+		PreviousLayout.IsEmpty() ? TEXT("none") : *PreviousLayout);
+	GLog->Flush();
+	bRunLayoutActive = bRunning;
+	if (!UI.IsValid())
+	{
+		return;
+	}
+	// The panel is always present on the viewport; a run only changes its layout.
+	// It used to be collapsed as a whole (SetUIVisible(false)) and restored from
+	// the *previous* polled state, which is how a stop or an error could leave it
+	// gone for the rest of the run.
+	UI->SetUIVisible(true);
+	UI->SetSessionRunning(bRunning);
+}
+
 void FTestPlatformModule::ResetGateForNewSession()
 {
 	if (!bGateDecided && LastRuntimeMapId.IsEmpty() && !bPanelAdded)
@@ -434,6 +464,11 @@ void FTestPlatformModule::ResetGateForNewSession()
 	LastGatedMapId.Reset();
 	ExpectedPreviewMap.Reset();
 	bPanelAllowed = true;
+	// A new run has its own error state; the previous run's must not arm the gate.
+	bSessionErrored = false;
+	bRunLayoutActive = false;
+	RunLayoutState.Reset();
+	LastSessionState = TEXT("none");
 	// The widget belonged to that viewport: forget the binding so the next
 	// session adds it again, and let the gate own its visibility from scratch.
 	bPanelAdded = false;
@@ -898,7 +933,7 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 		}
 		LastRuntimeMapId = MapId;
 	}
-	const bool bAllowed = bForceUI || bEntryMapArmed || bPanelManuallyShown;
+	const bool bAllowed = bForceUI || bEntryMapArmed || bPanelManuallyShown || bSessionErrored;
 	if (bAllowed != bPanelAllowed || !MapId.Equals(LastGatedMapId))
 	{
 		FString Reason;
@@ -917,6 +952,14 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 		else if (bPanelManuallyShown)
 		{
 			Reason = TEXT("TestPlatform.Panel");
+		}
+		else if (bSessionErrored)
+		{
+			// F2 root cause 2: an error used to be read as "the user left the entry
+			// flow" (ClearExpectedPreview drops the arm), which took the panel off
+			// the viewport for the rest of the run -- hiding the one place the
+			// error is shown. A failed session keeps the panel.
+			Reason = TEXT("the session reported an error; the panel stays to show it");
 		}
 		else if (bEntryFlowLeft)
 		{
@@ -1171,43 +1214,39 @@ void FTestPlatformModule::HandleSessionState(
 	}
 
 	// A session that ended in error will never deliver the world change the panel
-	// asked for, so that map must not stay armed as the expected preview.
-	if (State == TEXT("error"))
+	// asked for, so that map must not stay armed as the expected preview. The arm
+	// is *not* what keeps the panel up any more -- see the panel gate below.
+	bSessionErrored = State == TEXT("error");
+	if (bSessionErrored)
 	{
 		ClearExpectedPreview(TEXT("the session reported an error"));
 	}
 
 	if (State != LastSessionState)
 	{
-		const FString Previous = LastSessionState;
 		LastSessionState = State;
 
-		if (State == TEXT("running"))
+		// Run layout vs config layout. A session in `running` shows the panel's
+		// minimal state (top bar + run bar); `stopping` is still a run -- the
+		// backend sets it before it joins the tick thread, so treating it as
+		// "not running" is exactly the gap that used to lose the panel (F2 #1).
+		const bool bInRun = State == TEXT("running") || State == TEXT("stopping");
+		SetPanelRunMode(bInRun);
+		if (State == TEXT("running") || State == TEXT("stopping"))
 		{
-			if (UI.IsValid())
-			{
-				UI->SetUIVisible(false);
-			}
 			CameraRig.EnterFollow(0.9f);
 		}
 		else if (State == TEXT("preview"))
 		{
-			if (UI.IsValid())
-			{
-				UI->SetUIVisible(true);
-			}
 			CameraRig.EnterPreview(0.9f);
 		}
 		else if (State == TEXT("stopped") || State == TEXT("finished") || State == TEXT("error"))
 		{
-			if (Previous == TEXT("running") || Previous == TEXT("preview"))
-			{
-				if (UI.IsValid())
-				{
-					UI->SetUIVisible(true);
-				}
-				CameraRig.EnterPreview(1.0f);
-			}
+			// Any way out of a run pulls the camera back to the overview. This is
+			// deliberately not conditioned on Previous ∈ {running, preview} any
+			// more: a stop goes running -> stopping -> stopped, and `error` can
+			// arrive from anywhere.
+			CameraRig.EnterPreview(1.0f);
 		}
 	}
 

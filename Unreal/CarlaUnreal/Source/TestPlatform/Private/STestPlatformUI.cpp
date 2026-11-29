@@ -180,6 +180,25 @@ namespace
 	{
 		return SNew(SSpacer).Size(FVector2D(Amount, 1.f));
 	}
+
+	/**
+	 * A config region that becomes read-only while a session runs.
+	 *
+	 * Disabling the container is what actually blocks the input: Slate's hit test
+	 * truncates the widget path at the first disabled ancestor
+	 * (FHittestGrid::GetBubblePath), so no button inside it can be clicked. That is
+	 * the part that matters -- a control that looks live but ignores clicks is
+	 * worse than one that is visibly locked, and the 运行中 · 配置已锁定 hint above
+	 * the bottom bar says which state the panel is in.
+	 */
+	TSharedRef<SWidget> Lockable(TSharedRef<SWidget> Child, TAttribute<bool> bLocked)
+	{
+		return SNew(SBox)
+			.IsEnabled_Lambda([bLocked]() { return !bLocked.Get(); })
+			[
+				Child
+			];
+	}
 }
 
 // ---------------------------------------------------------------------- //
@@ -206,26 +225,50 @@ void STestPlatformUI::Construct(const FArguments& InArgs)
 			{
 				return bUIVisible ? EVisibility::Visible : EVisibility::Collapsed;
 			})
+			// The top bar (status chips) never collapses while the panel is up: it
+			// is the part of the panel a running session keeps on screen.
 			+ SVerticalBox::Slot().AutoHeight()[MakeTopBar()]
+			// The run bar: only while a session runs (see MakeRunBar).
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBox)
+				.Visibility_Lambda([this]() { return RunBarVisibility(); })
+				[MakeRunBar()]
+			]
+			// The config area: the left/right columns and the mid-lower cards.
+			// Collapsed as a unit during a run (F1), which is what used to happen
+			// to the *whole* panel -- taking the 停止 button with it.
 			+ SVerticalBox::Slot()
 			.FillHeight(1.f)
 			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
+				SNew(SBox)
+				.Visibility_Lambda([this]() { return ConfigVisibility(); })
 				[
-					SNew(SBox).WidthOverride(300.f)[MakeLeftColumn()]
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					[
+						SNew(SBox).WidthOverride(300.f)[MakeLeftColumn()]
+					]
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					[
+						MakeCenterOverlays()
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					[
+						SNew(SBox).WidthOverride(RightColumnWidth)[MakeRightColumn()]
+					]
 				]
-				+ SHorizontalBox::Slot()
-				.FillWidth(1.f)
-				[
-					MakeCenterOverlays()
-				]
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				[
-					SNew(SBox).WidthOverride(RightColumnWidth)[MakeRightColumn()]
-				]
+			]
+			// 运行中 · 配置已锁定: the full panel is back during a run and every
+			// config control is read-only, so this says why.
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBox)
+				.Visibility_Lambda([this]() { return RunLockHintVisibility(); })
+				[MakeRunLockHint()]
 			]
 			+ SVerticalBox::Slot().AutoHeight()[MakeBottomBar()]
 		]
@@ -412,12 +455,19 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 			[
 				SNew(SButton).ButtonStyle(&BtnGhost()).ContentPadding(FMargin(14.f, 6.f))
+				// The catalog cannot be reloaded under a live run: the lists it
+				// would rebuild are the locked config controls.
+				.IsEnabled_Lambda([this]() { return !IsConfigLocked(); })
 				.OnClicked_Lambda([this]() { ReloadCatalog(); return FReply::Handled(); })
 				[Text(LOCTEXT("Preset", "载入预设").ToString(), 11)]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
 				SNew(SButton).ButtonStyle(&BtnPrimary()).ContentPadding(FMargin(16.f, 7.f))
+				// One handler, but the label and the action agree: outside a run it
+				// enters the world, inside a run it only changes what is shown. It
+				// used to say 「运行中 · 返回配置」 while calling StopSessionNow().
+				.IsEnabled_Lambda([this]() { return !bStopping; })
 				.OnClicked_Lambda([this]() { OnPrimaryClicked(); return FReply::Handled(); })
 				[
 					SAssignNew(PrimaryTopLabel, STextBlock)
@@ -429,11 +479,245 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 }
 
 // ---------------------------------------------------------------------- //
+// run mode: the minimal visible state a running session keeps
+// ---------------------------------------------------------------------- //
+EVisibility STestPlatformUI::ConfigVisibility() const
+{
+	// The whole config screen (left/right columns + the mid-lower cards) is what
+	// a run collapses -- not the panel itself. Collapsing the panel took the 停止
+	// button with it, which is why the only way to stop a run used to be the HTTP
+	// API (UI-REVIEW F1).
+	if (!bUIVisible)
+	{
+		return EVisibility::Collapsed;
+	}
+	return (bRunMode && !bRunExpanded) ? EVisibility::Collapsed : EVisibility::Visible;
+}
+
+EVisibility STestPlatformUI::RunBarVisibility() const
+{
+	return (bUIVisible && bRunMode) ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+EVisibility STestPlatformUI::RunLockHintVisibility() const
+{
+	// Only worth saying when the full panel is actually on screen during a run;
+	// with the config collapsed there is nothing to lock.
+	return (bUIVisible && bRunMode && bRunExpanded) ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+FString STestPlatformUI::RunStatusLine() const
+{
+	// Everything here comes from the FSessionStatus the module already polls;
+	// no new backend field, no new request.
+	const int32 Total = FMath::Max(0, FMath::RoundToInt(Session.SimTime));
+	const FString Clock = FString::Printf(TEXT("%02d:%02d"), Total / 60, Total % 60);
+	if (bStopping)
+	{
+		return FString::Printf(TEXT("停止中… · %.1f km/h · %s · %d 事件"),
+			Session.SpeedKmh, *Clock, Session.Events);
+	}
+	return FString::Printf(TEXT("运行中 · %.1f km/h · %s · %d 事件"),
+		Session.SpeedKmh, *Clock, Session.Events);
+}
+
+FText STestPlatformUI::ReturnLabel() const
+{
+	// 「返回配置」 only ever re-shows the panel; it never touches the session.
+	return bRunExpanded
+		? LOCTEXT("CollapseConfig", "收起配置")
+		: LOCTEXT("BackToConfig", "返回配置");
+}
+
+FText STestPlatformUI::StopLabel() const
+{
+	if (bStopping)
+	{
+		return LOCTEXT("StoppingLabel", "停止中…");
+	}
+	return bStopArmed
+		? LOCTEXT("ConfirmStop", "确认停止？")
+		: LOCTEXT("StopAndExport", "停止并导出");
+}
+
+void STestPlatformUI::SetRunExpanded(bool bExpanded)
+{
+	bRunExpanded = bExpanded;
+	// Collapsing the panel again is a pure view change: the session keeps running
+	// and the camera keeps following it.
+	if (bExpanded)
+	{
+		SetStatus(LOCTEXT("ConfigLocked",
+			"运行中 · 配置已锁定（返回配置只切换显示，会话仍在运行；停止请用「停止并导出」）").ToString());
+	}
+	UpdateChrome();
+}
+
+void STestPlatformUI::SetSessionRunning(bool bRunning)
+{
+	const bool bChanged = bRunMode != bRunning;
+	bRunMode = bRunning;
+	if (!bRunning)
+	{
+		// Leaving run mode restores the config screen and drops any half-armed
+		// stop confirmation, so a later run cannot inherit it.
+		bRunExpanded = false;
+		bStopArmed = false;
+		bStopping = false;
+	}
+	else if (bChanged)
+	{
+		// Entering a run always starts collapsed: the world gets the screen.
+		bRunExpanded = false;
+		bStopArmed = false;
+	}
+	UpdateChrome();
+}
+
+void STestPlatformUI::SetSessionStopping(bool bInStopping)
+{
+	if (bStopping == bInStopping)
+	{
+		return;
+	}
+	bStopping = bInStopping;
+	if (bInStopping)
+	{
+		bStopArmed = false;
+	}
+	UpdateChrome();
+}
+
+void STestPlatformUI::TickStopConfirm()
+{
+	if (!bStopArmed)
+	{
+		return;
+	}
+	if (FPlatformTime::Seconds() - StopArmedAt >= StopConfirmSeconds)
+	{
+		// The confirmation expired without a second click: back to the plain verb.
+		bStopArmed = false;
+		UpdateChrome();
+	}
+}
+
+void STestPlatformUI::OnStopClicked()
+{
+	if (bStopping)
+	{
+		return;
+	}
+	if (!bStopArmed)
+	{
+		// No modal: the button itself is the dialog. A second click within
+		// StopConfirmSeconds is the confirmation, so a stray click cannot end a run.
+		bStopArmed = true;
+		StopArmedAt = FPlatformTime::Seconds();
+		SetStatus(LOCTEXT("StopArmed",
+			"再点一次「确认停止？」结束本次运行并导出结果（3 秒内有效）").ToString(), true);
+		return;
+	}
+	bStopArmed = false;
+	StopSessionNow();
+}
+
+TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
+{
+	// 48 px of always-visible run controls: what is happening, and the only two
+	// verbs that are legal while it happens.
+	return SNew(SBorder)
+		.BorderImage(&Brush(ColPanel))
+		.Padding(FMargin(14.f, 7.f))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			.Padding(FMargin(0.f, 0.f, 10.f, 0.f))
+			[
+				SNew(SBorder)
+				.BorderImage(&Brush(FLinearColor(0.086f, 0.318f, 0.267f, 1.f)))
+				.Padding(FMargin(7.f, 3.f))
+				[Text(LOCTEXT("RunTag", "运行").ToString(), 10, true, ColAccent)]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+			[
+				SAssignNew(RunBarText, STextBlock)
+				.Text(FText::FromString(TEXT("运行中 · —")))
+				.Font(F(11, true))
+				.ColorAndOpacity(FSlateColor(ColText))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			.Padding(FMargin(8.f, 0.f, 8.f, 0.f))
+			[
+				// 返回配置: a view verb. It re-shows the full panel, keeps the
+				// session running and locks the config controls.
+				SNew(SButton)
+				.ButtonStyle(&BtnGhost())
+				.ContentPadding(FMargin(16.f, 7.f))
+				.IsEnabled_Lambda([this]() { return !bStopping; })
+				.OnClicked_Lambda([this]()
+				{
+					SetRunExpanded(!bRunExpanded);
+					return FReply::Handled();
+				})
+				[
+					SAssignNew(ReturnLabelText, STextBlock)
+					.Text(LOCTEXT("BackToConfig", "返回配置"))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColText))
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				// 停止并导出: a destructive verb, and it looks like one.
+				SNew(SButton)
+				.ButtonStyle(&BtnPrimary())
+				.ContentPadding(FMargin(18.f, 7.f))
+				.IsEnabled_Lambda([this]() { return !bStopping; })
+				.OnClicked_Lambda([this]()
+				{
+					OnStopClicked();
+					return FReply::Handled();
+				})
+				[
+					SAssignNew(StopLabelText, STextBlock)
+					.Text(LOCTEXT("StopAndExport", "停止并导出"))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColInk))
+				]
+			]
+		];
+}
+
+TSharedRef<SWidget> STestPlatformUI::MakeRunLockHint()
+{
+	// The reason the config controls do not answer while the panel is back.
+	return SNew(SBorder)
+		.BorderImage(&Brush(ColShell))
+		.Padding(FMargin(14.f, 5.f))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				Text(LOCTEXT("RunLockHint", "运行中 · 配置已锁定").ToString(), 10, true, ColWarn)
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+			.Padding(FMargin(10.f, 0.f, 0.f, 0.f))
+			[
+				Text(LOCTEXT("RunLockWhy",
+					"改地图会触发 preview_map 把世界换掉，所以运行期间六项配置只读；"
+					"要改配置请先「停止并导出」。").ToString(), 9, false, ColDim)
+			]
+		];
+}
+
+// ---------------------------------------------------------------------- //
 // left column: maps
 // ---------------------------------------------------------------------- //
 TSharedRef<SWidget> STestPlatformUI::MakeLeftColumn()
 {
-	return SNew(SBorder)
+	// config control #1 (地图): locked while a run is live. Clicking a map card
+	// calls preview_map, which swaps the world under the running session.
+	return Lockable(
+		SNew(SBorder)
 		.BorderImage(&Brush(ColPanel))
 		.Padding(FMargin(10.f, 10.f))
 		[
@@ -460,7 +744,8 @@ TSharedRef<SWidget> STestPlatformUI::MakeLeftColumn()
 					SAssignNew(MapRowsBox, SVerticalBox)
 				]
 			]
-		];
+		],
+		TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }));
 }
 
 TSharedRef<SWidget> STestPlatformUI::MapCard(const FMapInfo& Map, bool bSelected,
@@ -583,15 +868,18 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
 	// row 2: route presets
 	Column->AddSlot().AutoHeight().Padding(FMargin(12.f, 8.f, 12.f, 0.f))
 	[
-		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
-		[
-			NumberedTitle(TEXT("3"), LOCTEXT("RouteTitle", "主车路线").ToString())
-		]
-		+ SHorizontalBox::Slot().FillWidth(1.f)
-		[
-			SAssignNew(RouteChipsBox, SVerticalBox)
-		]
+		// config control #2 (主车路线): locked while a run is live
+		Lockable(
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+			[
+				NumberedTitle(TEXT("3"), LOCTEXT("RouteTitle", "主车路线").ToString())
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f)
+			[
+				SAssignNew(RouteChipsBox, SVerticalBox)
+			],
+			TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }))
 	];
 
 	// row 3: the world. A transparent catcher handles drag/zoom for the overview camera.
@@ -613,34 +901,37 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
 	// row 5: ego + weather cards side by side
 	Column->AddSlot().AutoHeight().Padding(FMargin(12.f, 0.f, 12.f, 10.f))
 	[
-		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-		[
-			Card(SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					NumberedTitle(TEXT("2"), LOCTEXT("EgoTitle", "主车类型").ToString(), TEXT("vehicle.*"))
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
-				[
-					SAssignNew(VehicleGrid, SWrapBox).UseAllottedSize(true)
-					.InnerSlotPadding(FVector2D(6.f, 6.f))
-				])
-		]
-		+ SHorizontalBox::Slot().AutoWidth()
-		[
-			Card(SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					NumberedTitle(TEXT("4"), LOCTEXT("WeatherTitle", "天气").ToString(),
-						LOCTEXT("WeatherAside", "CARLA 预设").ToString())
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
-				[
-					SAssignNew(WeatherGrid, SWrapBox).UseAllottedSize(true)
-					.InnerSlotPadding(FVector2D(6.f, 6.f))
-				])
-		]
+		// config controls #3 (主车类型) and #4 (天气): locked while a run is live
+		Lockable(
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+			[
+				Card(SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						NumberedTitle(TEXT("2"), LOCTEXT("EgoTitle", "主车类型").ToString(), TEXT("vehicle.*"))
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+					[
+						SAssignNew(VehicleGrid, SWrapBox).UseAllottedSize(true)
+						.InnerSlotPadding(FVector2D(6.f, 6.f))
+					])
+			]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				Card(SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						NumberedTitle(TEXT("4"), LOCTEXT("WeatherTitle", "天气").ToString(),
+							LOCTEXT("WeatherAside", "CARLA 预设").ToString())
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+					[
+						SAssignNew(WeatherGrid, SWrapBox).UseAllottedSize(true)
+						.InnerSlotPadding(FVector2D(6.f, 6.f))
+					])
+			],
+			TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }))
 	];
 
 	return Column;
@@ -849,7 +1140,9 @@ TSharedRef<SWidget> STestPlatformUI::VehicleCard(const FVehicleInfo& Vehicle, bo
 // ---------------------------------------------------------------------- //
 TSharedRef<SWidget> STestPlatformUI::MakeRightColumn()
 {
-	return SNew(SBorder)
+	// config controls #5 (智驾算法) and #6 (运行设置): locked while a run is live.
+	return Lockable(
+		SNew(SBorder)
 		.BorderImage(&Brush(ColPanel))
 		.Padding(FMargin(10.f, 10.f))
 		[
@@ -866,7 +1159,8 @@ TSharedRef<SWidget> STestPlatformUI::MakeRightColumn()
 			[
 				SAssignNew(SummaryBox, SVerticalBox)
 			]
-		];
+		],
+		TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }));
 }
 
 TSharedRef<SWidget> STestPlatformUI::Chip(const FString& Text, bool bSelected,
@@ -1479,18 +1773,38 @@ TSharedRef<SWidget> STestPlatformUI::MakeBottomBar()
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.f, 0.f, 8.f, 0.f))
 			[
-				SNew(SButton).ButtonStyle(&BtnGhost()).ContentPadding(FMargin(14.f, 7.f))
+				// F3: 停止 belongs to the running state only. `IsActive()` also
+				// counts `preview`, so the button used to sit next to 「进入 CARLA
+				// 世界」 in the config screen with nothing to stop.
+				//
+				// While it is visible it is the *same* confirmed verb the run bar
+				// carries -- one handler, one label -- so no stop path in the panel
+				// can skip the 3 s confirmation.
+				SAssignNew(BottomStopButton, SButton)
+				.ButtonStyle(&BtnGhost()).ContentPadding(FMargin(14.f, 7.f))
 				.Visibility_Lambda([this]()
 				{
-					return (Session.IsActive() || Session.IsRunning())
-						? EVisibility::Visible : EVisibility::Collapsed;
+					return Session.IsRunning() ? EVisibility::Visible : EVisibility::Collapsed;
 				})
-				.OnClicked_Lambda([this]() { StopSessionNow(); return FReply::Handled(); })
-				[Text(LOCTEXT("Stop", "停止").ToString(), 11)]
+				.IsEnabled_Lambda([this]() { return !bStopping; })
+				.OnClicked_Lambda([this]() { OnStopClicked(); return FReply::Handled(); })
+				[
+					SAssignNew(BottomStopLabel, STextBlock)
+					.Text(LOCTEXT("StopAndExport", "停止并导出"))
+					.Font(F(11)).ColorAndOpacity(FSlateColor(ColText))
+				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
 				SNew(SButton).ButtonStyle(&BtnPrimary()).ContentPadding(FMargin(26.f, 9.f))
+				// The run bar owns the verbs while a session runs; a second
+				// 「返回配置」 here would only be the duplicate primary the review
+				// already flagged.
+				.Visibility_Lambda([this]()
+				{
+					return bRunMode ? EVisibility::Collapsed : EVisibility::Visible;
+				})
+				.IsEnabled_Lambda([this]() { return !bStopping; })
 				.OnClicked_Lambda([this]() { OnPrimaryClicked(); return FReply::Handled(); })
 				[
 					SAssignNew(PrimaryBottomLabel, STextBlock)
@@ -1655,9 +1969,13 @@ void STestPlatformUI::OnPrimaryClicked()
 	{
 		return;
 	}
-	if (Session.IsRunning())
+	if (Session.IsRunning() || bRunMode)
 	{
-		StopSessionNow();
+		// 返回配置 / 收起配置: a *view* verb. The session keeps running and the
+		// camera keeps following it. It used to call StopSessionNow() while the
+		// label said 返回配置 -- text said "go back", the action destroyed the
+		// session. Stopping is 「停止并导出」 on the run bar, and only that.
+		SetRunExpanded(!bRunExpanded);
 		return;
 	}
 	// entering the world: make sure the selected map is the one that is loaded
@@ -1717,7 +2035,10 @@ void STestPlatformUI::StartSessionNow()
 			if (bStarted)
 			{
 				Session = Status;
-				SetUIVisible(false); // the world takes the screen
+				// The panel stays up in its minimal state (top bar + run bar); the
+				// world takes the screen behind it. Hiding the whole panel here is
+				// what left a running session with no way to stop it (F1).
+				SetSessionRunning(true);
 				SetStatus(LOCTEXT("Running3", "运行中").ToString());
 			}
 			else
@@ -1735,12 +2056,18 @@ void STestPlatformUI::StopSessionNow()
 		return;
 	}
 	bBusy = true;
+	bStopArmed = false;
+	SetSessionStopping(true);
 	SetStatus(LOCTEXT("Stopping", "停止中…").ToString());
 	Api->StopSession(SessionId, [this](bool bOk, const FSessionStatus& Status, const FString& Error)
 	{
 		bBusy = false;
 		Session = Status;
-		SetUIVisible(true);
+		// Run mode ends here and the config screen comes back. The module's own
+		// restore path (HandleSessionState) does the same on a polled `stopped`,
+		// so the panel returns whether the stop came from this button or from the
+		// backend ending the run by itself (arrival / max_duration_s).
+		SetSessionRunning(false);
 		SetStatus(bOk
 			? LOCTEXT("Stopped", "已停止，结果已导出到 runs/<session_id>/").ToString()
 			: FString::Printf(TEXT("停止失败：%s"), *Error), !bOk);
@@ -1776,6 +2103,25 @@ void STestPlatformUI::SetSessionStatus(const FSessionStatus& Status)
 	if (Status.bValid && !Status.Id.IsEmpty())
 	{
 		SessionId = Status.Id;
+	}
+	// Run mode follows the *polled* state, but only a definite answer may end it.
+	//
+	// `running` and `stopping` are a run. `stopped` / `finished` / `error` are the
+	// ways out of one, and each of them is final. `preview` and `created` are
+	// neither: a poll that was issued before POST /start came back can land after
+	// the start did, and honouring its `preview` would drop the panel back to the
+	// config screen for a frame and then re-enter the run -- a flicker at best,
+	// and exactly the kind of "which state am I in" confusion F2 is about. So a
+	// run is entered on `running`/`stopping` and left only on a terminal state.
+	if (Status.IsRunning() || Status.State == TEXT("stopping"))
+	{
+		SetSessionStopping(Status.State == TEXT("stopping"));
+		SetSessionRunning(true);
+	}
+	else if (Status.State == TEXT("stopped") || Status.State == TEXT("finished")
+		|| Status.State == TEXT("error"))
+	{
+		SetSessionRunning(false);
 	}
 	if (Status.IsRunning())
 	{
@@ -2076,17 +2422,38 @@ void STestPlatformUI::UpdateChrome()
 	}
 	if (PrimaryTopLabel.IsValid())
 	{
+		// The label and the action have to be the same verb. Outside a run this
+		// enters the world; inside a run it only changes what is shown.
 		PrimaryTopLabel->SetText(bBusy || bLoadingMap
 			? LOCTEXT("Working", "处理中…")
-			: (Session.IsRunning() ? LOCTEXT("Running", "运行中 · 返回配置")
-				: LOCTEXT("Enter", "进入 CARLA 世界 →")));
+			: (bRunMode ? ReturnLabel() : LOCTEXT("Enter", "进入 CARLA 世界 →")));
 	}
 	if (PrimaryBottomLabel.IsValid())
 	{
 		PrimaryBottomLabel->SetText(bBusy || bLoadingMap
 			? LOCTEXT("Working2", "加载地图中…")
-			: (Session.IsRunning() ? LOCTEXT("Running2", "运行中 · 返回配置")
-				: LOCTEXT("Enter2", "进入 CARLA 世界 →")));
+			: (bRunMode ? ReturnLabel() : LOCTEXT("Enter2", "进入 CARLA 世界 →")));
+	}
+	if (RunBarText.IsValid())
+	{
+		RunBarText->SetText(FText::FromString(RunStatusLine()));
+		RunBarText->SetColorAndOpacity(FSlateColor(bStopping ? ColWarn : ColText));
+	}
+	if (ReturnLabelText.IsValid())
+	{
+		ReturnLabelText->SetText(ReturnLabel());
+	}
+	if (StopLabelText.IsValid())
+	{
+		// 停止并导出 -> 确认停止？ for StopConfirmSeconds; no modal dialog.
+		StopLabelText->SetText(StopLabel());
+	}
+	if (BottomStopLabel.IsValid())
+	{
+		// The bottom bar's stop is the same verb and the same handler as the run
+		// bar's (OnStopClicked), so it cannot skip the confirmation. It is a
+		// secondary entry point: the run bar's copy is the primary one.
+		BottomStopLabel->SetText(StopLabel());
 	}
 }
 
@@ -2175,6 +2542,9 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	const double Now = FPlatformTime::Seconds();
 	const bool bReady = Api->IsReady();
 	const bool bReachable = IsBackendReachable();
+	// The stop confirmation is a timed window, not a modal: it expires on its own
+	// while the run bar stays usable.
+	TickStopConfirm();
 	// Rebuild when the catalog itself moved, not "once, the first time it was
 	// ready": a /algorithms answer that declares new parameters (or a whole new
 	// algorithm) has to re-render the panel without an editor restart, and that

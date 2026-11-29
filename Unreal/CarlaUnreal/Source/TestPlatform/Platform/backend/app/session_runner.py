@@ -105,6 +105,13 @@ ROUTE_DRAW_EVERY_S = 1.0
 # "Home" radius for the stall detector: the agent stops a few metres short of
 # the destination waypoint, so a stop inside this radius is an arrival.
 ARRIVAL_RADIUS_M = 12.0
+# How long the car has to stand still at the destination before the run ends by
+# itself. Simulation seconds, not wall clock: a synchronous run's clock is what
+# the run is measured in, and it is the same clock `max_duration_s` uses.
+# Three seconds is enough to distinguish "arrived" from "stopped at a light on
+# the last few metres" (the planner's queue is empty in both cases) without
+# making the operator wait after the car has clearly finished.
+ARRIVAL_STOP_S = 3.0
 # Background traffic: keep the ego's spawn clear and spread the cars out.
 TRAFFIC_EGO_CLEARANCE_M = 25.0
 TRAFFIC_MIN_GAP_M = 25.0
@@ -121,6 +128,21 @@ def _carla():
     import carla  # noqa: PLC0415  (lazy on purpose)
 
     return carla
+
+
+def _positive_float(value: Any) -> float | None:
+    """A finite, strictly positive number, or None.
+
+    ``run.max_duration_s`` is optional and comes from the panel: absent, null,
+    zero and a non-number all have to mean "no limit" rather than "stop at once"
+    or a TypeError in the tick loop.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number <= 0.0:
+        return None
+    return number
 
 
 # --------------------------------------------------------------------------- #
@@ -342,6 +364,21 @@ class Session:
         self._stall_reported = False
         self._destination = None
         self._arrived_reported = False
+        # ---- how and when a run ends by itself (see _request_auto_stop) ----
+        # `run.max_duration_s` was posted by the panel (300 s) and never read, and
+        # `ego_arrived` only recorded an event, so a car that reached its
+        # destination sat there forever and the panel never came back.
+        run_cfg = config.get("run") or {}
+        self.max_duration_s: float | None = _positive_float(
+            run_cfg.get("max_duration_s"))
+        self._arrival_stop_s = ARRIVAL_STOP_S
+        # Simulation seconds spent standing still *at the destination* since the
+        # arrival was first seen; None until the car gets there.
+        self._arrived_at_sim: float | None = None
+        self._auto_stop_started = False
+        self._teardown_lock = threading.Lock()
+        self._torn_down = False
+        self.stop_reason: str | None = None
         self._route_draw_error: str | None = None
         # Set when the drawn line no longer matches what should be on screen (a
         # preset switch, or the route hidden); the tick loop does the actual
@@ -1334,6 +1371,10 @@ class Session:
             self._stalled_ticks = 0
             self._stall_reported = False
             self._arrived_reported = False
+            self._arrived_at_sim = None
+            self._auto_stop_started = False
+            self._torn_down = False
+            self.stop_reason = None
             self._destination = None
             self._route_draw_error = None
             self._route_clear_pending = False
@@ -1700,9 +1741,27 @@ class Session:
             return self.status()
         self.state = "stopping"
         self._stop_evt.set()
-        if self._thread is not None:
+        if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=5.0)
             self._thread = None
+        # A stop that races an automatic ending (arrival / max duration) is not an
+        # error: whichever teardown runs first wins and the other is a no-op.
+        self._teardown("manual")
+        return self.status()
+
+    def _teardown(self, reason: str) -> None:
+        """Finish a run: recorder, settings, actors, export.
+
+        Split out of ``stop()`` so the automatic endings (arrival, max duration)
+        can reuse it. They must not call ``stop()``: that joins the tick thread,
+        and the tick thread is the one that detected the end -- joining yourself
+        raises ``RuntimeError``. The auto-stop path therefore stops the loop
+        first and then calls this from its own worker thread.
+        """
+        with self._teardown_lock:
+            if self._torn_down:
+                return
+            self._torn_down = True
         if self._recording and self.client is not None:
             try:
                 self.client.stop_recorder()
@@ -1720,13 +1779,53 @@ class Session:
             pass
         self._cleanup_actors()
         self.stopped_at = time.time()
+        self.stop_reason = reason
         self.state = "stopped"
         self._export()
-        return self.status()
+
+    def _request_auto_stop(self, reason: str, detail: str) -> None:
+        """End the run by itself, off the tick thread.
+
+        The run loop is the only place that can notice "the car is parked at the
+        destination" or "the time limit is up", and it is also the one thread that
+        cannot run the teardown (see ``_teardown``). So it records the reason and
+        hands the ending to a worker: the event stops the loop, the worker joins
+        it, then tears down. The session passes through ``stopping`` on the way
+        out, exactly like a manual stop, so the panel's poll sees the same
+        sequence and restores the config screen either way.
+        """
+        if self._auto_stop_started or self.state != "running":
+            return
+        self._auto_stop_started = True
+        self.events.append({"t": round(self.sim_time, 2), "kind": f"run_end_{reason}",
+                            "detail": detail})
+        print(f"[session {self.id}] 自动结束（{reason}）：{detail}", flush=True)
+
+        def worker() -> None:
+            # Report `stopping` *before* waiting for the loop: the panel's 0.2 s
+            # poll must never see a "running" session whose clock has stopped.
+            self.state = "stopping"
+            self._stop_evt.set()
+            thread = self._thread
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=5.0)
+            self._thread = None
+            self._teardown(reason)
+
+        threading.Thread(target=worker, name=f"auto-stop-{self.id}", daemon=True).start()
 
     def destroy(self) -> dict:
         if self.state == "running":
             self.stop()
+        if self.state == "stopping":
+            # An automatic ending is already in flight (arrival / max duration).
+            # Let it finish rather than tearing the world down under it; the
+            # teardown is idempotent, so a second call here is harmless.
+            self._stop_evt.set()
+            if self._thread is not None and self._thread is not threading.current_thread():
+                self._thread.join(timeout=5.0)
+                self._thread = None
+            self._teardown("destroyed")
         if self.state == "preview":
             self._stop_evt.set()
             if self._thread is not None:
@@ -1765,6 +1864,15 @@ class Session:
                 self._capture_spawn_pose()
                 if self.state == "running":
                     self._step_agent()
+                    # `run.max_duration_s` (the panel posts 300 s) is the ceiling
+                    # for a run that never arrives: without it a car that misses
+                    # its destination drives until someone stops it by hand.
+                    if (self.state == "running" and self.max_duration_s is not None
+                            and self.sim_time >= self.max_duration_s):
+                        self._request_auto_stop(
+                            "max_duration",
+                            f"仿真时长 {self.sim_time:.1f} s 达到 run.max_duration_s "
+                            f"{self.max_duration_s:.1f} s，自动结束本次运行")
                 if self._running_metrics and self.tick % max(1, int(self._target_hz / 10)) == 0:
                     self._sample_metrics()
                 # paint the planned route into the world; it expires if we stop.
@@ -1895,6 +2003,9 @@ class Session:
             speed = math.sqrt(velocity.x ** 2 + velocity.y ** 2 + velocity.z ** 2) * 3.6
             if speed >= 0.5:
                 self._stalled_ticks = 0
+                # Moving again: an earlier "arrived but still rolling" does not
+                # count towards the standing-still window.
+                self._arrived_at_sim = None
             elif self._at_destination():
                 self._stalled_ticks = 0
                 if not self._arrived_reported:
@@ -1908,6 +2019,16 @@ class Session:
                                    f"{self._remaining_plan_points()}，距终点 {distance:.1f} m），"
                                    f"停车不算停滞"),
                     })
+                # Arrival is not the end of the run by itself: the car is parked
+                # at the destination, so nothing else will ever end it. Count the
+                # simulated seconds spent standing here and let the loop finish.
+                if self._arrived_at_sim is None:
+                    self._arrived_at_sim = self.sim_time
+                elif self.sim_time - self._arrived_at_sim >= self._arrival_stop_s:
+                    self._request_auto_stop(
+                        "arrived",
+                        f"到达终点后静置 {self.sim_time - self._arrived_at_sim:.1f} s"
+                        f"（阈值 {self._arrival_stop_s:.1f} s），自动结束本次运行")
             elif control.throttle >= 0.05:
                 self._stalled_ticks += 1
             else:
@@ -1992,6 +2113,8 @@ class Session:
             "events": len(self.events),
             "sync_lost": self.sync_lost,
             "sync_lost_at_s": (round(self.sim_time, 2) if self.sync_lost else None),
+            "stop_reason": self.stop_reason,
+            "max_duration_s": self.max_duration_s,
             "wall_clock_s": round((self.stopped_at or time.time()) -
                                   (self.started_at or self.created_at), 2),
         }
@@ -2101,6 +2224,12 @@ class Session:
             },
             "events": len(self.events),
             "output_dir": str(self.output_dir),
+            # How a run ended by itself, and the limit it was running under: the
+            # panel's poll needs the state, an operator needs the reason.
+            "stop_reason": self.stop_reason,
+            "max_duration_s": self.max_duration_s,
+            "arrival_stop_s": self._arrival_stop_s,
+            "arrived": self._arrived_reported,
         }
 
 
