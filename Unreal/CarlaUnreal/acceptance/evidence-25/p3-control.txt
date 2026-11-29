@@ -1,0 +1,22 @@
+=== control A: violate_delta 2026-11-30T07:00:10.5266048+08:00 editorlog_off=397083
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+WARNING: synchronous mode and substepping are enabled but the values for the simulation are not valid. The values should fulfil fixed_delta_seconds <= max_substep_delta_time * max_substeps. Be very careful about that, the time deltas are not guaranteed. 
+before: True 0.03333333333333333 4 0.00875 True
+after: True 0.2 5 0.01 True
+=== control B: violate_steps
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+WARNING: synchronous mode and substepping are enabled but the number of substeps is not valid. Please be aware that this value needs to be in the range [1-16]. 
+before: True 0.2 5 0.01 True
+after: True 0.2 20 0.05 True
+=== restore
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+before: True 0.2 20 0.05 True
+after: True 0.03333333333333333 4 0.00875 True
+=== editor log hits after control:
+new_bytes=147

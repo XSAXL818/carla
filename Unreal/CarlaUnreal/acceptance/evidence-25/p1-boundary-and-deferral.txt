@@ -1,0 +1,33 @@
+session(custom cloudiness=30 at entry)=20261130-070040-d83d58
+state=preview error=
+--- world (expect cloudiness 30 if entry applied it):
+{"map": "Carla/Maps/Town10HD_Opt", "settings": {"synchronous_mode": true, "fixed_delta_seconds": 0.03333333333333333, "max_substeps": 4, "max_substep_delta_time": 0.00875, "substepping": true, "no_rendering_mode": false}, "delta_le_substep_product": true, "weather": {"cloudiness": 30.0, "precipitation": 0.0, "precipitation_deposits": 0.0, "wind_intensity": 10.0, "sun_azimuth_angle": -1.0, "sun_altitude_angle": 45.0, "fog_density": 2.0, "fog_distance": 0.75, "fog_falloff": 0.10000000149011612, "wetness": 0.0, "scattering_intensity": 1.0, "mie_scattering_scale": 0.029999999329447746, "rayleigh_scattering_scale": 0.03310000151395798, "dust_storm": 0.0}}
+--- REQ {"preset":"custom","custom":{"cloudiness":0}}
+<200 status body>
+[HTTP 200]
+   world cloudiness:
+0
+--- REQ {"preset":"custom","custom":{"cloudiness":100}}
+<200 status body>
+[HTTP 200]
+   world cloudiness:
+100
+--- REQ {"preset":"custom","custom":{"cloudiness":100.0001}}
+{"detail":"weather.custom.cloudiness 应在 0–100 之间，收到 100.0001"}
+[HTTP 400]
+   world cloudiness:
+100
+--- REQ {"preset":"custom","custom":{"cloudiness":-0.1}}
+{"detail":"weather.custom.cloudiness 应在 0–100 之间，收到 -0.1"}
+[HTTP 400]
+   world cloudiness:
+100
+--- REQ {"preset":"custom","custom":{"wind_intensity":101}}
+{"detail":"weather.custom.wind_intensity 应在 0–100 之间，收到 101"}
+[HTTP 400]
+   world cloudiness:
+100
+--- ENTRY with unknown preset:
+[HTTP 200]
+s2= idle poll
+current state=error error=未知天气预设 Nope

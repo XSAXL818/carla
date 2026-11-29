@@ -1,0 +1,22 @@
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+map: Carla/Maps/Town03_Opt roads in topology: 248
+idx= 0 road=   53 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 1 road=   53 lane=-1 s= 965.89 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 2 road= 1886 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 3 road= 1886 lane=-1 s=  31.17 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 4 road=   54 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 5 road=   54 lane=-1 s=  44.70 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 6 road= 1986 lane=-1 s=   7.12 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 7 road= 1986 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 8 road=   40 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx= 9 road=   40 lane=-1 s=  30.29 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx=10 road= 1986 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx=11 road= 1986 lane=-1 s=   7.12 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx=12 road=   54 lane=-1 s=  44.70 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx=13 road=   54 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx=14 road= 1886 lane=-1 s=  31.17 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx=15 road= 1886 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx=16 road=   53 lane=-1 s= 965.89 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None
+idx=17 road=   53 lane=-1 s=   1.00 resolves=False road_in_topology=False lanes=[] resolves_with_lane=None

@@ -1,0 +1,10 @@
+rates checked: 1966 (2..100 Hz step 0.05, plus 0.5/1/5/20/30 Hz)
+violations of delta <= dt*substeps : 0  []
+violations of 1 <= substeps <= 16  : 0  []
+smallest margin dt*steps-delta     : 0.000500000  at hz/dt/steps/product = (100.0, 0.009999999776482582, 0.010499999858438969, 1, 0.010499999858438969)
+2Hz            hz=  2.000 delta=0.500000 substeps= 16 dt=0.032812 product=0.525000 ok=True
+5Hz            hz=  5.000 delta=0.200000 substeps= 16 dt=0.013125 product=0.210000 ok=True
+20Hz(panel)    hz= 20.000 delta=0.050000 substeps=  5 dt=0.010500 product=0.052500 ok=True
+30Hz(preview)  hz= 30.000 delta=0.033333 substeps=  4 dt=0.008750 product=0.035000 ok=True
+100Hz          hz=100.000 delta=0.010000 substeps=  1 dt=0.010500 product=0.010500 ok=True
+fallback 0.5Hz hz=  0.500 delta=2.000000 substeps= 16 dt=0.131250 product=2.100000 ok=True

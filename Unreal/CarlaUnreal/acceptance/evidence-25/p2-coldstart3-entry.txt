@@ -1,0 +1,19 @@
+=== cold-start 3 first entry: Town10HD + preset cross, backend pid 9008, editor pid 21768, 2026-11-30T07:15:47.6775427+08:00 ===
+[HTTP 200 total 0.008871s]
+response: {"id":"20261130-071547-2889ff","state":"preview_loading","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-071547-2889ff","stop_reason":null,"max_duration_s":300.0,"arrival_stop_s":3.0,"arrived":false}
+session=20261130-071547-2889ff
+t+0s state=preview_loading tick=0 error=
+t+48s state=preview tick=19 error=
+route.plan: {"points":407,"length_m":842.3,"preset_waypoints":48,"unresolved_waypoints":0,"hops":47,"walked":24,"traced":23,"failed":0}
+weather=null run=null
+[0] map_ready: 地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 48/48 可解析，拓扑 200
+[0] route_plan: 路线计划：47 段（沿车道 24，跨路 23，失败 0），407 点，842.3 m，预设航点 48 个
+[0] ego_spawn: 主车出生：road 254 lane 4 （plan_start）yaw -179.8（计划首段 -179.8，偏差 -0.0°），距计划起点 0.09 m
+[0] traffic_spawn: 背景车：请求 4，生成 4，候选点 155，蓝图 18，间距跳过 2，失败 0
+=== editor cold-start proof ===
+LogLoad: LoadMap: /Game/TestPlatform/Maps/L_TestPlatformEntry?Name=Player
+LogCarlaServer: Initialized CarlaServer: Ports(rpc=2000, streaming=2001, secondary=2002)
+LogCarla: FCarlaServer AsyncRun 14, RPCThreads 4, StreamingThreads 4, SecondaryThreads 4
+LogCarlaServer: New episode 'L_TestPlatformEntry' started
+LogLoad: Took 15.899397 seconds to LoadMap(/Game/TestPlatform/Maps/L_TestPlatformEntry)
+LogLoad: LoadMap: C:/GameProject/CarlaUE5/carla/Unreal/CarlaUnreal/Content/Carla/Maps/Town10HD_Opt.umap

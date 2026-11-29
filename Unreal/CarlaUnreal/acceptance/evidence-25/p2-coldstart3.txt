@@ -1,0 +1,19 @@
+=== cold start 3 2026-11-30T07:06:05.4173625+08:00 : tear down samples 1+2 ===
+before: UnrealEditor procs = 21356
+before: listeners = 2000,2001,2002,8765
+after kill: UnrealEditor procs = 0
+after kill: listeners = 0
+=== start backend 3 ===
+backend3 pid=9008 2026-11-30T07:06:14.6461839+08:00
+=== start editor 3 (cold) ===
+editor3 pid=2464 2026-11-30T07:06:19.7394819+08:00
+2000 listening after 120s at 2026-11-30T07:08:28.8495983+08:00
+health carla.connected=False at 2026-11-30T07:14:30.5667614+08:00; server_version=
+STARTED
+=== relaunch editor 3: previous launch was missing the project parameter (2026-11-30T07:15:06.2908443+08:00) ===
+modal said: Unreal Engine games require a project file as the first parameter.
+after kill: UnrealEditor procs = 0, listeners 2000/2001/2002/8765 = 1
+editor3 pid=21768 launched 2026-11-30T07:15:12.2615225+08:00
+2000 listening=True after 16s at 2026-11-30T07:15:32.2069620+08:00
+health carla.connected=True server_version=1.0-2e7637280-dirty at 2026-11-30T07:15:37.3407505+08:00
+editor log exists=True size=177474

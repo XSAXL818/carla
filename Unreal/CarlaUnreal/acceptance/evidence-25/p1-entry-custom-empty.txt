@@ -1,0 +1,17 @@
+t+0s state=preview error=
+--- world after entry with weather {preset:custom}:
+{"map": "Carla/Maps/Town10HD_Opt", "settings": {"synchronous_mode": true, "fixed_delta_seconds": 0.03333333333333333, "max_substeps": 4, "max_substep_delta_time": 0.00875, "substepping": true, "no_rendering_mode": false}, "delta_le_substep_product": true, "weather": {"cloudiness": 5.0, "precipitation": 0.0, "precipitation_deposits": 0.0, "wind_intensity": 10.0, "sun_azimuth_angle": -1.0, "sun_altitude_angle": 45.0, "fog_density": 2.0, "fog_distance": 0.75, "fog_falloff": 0.10000000149011612, "wetness": 0.0, "scattering_intensity": 1.0, "mie_scattering_scale": 0.029999999329447746, "rayleigh_scattering_scale": 0.03310000151395798, "dust_storm": 0.0}}
+--- events:
+[0] map_ready: 地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 24/24 可解析，拓扑 200
+[0] route_plan: 路线计划：23 段（沿车道 12，跨路 11，失败 0），263 点，541.8 m，预设航点 24 个
+[0] traffic_spawn: 背景车：请求 4，生成 4，候选点 155，蓝图 18，间距跳过 4，失败 3（RuntimeError: Spawn failed because of collision at spawn position）
+[0.03] ego_spawn: 主车出生：road 5 lane -1 （map_spawn_point）yaw -161.7（计划首段 -161.7，偏差 -0.0°），距计划起点 4.45 m
+--- weather in session status? grep source for '天气' log
+INFO:     127.0.0.1:60651 - "POST /sessions/20261130-065119-988d64/weather HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:60655 - "POST /sessions/20261130-065119-988d64/weather HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:60658 - "POST /sessions/20261130-065119-988d64/weather HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:60661 - "POST /sessions/20261130-065119-988d64/weather HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60664 - "POST /sessions/20261130-065119-988d64/weather HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65107 - "POST /sessions/20261130-065119-988d64/weather HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:65108 - "POST /sessions/20261130-065119-988d64/weather HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:65109 - "POST /sessions/20261130-065119-988d64/weather HTTP/1.1" 400 Bad Request

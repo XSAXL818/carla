@@ -1,0 +1,32 @@
+created session id=20261130-065322-578fd4  2026-11-30T06:53:22.2930353+08:00
+state={"id":"20261130-065322-578fd4","state":"created","error":null,"map":"Town03","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-065322-578fd4","stop_reason":null,"max_duration_s":120.0,"arrival_stop_s":3.0,"arrived":false}
+--- REQ {"preset":"custom"}
+{"id":"20261130-065322-578fd4","state":"created","error":null,"map":"Town03","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-065322-578fd4","stop_reason":null,"max_duration_s":120.0,"arrival_stop_s":3.0,"arrived":false}
+[HTTP 200]
+--- REQ {"preset":"custom","custom":{}}
+{"id":"20261130-065322-578fd4","state":"created","error":null,"map":"Town03","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-065322-578fd4","stop_reason":null,"max_duration_s":120.0,"arrival_stop_s":3.0,"arrived":false}
+[HTTP 200]
+--- REQ {"preset":"custom","custom":{"cloudiness":500}}
+{"detail":"weather.custom.cloudiness 应在 0–100 之间，收到 500"}
+[HTTP 400]
+--- REQ {"preset":"custom","custom":{"cloudines":0.5}}
+{"detail":"weather.custom 含未知字段：cloudines；可用字段：cloudiness、dust_storm、fog_density、fog_distance、fog_falloff、mie_scattering_scale、precipitation、precipitation_deposits、rayleigh_scattering_scale、scattering_intensity、sun_altitude_angle、sun_azimuth_angle、wetness、wind_intensity"}
+[HTTP 400]
+--- REQ {"preset":"custom","custom":{"cloudiness":"abc"}}
+{"detail":"weather.custom.cloudiness 必须是数字，收到 'abc'"}
+[HTTP 400]
+--- REQ {"preset":"custom","custom":{"sun_altitude_angle":-500}}
+{"detail":"weather.custom.sun_altitude_angle 应在 -90–90 之间，收到 -500"}
+[HTTP 400]
+--- REQ {"preset":"custom","custom":{"cloudiness":50,"fog_density":null}}
+{"detail":"weather.custom.fog_density 必须是数字，收到 None"}
+[HTTP 400]
+--- REQ {"preset":"custom","custom":{"cloudiness":true}}
+{"id":"20261130-065322-578fd4","state":"created","error":null,"map":"Town03","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-065322-578fd4","stop_reason":null,"max_duration_s":120.0,"arrival_stop_s":3.0,"arrived":false}
+[HTTP 200]
+--- REQ {"preset":"NeitherPreset"}
+{"detail":"未知天气预设 NeitherPreset"}
+[HTTP 400]
+--- REQ {"preset":"custom","custom":{"cloudiness":1e999}}
+{"detail":"weather.custom.cloudiness 必须是有限数值，收到 inf"}
+[HTTP 400]

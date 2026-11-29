@@ -1,0 +1,22 @@
+--- POST http://127.0.0.1:8765/sessions/preview_map
+    BODY {"schema_version":1,"map":"Town10HD","weather":{"preset":"custom","custom":{"cloudiness":500}}}
+{"id":"20261130-065359-ff3308","state":"preview_loading","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-065359-ff3308","stop_reason":null,"max_duration_s":120.0,"arrival_stop_s":3.0,"arrived":false}
+[HTTP 200]
+--- current session after invalid entry:
+{"id":"20261130-065359-ff3308","state":"preview_loading","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":24,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-065359-ff3308","stop_reason":null,"max_duration_s":120.0,"arrival_stop_s":3.0,"arrived":false}
+--- POST http://127.0.0.1:8765/sessions/20261130-065119-988d64/weather
+    BODY {"preset":"custom","custom":"abc"}
+{"detail":"weather.custom 必须是对象（键为天气字段名），收到 str"}
+[HTTP 400]
+--- POST http://127.0.0.1:8765/sessions/20261130-065119-988d64/weather
+    BODY {"preset":"custom","custom":{"cloudiness":[1,2]}}
+{"detail":"weather.custom.cloudiness 必须是数字，收到 [1, 2]"}
+[HTTP 400]
+--- POST http://127.0.0.1:8765/sessions/20261130-065119-988d64/weather
+    BODY {"preset":123}
+{"detail":"weather.preset 必须是字符串，收到 123"}
+[HTTP 400]
+--- POST http://127.0.0.1:8765/sessions/preview_map
+    BODY {"schema_version":1,"map":"Town10HD","ego":{"blueprint":"vehicle.tesla.model3","spawn":{"mode":"route_start"}},"route":{"source":"preset","preset_id":"loop"},"weather":{"preset":"custom"},"traffic":{"preset":"light","autopilot":true,"seed":20261126},"algorithm":{"id":"carla.behavior","params":{}},"run":{"sync_mode":true,"fixed_delta_seconds":0.05,"record":true,"max_duration_s":300}}
+{"id":"20261130-065400-673ac3","state":"preview_loading","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-065400-673ac3","stop_reason":null,"max_duration_s":300.0,"arrival_stop_s":3.0,"arrived":false}
+[HTTP 200]

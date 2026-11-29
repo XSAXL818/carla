@@ -1,0 +1,8 @@
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+map: Carla/Maps/Town03_Opt
+preset loop      waypoints=18 unresolved=18
+preset arterial  waypoints=20 unresolved=18
+preset cross     waypoints=48 unresolved=22
+preset turns     waypoints=48 unresolved=16

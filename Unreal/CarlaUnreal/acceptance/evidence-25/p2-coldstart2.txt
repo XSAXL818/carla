@@ -1,0 +1,8 @@
+=== cold-start-2 teardown 2026-11-30T07:01:19.3306170+08:00
+after kill: UnrealEditor procs = 0
+listening 2000/2001/2002/8765 = 0
+backend pid=13328 started 2026-11-30T07:01:26.2284094+08:00
+8765 listening: True
+editor pid=21356 started 2026-11-30T07:01:29.9536223+08:00
+2000 listening after 18s = True
+health.carla.connected=True at 2026-11-30T07:01:55.3812136+08:00

@@ -1,0 +1,14 @@
+=== cold-start-3 log scan before shutdown (2026-11-30T07:17:01.7878413+08:00) ===
+backend3.out.log: substep-matches=0 size=26495
+backend3.err.log: substep-matches=0 size=802
+editor3-accept25.log: substep-matches=0 size=353451
+=== shutdown ===
+before: procs=21768 listeners=2000,2001,2002,8765
+after: UnrealEditor procs=0
+after: UnrealEditor-Cmd/UnrealEditor* any=0
+after: listeners=0
+after: python run.py procs=2
+=== git status (tracked files must be untouched) ===
+porcelain lines: 1
+?? Unreal/CarlaUnreal/acceptance/evidence-25/
+tracked modifications: 0

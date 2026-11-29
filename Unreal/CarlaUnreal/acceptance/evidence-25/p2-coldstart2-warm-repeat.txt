@@ -1,0 +1,10 @@
+=== warm repeat of the SAME config (Town03/turns) 2026-11-30T07:03:18.1221435+08:00
+<200 preview_loading body>
+[HTTP 200 total 0.020454s]
+session=20261130-070318-4047c7
+state=preview error=
+plan: {"points":868,"length_m":1987.1,"preset_waypoints":48,"unresolved_waypoints":14,"hops":30,"walked":16,"traced":14,"failed":17}
+[0] map_ready: 地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 34/48 可解析，拓扑 503
+[0] route_plan: 路线计划：30 段（沿车道 16，跨路 14，失败 17），868 点，1987.1 m，预设航点 48 个
+[0] traffic_spawn: 背景车：请求 4，生成 4，候选点 265，蓝图 18，间距跳过 1，失败 0
+[0.03] ego_spawn: 主车出生：road 76 lane -1 （plan_start）yaw -0.8（计划首段 -0.8，偏差 +0.0°），距计划起点 0.01 m
