@@ -77,13 +77,16 @@ def root():
 
 @app.get("/health")
 def health(force: bool = Query(False, description="re-probe CARLA instead of using the cache")):
+    carla_status = carla_bridge.status(force=force)
     return {
         "backend": {"ok": True, "host": paths.API_HOST, "port": paths.API_PORT},
-        "carla": carla_bridge.status(force=force),
-        # `carla.connected` alone cannot see a wedged long-lived client (D1);
-        # this reports whether *recent* calls are succeeding and when the last
-        # success/timeout was, so a stalled backend is visible instead of green.
-        "carla_rpc": carla_bridge.rpc_health(),
+        "carla": carla_status,
+        # `carla.connected` alone cannot see a wedged long-lived client (D1), and
+        # the RPC counters alone cannot see the tick thread itself stopping (D3,
+        # a suspended editor: no call completes, so nothing increments). This
+        # reports recent-call outcomes *and* the age of the last tick of the
+        # session that is supposed to be ticking, so a hang is not green.
+        "carla_rpc": carla_bridge.rpc_health(connected=carla_status.get("connected")),
         "maps_dir": str(paths.MAPS_DIR),
         "routes_dir": str(paths.ROUTES_DIR),
     }

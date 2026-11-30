@@ -272,3 +272,32 @@ CarlaUE5/
 **拆分前必须先解决**：
 - 后端依赖 UE 的 `PythonAPI/carla`（为了 `agents.navigation`），拆出后需要独立提供
 - 发行版 Python 解释器方案（捆绑 python-embed / 要求用户安装 / PyInstaller 单文件）
+
+---
+
+## `World::ApplySettings: After 30 attemps`
+
+**状态**：已查明，**不影响功能**，暂不修（修需改 LibCarla，要重编）。
+
+**触发条件**：请求的 `fixed_delta_seconds` 慢于 2.5 Hz（即 delta > 0.4 s）。10/5/3 Hz 不触发，2/1/0.5 Hz 各触发 1 条。
+
+**根因**：引擎每帧报出的 `Timestamp.delta_seconds` 被夹在 0.4 s（2.5 fps 上限，具体代码位置 unverified，`Plugins/Carla/Source/**` 里 grep 不到 0.4 常量），而 `LibCarla/source/carla/client/World.cpp:73-74` 的判据是**绝对相等**（`error < FLT_EPSILON` ≈ 1.19e-7），且 `tics_correct` 要求连续 2 帧命中。1 Hz 的请求值永远不会等于夹后的 0.4，于是重试满 30 帧后报 warning。
+
+**设置其实生效了**（实测 1 Hz）：
+
+| 判据 | 值 |
+|---|---|
+| `get_settings().synchronous_mode` | `True` |
+| `get_settings().fixed_delta_seconds` | `1.0` |
+| 引擎 `elapsed_seconds` 推进 | 4 帧 4.0 s → **1.0 s/帧** |
+| 面板 `sim_time` / wall | `0.996` |
+| 每帧报出的 `Timestamp.delta_seconds` | 0.4（被夹） |
+
+**代价**：`/start` 白等 30 帧（1 Hz 实测 15.77 s、2 Hz 24.78 s，正常 3 Hz 只要 3.98 s）+ 一条刺眼的 WARNING。
+
+**修法（三选一）**：
+1. 上游：`LibCarla/source/carla/client/World.cpp:73-74` 改相对容差，或先 `GetSettings()` 回读确认 `fixed_delta_seconds == requested` 就直接返回（因为设置确实生效）。需重编 LibCarla + Python 包。
+2. 后端收口：把 `run.fixed_delta_seconds` 下限补成 0.4 s（拒绝或夹取低于 2.5 Hz 的请求）。最省事、不碰上游，但用户就不能设 1 Hz 慢放了。
+3. 只在文档/校验层说明引擎报值被夹，不改行为。
+
+**建议**：暂不修。用户只要求 Town10 功能完备，而设置本身正确；如果以后有人真要 1 Hz 慢放，选 1。

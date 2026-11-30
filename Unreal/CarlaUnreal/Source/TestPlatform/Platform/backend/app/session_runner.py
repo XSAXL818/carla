@@ -2117,6 +2117,9 @@ class Session:
                                         "detail": str(exc)})
 
             self.state = "running"
+            # Arm the /health stall clock now, not at the next tick: the tick that
+            # hangs is often this first one.
+            carla_bridge.note_state(self.id, self.state, self._tick_period())
             self.started_at = time.time()
             self._running_metrics = True
         except Exception as exc:  # noqa: BLE001
@@ -2369,6 +2372,9 @@ class Session:
         Idempotent: a second call sees None everywhere.
         """
         self._closing = True
+        # This session no longer expects ticks, whatever state it ends in (also
+        # covers error/destroyed paths that never reach _teardown's "stopped").
+        carla_bridge.clear_tick_watch(self.id)
         self._stop_tick_thread()
         self._release_traffic_manager()
         self.agent = None
@@ -2521,6 +2527,10 @@ class Session:
                     carla_bridge.record_rpc(False, tick_exc)
                     raise
                 carla_bridge.record_rpc(True)
+                # ...and stamp the tick itself: the counters above are fed by this
+                # thread, so they cannot show this thread wedged inside tick().
+                # Stamping here is what lets /health tell "hung" from "idle" (D3).
+                carla_bridge.note_tick(self.id, self.state, self._tick_period())
                 self.tick += 1
                 # Never `+= None`: a lost synchronous mode must degrade the run,
                 # not end it (see _tick_delta).
@@ -2624,6 +2634,17 @@ class Session:
             sleep_for = budget - elapsed
             if sleep_for > 0:
                 self._stop_evt.wait(sleep_for)
+        # The loop is gone: no thread is expected to tick any more, so /health
+        # must go back to "idle" instead of freezing on the last tick's age.
+        carla_bridge.clear_tick_watch(self.id)
+
+    def _tick_period(self) -> float | None:
+        """Expected seconds between ticks, for the /health stall threshold."""
+        try:
+            hz = float(self._target_hz)
+        except (TypeError, ValueError):
+            return None
+        return (1.0 / hz) if hz > 0 else None
 
     def _remaining_plan_points(self) -> int | None:
         """How many plan points the agent still has queued, or None if unknown."""
