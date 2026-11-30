@@ -148,6 +148,74 @@ def reset() -> None:
         _status_at = 0.0
         _client = None
 
+
+# --------------------------------------------------------------------------- #
+# recent-CARLA-call health (D1)
+#
+# `carla.connected` only proves a handshake answers right now: it stays true on a
+# long-lived backend whose client has wedged, which is exactly the symptom that
+# fooled the acceptance (backend 30 s timeouts, health still "connected"). The
+# session runtime routes every blocking call it makes through record_rpc(), so
+# /health can also report whether recent calls are succeeding and when the last
+# success / timeout happened. A normal tick resets the streak; a stall grows it.
+# --------------------------------------------------------------------------- #
+_rpc_lock = threading.Lock()
+_rpc_state: dict = {
+    "consecutive_timeouts": 0,
+    "total_calls": 0,
+    "total_timeouts": 0,
+    "last_success_at": None,
+    "last_timeout_at": None,
+    "last_error": None,
+}
+
+
+def _looks_like_timeout(exc) -> bool:
+    text = str(exc).lower()
+    return ("time-out" in text or "timeout" in text or "timed out" in text
+            or type(exc).__name__ in ("TimeoutException", "TimeoutError"))
+
+
+def record_rpc(success: bool, error=None) -> None:
+    """Record the outcome of one blocking CARLA call (thread-safe)."""
+    now = time.time()
+    with _rpc_lock:
+        _rpc_state["total_calls"] += 1
+        if success:
+            _rpc_state["consecutive_timeouts"] = 0
+            _rpc_state["last_success_at"] = now
+            return
+        _rpc_state["last_error"] = str(error)[:300] if error is not None else None
+        if error is None or _looks_like_timeout(error):
+            _rpc_state["consecutive_timeouts"] += 1
+            _rpc_state["total_timeouts"] += 1
+            _rpc_state["last_timeout_at"] = now
+
+
+def rpc_health() -> dict:
+    """Recent-CARLA-call health for /health, independent of `connected`."""
+    now = time.time()
+    with _rpc_lock:
+        state = dict(_rpc_state)
+
+    def age(ts):
+        return None if ts is None else round(now - ts, 2)
+
+    return {
+        # Any timeout since the last successful call is unhealthy; a normal tick
+        # resets the streak to 0, so a healthy run never trips this. The raw
+        # counters are exposed too, so a reader can pick its own threshold.
+        "healthy": state["consecutive_timeouts"] == 0,
+        "consecutive_timeouts": state["consecutive_timeouts"],
+        "total_timeouts": state["total_timeouts"],
+        "total_calls": state["total_calls"],
+        "seconds_since_last_success": age(state["last_success_at"]),
+        "seconds_since_last_timeout": age(state["last_timeout_at"]),
+        "last_success_at": state["last_success_at"],
+        "last_timeout_at": state["last_timeout_at"],
+        "last_error": state["last_error"],
+    }
+
 def reset_settings() -> bool:
     """Force the simulator back into asynchronous mode.
 

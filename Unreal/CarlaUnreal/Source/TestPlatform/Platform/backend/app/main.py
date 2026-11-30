@@ -80,6 +80,10 @@ def health(force: bool = Query(False, description="re-probe CARLA instead of usi
     return {
         "backend": {"ok": True, "host": paths.API_HOST, "port": paths.API_PORT},
         "carla": carla_bridge.status(force=force),
+        # `carla.connected` alone cannot see a wedged long-lived client (D1);
+        # this reports whether *recent* calls are succeeding and when the last
+        # success/timeout was, so a stalled backend is visible instead of green.
+        "carla_rpc": carla_bridge.rpc_health(),
         "maps_dir": str(paths.MAPS_DIR),
         "routes_dir": str(paths.ROUTES_DIR),
     }

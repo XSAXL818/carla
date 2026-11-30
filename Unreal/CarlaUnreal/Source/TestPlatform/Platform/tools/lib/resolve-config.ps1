@@ -762,6 +762,25 @@ function Get-EntryMaps {
     return $maps
 }
 
+function Get-MapComparisonKey {
+    <#
+    .SYNOPSIS
+        A map short name reduced to what entry-map comparison treats as equal.
+    .DESCRIPTION
+        The engine's panel gate (FTestPlatformModule::IsEntryMap) is decided from
+        the world that actually loaded, not from the -Map string: a -Map UE cannot
+        resolve is reverted to the Default URL, which is the entry level
+        (GameDefaultMap), so the panel still comes up. The all-lowercase,
+        separator-dropped spelling "ltestplatformentry" is the concrete case -- the
+        launcher classified it "not an entry map" while the engine showed the
+        panel. Folding case and separators here makes the two verdicts agree.
+    #>
+    param([string]$Value)
+    $short = Get-MapShortName $Value
+    if ($short -eq '') { return '' }
+    return ($short -replace '[_\- ]', '').ToLowerInvariant()
+}
+
 function Resolve-EntryMapPackage {
     <#
     .SYNOPSIS
@@ -787,6 +806,13 @@ function Resolve-EntryMapPackage {
             return $candidate
         }
         if ([string]::Equals((Get-MapShortName $candidate), $short, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $candidate
+        }
+        # Same short name once case and separators are folded: "ltestplatformentry"
+        # == "L_TestPlatformEntry". This is the spelling the engine still lands on
+        # (via Default URL fallback), so the classifier must agree.
+        $candidateKey = Get-MapComparisonKey $candidate
+        if ($candidateKey -ne '' -and $candidateKey -eq (Get-MapComparisonKey $package)) {
             return $candidate
         }
         # A -Map value may already carry extra folders before the whitelisted
@@ -820,6 +846,10 @@ function Test-EntryMapName {
         $candidate = ConvertTo-MapPackageName $entry
         if ($candidate -eq '') { continue }
         if ([string]::Equals($candidate, $resolved, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+        $candidateKey = Get-MapComparisonKey $candidate
+        if ($candidateKey -ne '' -and $candidateKey -eq (Get-MapComparisonKey $resolved)) {
             return $true
         }
     }

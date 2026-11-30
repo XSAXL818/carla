@@ -167,6 +167,16 @@ TURN_THRESHOLD_DEG = 35.0
 MAP_READY_TIMEOUT_S = 30.0
 MAP_READY_POLL_S = 0.2
 
+# start() briefly runs the world asynchronously so the spawn requests it issues
+# (walkers, recorder) complete on a server tick, then re-applies synchronous
+# mode at the run's rate (see start()). The tick loop runs throughout, so it can
+# observe the intermediate asynchronous state and would report a "lost sync" that
+# was really our own settings swap. A loss is only real if the simulator stays
+# out of sync past this window; within it the observation is treated as the
+# transient swap and not reported. (The first /start status sample used to be a
+# false sync_lost=true from exactly this race.)
+SYNC_CONFIRM_GRACE_S = 0.75
+
 # CARLA's synchronous mode requires
 #   fixed_delta_seconds <= max_substep_delta_time * max_substeps
 # or the engine logs "fixed_delta_seconds is greater than max_substep_delta_time
@@ -206,6 +216,35 @@ def _carla():
     import carla  # noqa: PLC0415  (lazy on purpose)
 
     return carla
+
+
+# One CARLA client for the whole backend process, borrowed by every session.
+#
+# D1's leak was that a destroyed session kept its own ``carla.Client`` (and thus
+# its Episode -> snapshot-stream thread -> LightManager) alive forever in
+# SessionManager's records. The direct fix -- a fresh client per session, dropped
+# on destroy -- removes that leak but destabilises LibCarla: after ~17
+# create/preview/start/stop/destroy cycles the next ``load_world()`` segfaults the
+# backend process (reproduced twice on a clean simulator: connection reset at ~18 s
+# into the load, no Python traceback, no WER dump, simulator stays up). So instead
+# the "refcount client" way: a single shared client, created once and reused, so
+# there is no per-session client to leak AND no destroy-then-load_world churn. A
+# session only borrows it (``self.client = _acquire_client()``) and drops its
+# reference on release; the singleton lives for the process. All sessions share the
+# one server episode anyway, so this is the natural ownership.
+_shared_client = None
+_shared_client_lock = threading.Lock()
+
+
+def _acquire_client():
+    """Return the process-wide shared ``carla.Client``, creating it once."""
+    global _shared_client
+    with _shared_client_lock:
+        if _shared_client is None:
+            client = _carla().Client(paths.CARLA_HOST, paths.CARLA_PORT)
+            client.set_timeout(30.0)
+            _shared_client = client
+        return _shared_client
 
 
 def _positive_float(value: Any) -> float | None:
@@ -613,6 +652,11 @@ class Session:
         self.map = None
         self.ego = None
         self.agent = None
+        # The process-global TrafficManager proxy this session obtained at /start
+        # (client.get_trafficmanager()). Kept so destroy() can shut it down: the
+        # TM is a process-wide singleton keyed by port and is otherwise never
+        # released, which is one half of the long-lived-backend wedge (D1).
+        self.traffic_manager = None
         self.traffic: list[Any] = []
         self.walkers: list[Any] = []
         self.spectator = None
@@ -688,6 +732,15 @@ class Session:
         self.sync_lost_at: float | None = None
         self.sync_reasserts = 0
         self._last_reassert_at = 0.0
+        # Settings-swap window (see SYNC_CONFIRM_GRACE_S). ``_reconfiguring`` is
+        # true for the whole of start()'s async-then-sync swap; ``_settings_changed_at``
+        # is the last time any apply_settings ran, and covers the one-tick race at
+        # the window's edge.
+        self._reconfiguring = False
+        self._settings_changed_at = 0.0
+        # Set while destroy() is releasing resources, so a tick/preview worker that
+        # is still finishing does not clobber the terminal state with "error".
+        self._closing = False
 
     # ------------------------------------------------------------------ #
     # config helpers
@@ -725,14 +778,18 @@ class Session:
     # CARLA plumbing
     # ------------------------------------------------------------------ #
     def _connect(self):
-        carla = _carla()
         if self.client is None:
-            self.client = carla.Client(paths.CARLA_HOST, paths.CARLA_PORT)
+            # Borrow the process-wide shared client (see _acquire_client): a
+            # per-session client that we destroy on release made the next
+            # load_world() crash the backend after ~17 cycles.
+            self.client = _acquire_client()
             self.client.set_timeout(30.0)
         if self.world is None:
             try:
                 self.world = self.client.get_world()
+                carla_bridge.record_rpc(True)
             except Exception as exc:  # noqa: BLE001
+                carla_bridge.record_rpc(False, exc)
                 raise SessionError(
                     f"连接 CARLA 失败（{paths.CARLA_HOST}:{paths.CARLA_PORT}）："
                     f"{exc or '请先启动 CarlaUnreal'}") from exc
@@ -782,6 +839,7 @@ class Session:
         self.world.apply_settings(settings)
         self._requested_delta = delta
         self._fixed_delta = delta
+        self._settings_changed_at = time.time()
 
     def _tick_delta(self) -> float:
         """Seconds this tick advanced; never ``None``.
@@ -811,6 +869,16 @@ class Session:
                     "detail": f"同步模式已恢复，固定步长 {delta:.4f} s",
                 })
             return delta
+
+        # Synchronous mode is gone *at this instant*, but it may be our own
+        # settings swap: start() runs the world asynchronously so pending spawns
+        # complete, then re-applies sync. Inside that window (or the one-tick tail
+        # right after it) this is not a real loss -- report nothing and keep
+        # stepping on the last known delta. A genuine loss persists past the grace
+        # and is recorded below.
+        if (self._reconfiguring
+                or (time.time() - self._settings_changed_at) < SYNC_CONFIRM_GRACE_S):
+            return self._fallback_delta()
 
         # Synchronous mode is gone: record it once, ask for it back, keep going.
         if not self.sync_lost:
@@ -862,6 +930,9 @@ class Session:
             settings.synchronous_mode = False
             settings.fixed_delta_seconds = 0.0
             self.world.apply_settings(settings)
+            # Intentional async window (spawns complete on a server tick); the
+            # tick loop must not read this as a lost sync (see _tick_delta).
+            self._settings_changed_at = time.time()
 
     def _resolve_weather(self, preset, custom):
         """Instance wrapper around the module-level, world-free validator."""
@@ -1658,7 +1729,9 @@ class Session:
         """Map our catalog id (Town03) onto what this simulator actually ships (Town03_Opt)."""
         try:
             available = [m.split("/")[-1] for m in self.client.get_available_maps()]
-        except Exception:  # noqa: BLE001
+            carla_bridge.record_rpc(True)
+        except Exception as exc:  # noqa: BLE001
+            carla_bridge.record_rpc(False, exc)
             return self.map_name
         wanted = map_key(self.map_name)
         for candidate in available:
@@ -1702,6 +1775,8 @@ class Session:
             return self.status()
         self.state = "preview_loading"
         self.error = None
+        self._closing = False
+        self._reconfiguring = False
         try:
             self.route_waypoints = self._resolve_route()
             self._connect()
@@ -1716,11 +1791,20 @@ class Session:
                 self.client.set_timeout(300.0)
                 try:
                     self.world = self.client.load_world(world_name)
+                    carla_bridge.record_rpc(True)
+                except Exception as exc:  # noqa: BLE001
+                    carla_bridge.record_rpc(False, exc)
+                    raise
                 finally:
                     self.client.set_timeout(30.0)
                 self.map = self.world.get_map()
             else:
-                self.world = self.client.get_world()
+                try:
+                    self.world = self.client.get_world()
+                    carla_bridge.record_rpc(True)
+                except Exception as exc:  # noqa: BLE001
+                    carla_bridge.record_rpc(False, exc)
+                    raise
                 self.map = self.world.get_map()
 
             # A GlobalRoutePlanner is built from one map's topology; a new world
@@ -1758,9 +1842,12 @@ class Session:
             self.state = "preview"
             self._start_loop()
         except Exception as exc:  # noqa: BLE001
-            self.state = "error"
-            self.error = str(exc)
-            self.last_error = traceback.format_exc()
+            # A destroy() that raced this load has already chosen the terminal
+            # state and dropped the client; do not turn that into "error".
+            if not self._closing:
+                self.state = "error"
+                self.error = str(exc)
+                self.last_error = traceback.format_exc()
             raise SessionError(str(exc)) from exc
         return self.status()
 
@@ -1951,6 +2038,10 @@ class Session:
             self.preview()
         if self.state != "preview":
             raise SessionError(f"当前状态 {self.state} 无法启动，请先进入预览")
+        self._closing = False
+        # The async->sync swap below is our own doing; keep the tick loop from
+        # reporting it as a lost sync (see _tick_delta / SYNC_CONFIRM_GRACE_S).
+        self._reconfiguring = True
         try:
             run = self.config.get("run", {})
             hz = 1.0 / max(0.01, float(run.get("fixed_delta_seconds", 0.05)))
@@ -1980,6 +2071,12 @@ class Session:
             self.error = f"启动失败：{exc}"
             self.last_error = traceback.format_exc()
             raise SessionError(self.error) from exc
+        finally:
+            # Settings are now applied (or the start failed): close the swap
+            # window and start the grace clock so the tick loop stops treating
+            # the intermediate async state as a loss.
+            self._reconfiguring = False
+            self._settings_changed_at = time.time()
         return self.status()
 
     def _activate_traffic(self) -> None:
@@ -2004,6 +2101,10 @@ class Session:
         detail = f"交通管理器：{len(self.traffic)} 辆车已交给 TM 自动驾驶"
         try:
             tm = self.client.get_trafficmanager()
+            # Remember it so destroy() can shut it down. The TM is a process-wide
+            # singleton (keyed by port); if we leave it running it keeps its
+            # snapshot subscription and bound episode alive across sessions (D1).
+            self.traffic_manager = tm
             tm.set_synchronous_mode(True)  # the world runs synchronous
             detail += "，TM 同步模式开启"
             try:
@@ -2149,14 +2250,95 @@ class Session:
             raise SessionError(f"BasicAgent 不可用：{exc}") from exc
         return self._instantiate_agent(BasicAgent, "carla.basic(回退)", params)
 
+    def _stop_tick_thread(self, timeout: float = 5.0) -> bool:
+        """Signal and join the tick thread. True once it is gone.
+
+        A ``world.tick()`` that is itself wedged can hold the thread for the
+        client timeout; we do not block the caller that long. The loop checks
+        ``_stop_evt`` at the top of each iteration and exits as soon as its
+        in-flight call returns, so a false return is "still finishing", not
+        "leaked forever".
+        """
+        self._stop_evt.set()
+        thread = self._thread
+        if thread is None:
+            return True
+        if thread is threading.current_thread():
+            return False
+        thread.join(timeout=timeout)
+        if thread.is_alive():
+            return False
+        self._thread = None
+        return True
+
+    def _release_traffic_manager(self) -> None:
+        """Detach this session's TrafficManager proxy WITHOUT shutting it down.
+
+        ``client.get_trafficmanager()`` returns a process-global singleton keyed by
+        port (``TrafficManager::_tm_map``), shared by every session in this backend
+        and stepped from inside ``world.tick()``. Calling ``shut_down()`` on it per
+        session destroys that shared instance; the next ``load_world()`` then has to
+        recreate it in the middle of an episode reset, and the LibCarla client dies
+        on the spot (reproduced twice on a clean server: 17 create/preview/start/
+        stop/destroy cycles, then ``load_world(Town05)`` -> the backend process
+        vanishes at ~18 s into the load, no Python traceback, no WER dump, while the
+        simulator stays up). Dropping only our proxy ref avoids that: the singleton
+        is *bounded* -- one per port, reused across sessions and maps -- so it is not
+        the unbounded per-session leak that wedged the backend. With this, 34 cycles
+        including a map switch keep the process's thread count flat (~53).
+        """
+        self.traffic_manager = None
+
+    def _release_carla(self) -> None:
+        """Drop every CARLA reference this session holds.
+
+        This is the core of the D1 fix. A destroyed session used to keep its
+        ``carla.Client`` -- and through it the Episode, its snapshot-stream thread,
+        its LightManager and the world/map/agent -- alive in SessionManager's
+        records forever. Every preview/start/destroy cycle therefore leaked a live
+        snapshot-stream thread (whose light-update RPC times out with "failed to
+        update the lights for the new snapshot"), until new calls overran the
+        30 s client timeout while a fresh process still answered in <1 s.
+
+        The client is now the one shared, process-wide instance (see
+        _acquire_client); dropping ``self.client`` here only surrenders this
+        session's borrow, it does not destroy it. What must go per session are the
+        episode-bound handles this session owns, so a destroyed session in
+        SessionManager's records holds nothing live.
+
+        Order matters:
+          1. stop the tick thread (the only thread that steps our world/TM);
+          2. detach the TrafficManager proxy (see _release_traffic_manager; the
+             shared singleton is left running -- shutting it down per session
+             segfaults the next load_world);
+          3. drop world/map/agent/planner/actor refs;
+          4. surrender the borrowed client reference last.
+        Idempotent: a second call sees None everywhere.
+        """
+        self._closing = True
+        self._stop_tick_thread()
+        self._release_traffic_manager()
+        self.agent = None
+        self._grp = None
+        self._plan = []
+        self._route_points = []
+        self._route_color = None
+        self._destination = None
+        self._spawn_request_location = None
+        self.map = None
+        self.ego = None
+        self.traffic = []
+        self.walkers = []
+        self.world = None
+        # Surrender this session's borrow; the shared client (and the episode it
+        # currently holds) lives on for the next session.
+        self.client = None
+
     def stop(self) -> dict:
         if self.state in ("stopped", "finished"):
             return self.status()
         self.state = "stopping"
-        self._stop_evt.set()
-        if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(timeout=5.0)
-            self._thread = None
+        self._stop_tick_thread()
         # A stop that races an automatic ending (arrival / max duration) is not an
         # error: whichever teardown runs first wins and the other is a no-op.
         self._teardown("manual")
@@ -2188,6 +2370,7 @@ class Session:
                 settings.synchronous_mode = False
                 settings.fixed_delta_seconds = 0.0
                 self.world.apply_settings(settings)
+                self._settings_changed_at = time.time()
         except Exception:  # noqa: BLE001
             pass
         self._cleanup_actors()
@@ -2195,6 +2378,9 @@ class Session:
         self.stop_reason = reason
         self.state = "stopped"
         self._export()
+        # Release the client/world/TM so a finished run holds no live CARLA
+        # resources. Done after _export so the summary is written first.
+        self._release_carla()
 
     def _request_auto_stop(self, reason: str, detail: str) -> None:
         """End the run by itself, off the tick thread.
@@ -2218,11 +2404,7 @@ class Session:
             # Report `stopping` *before* waiting for the loop: the panel's 0.2 s
             # poll must never see a "running" session whose clock has stopped.
             self.state = "stopping"
-            self._stop_evt.set()
-            thread = self._thread
-            if thread is not None and thread is not threading.current_thread():
-                thread.join(timeout=5.0)
-            self._thread = None
+            self._stop_tick_thread()
             self._teardown(reason)
 
         threading.Thread(target=worker, name=f"auto-stop-{self.id}", daemon=True).start()
@@ -2230,20 +2412,14 @@ class Session:
     def destroy(self) -> dict:
         if self.state == "running":
             self.stop()
-        if self.state == "stopping":
+        elif self.state == "stopping":
             # An automatic ending is already in flight (arrival / max duration).
             # Let it finish rather than tearing the world down under it; the
             # teardown is idempotent, so a second call here is harmless.
-            self._stop_evt.set()
-            if self._thread is not None and self._thread is not threading.current_thread():
-                self._thread.join(timeout=5.0)
-                self._thread = None
+            self._stop_tick_thread()
             self._teardown("destroyed")
-        if self.state == "preview":
-            self._stop_evt.set()
-            if self._thread is not None:
-                self._thread.join(timeout=5.0)
-                self._thread = None
+        elif self.state == "preview":
+            self._stop_tick_thread()
             self._cleanup_actors()
             try:
                 if self.world is not None:
@@ -2251,9 +2427,24 @@ class Session:
                     settings.synchronous_mode = False
                     settings.fixed_delta_seconds = 0.0
                     self.world.apply_settings(settings)
+                    self._settings_changed_at = time.time()
             except Exception:  # noqa: BLE001
                 pass
+        # Always release CARLA resources, whatever terminal state we ended in
+        # (also covers created/finished/error and the preview branch above). This
+        # is what stops a destroyed session from keeping a client (and its
+        # Episode stream thread) and the TrafficManager alive. Idempotent.
+        self._release_carla()
+        if self.state not in ("stopped", "finished", "error"):
+            # A never-run or preview-only session that is explicitly destroyed is
+            # a finished record, not a zombie stuck in "created"/"preview_loading".
             self.state = "stopped"
+        if self.stopped_at is None:
+            self.stopped_at = time.time()
+        if self.stop_reason is None:
+            # Explicitly destroyed from created/preview/error: a finished record,
+            # not a run that ended by arrival/limit, and not a zombie.
+            self.stop_reason = "destroyed"
         return self.status()
 
     # ------------------------------------------------------------------ #
@@ -2269,7 +2460,14 @@ class Session:
         while not self._stop_evt.is_set():
             t0 = time.perf_counter()
             try:
-                self.world.tick()
+                # Feed the /health liveness/health counters: a normal tick is a
+                # successful CARLA call; a wedged one is a timeout we can show.
+                try:
+                    self.world.tick()
+                except Exception as tick_exc:  # noqa: BLE001
+                    carla_bridge.record_rpc(False, tick_exc)
+                    raise
+                carla_bridge.record_rpc(True)
                 self.tick += 1
                 # Never `+= None`: a lost synchronous mode must degrade the run,
                 # not end it (see _tick_delta).
@@ -2348,8 +2546,11 @@ class Session:
             except Exception as exc:  # noqa: BLE001
                 self.last_error = traceback.format_exc()
                 self.events.append({"t": self.sim_time, "kind": "tick_error", "detail": str(exc)})
-                self.state = "error"
-                self.error = f"tick 失败：{exc}"
+                # A destroy() that raced this iteration already chose the terminal
+                # state and dropped the world; do not turn that into "error".
+                if not self._closing:
+                    self.state = "error"
+                    self.error = f"tick 失败：{exc}"
                 break
 
             elapsed = time.perf_counter() - t0
@@ -2669,8 +2870,26 @@ class SessionManager:
 
     def create(self, config: dict) -> Session:
         # Validate before the session -- and its output dir -- exists, so a bad
-        # map or weather block is a clean 400 with no side effects.
+        # map or weather block is a clean 400 with no side effects. This runs
+        # before any previous session is retired, so an invalid request never
+        # costs the caller their current world.
         validate_new_session_config(config)
+        previous = self.current()
+        if previous is not None:
+            # POST /sessions used to leave the previous record -- and its live
+            # client/world/TrafficManager -- dangling while `current` moved on: a
+            # zombie only preview_map cleaned up. Retire it explicitly. A running
+            # one is stopped and its world resources released, so the old record
+            # reads `stopped` (kept as history) with nothing live behind it.
+            try:
+                previous.destroy()
+            except Exception:  # noqa: BLE001  (never block the new session on cleanup)
+                pass
+            # It ended because it was replaced, not because the operator stopped it
+            # or it reached its destination. Keep an arrival/limit reason if the
+            # run had already recorded one.
+            if previous.stop_reason in (None, "destroyed", "manual"):
+                previous.stop_reason = "superseded"
         session_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
         session = Session(session_id, config)
         with self._lock:
