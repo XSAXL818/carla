@@ -1,0 +1,13 @@
+== git HEAD ==
+4eb2a79fdff2d9b06187d94cb67a0c26efc29bba
+4eb2a79fd TestPlatform: weather writes validated before any session destruction or world apply
+ff49fb24d Docs: 验收 25（批次2 复验）FAIL 报告与证据链入库
+2eca423c2 Docs: 验收 24（批次2 后端正确性）FAIL 报告与证据链入库
+17e201f2d TestPlatform: 天气自定义参数改为写入时校验，补上值域与字段名检查
+== status ==
+?? Unreal/CarlaUnreal/acceptance/evidence-26/
+== show --stat ==
+4eb2a79fd TestPlatform: weather writes validated before any session destruction or world apply
+ .../Platform/backend/app/session_runner.py         | 209 +++++++++++++--------
+ .../Platform/backend/app/sessions_api.py           |   9 +
+ 2 files changed, 143 insertions(+), 75 deletions(-)

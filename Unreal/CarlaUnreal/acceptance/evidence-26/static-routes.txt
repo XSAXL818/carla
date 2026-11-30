@@ -1,0 +1,40 @@
+== route inventory (POST) ==
+sessions_api.py:31: @router.post("")
+sessions_api.py:45: @router.get("")
+sessions_api.py:51: @router.get("/current")
+sessions_api.py:60: @router.get("/{session_id}")
+sessions_api.py:68: @router.post("/preview_map")
+sessions_api.py:96: @router.post("/{session_id}/weather")
+sessions_api.py:107: @router.post("/{session_id}/route")
+sessions_api.py:119: @router.post("/{session_id}/algorithm")
+sessions_api.py:135: @router.post("/{session_id}/preview")
+sessions_api.py:144: @router.post("/{session_id}/start")
+sessions_api.py:152: @router.post("/{session_id}/stop")
+sessions_api.py:160: @router.post("/{session_id}/destroy")
+sessions_api.py:168: @router.get("/{session_id}/summary")
+sessions_api.py:180: @router.get("/{session_id}/metrics.csv")
+sessions_api.py:192: @router.get("/{session_id}/events.json")
+sessions_api.py:201: @router.get("/{session_id}/plan.json")
+sessions_api.py:217: @router.get("/{session_id}/rec.log")
+sessions_api.py:230: @router.get("/{session_id}/presets")
+== weather/session validation call sites ==
+session_runner.py:411: def _resolve_weather_params(preset, custom):
+session_runner.py:423: return _custom_weather_params(custom)
+session_runner.py:432: def _custom_weather_params(custom):
+session_runner.py:497: def validate_weather_config(weather_cfg) -> None:
+session_runner.py:511: _resolve_weather_params(preset, weather_cfg.get("custom"))
+session_runner.py:514: def validate_new_session_config(config: dict) -> None:
+session_runner.py:526: validate_weather_config(config.get("weather"))
+session_runner.py:799: return _resolve_weather_params(preset, custom)
+session_runner.py:801: def _apply_weather(self):
+session_runner.py:804: self.world.set_weather(
+session_runner.py:809: return _custom_weather_params(custom)
+session_runner.py:1668: self._apply_weather()
+session_runner.py:1840: def set_weather(self, preset: str, custom: dict | None = None) -> dict:
+session_runner.py:1846: ``_apply_weather`` and was skipped whenever ``self.world`` was None, so
+session_runner.py:1859: self._apply_weather()
+session_runner.py:2605: validate_new_session_config(config)
+sessions_api.py:38: session_runner.validate_new_session_config(cfg)
+sessions_api.py:82: session_runner.validate_new_session_config(cfg)
+sessions_api.py:97: def set_weather(session_id: str, body: dict = Body(default={})):
+sessions_api.py:102: return session.set_weather(preset, body.get("custom"))

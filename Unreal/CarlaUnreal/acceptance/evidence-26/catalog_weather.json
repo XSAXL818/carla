@@ -1,0 +1,136 @@
+{
+ "presets": [
+  {
+   "id": "ClearNoon",
+   "name": "晴 · 正午",
+   "desc": "基线光照，阴影清晰",
+   "css": "none"
+  },
+  {
+   "id": "CloudyNoon",
+   "name": "多云 · 正午",
+   "desc": "无直射阴影，感知稳定",
+   "css": "brightness(.92) saturate(.85)"
+  },
+  {
+   "id": "WetNoon",
+   "name": "湿路面 · 正午",
+   "desc": "低附着，制动距离变长",
+   "css": "brightness(.9) saturate(.8) contrast(1.05)"
+  },
+  {
+   "id": "HardRainNoon",
+   "name": "暴雨 · 正午",
+   "desc": "能见度与反光干扰",
+   "css": "brightness(.78) saturate(.7) contrast(1.1)"
+  },
+  {
+   "id": "ClearSunset",
+   "name": "晴 · 黄昏",
+   "desc": "低太阳角，长阴影",
+   "css": "sepia(.35) brightness(.85) saturate(1.15)"
+  },
+  {
+   "id": "MidRainyNight",
+   "name": "夜 · 中雨",
+   "desc": "光照极限场景",
+   "css": "invert(.06) brightness(.45) saturate(.6) hue-rotate(180deg)"
+  }
+ ],
+ "custom": {
+  "id": "custom",
+  "name": "自定义",
+  "params": [
+   {
+    "key": "sun_altitude_angle",
+    "label": "太阳高度角",
+    "type": "number",
+    "min": -90,
+    "max": 90,
+    "step": 1,
+    "unit": "°",
+    "default": 45
+   },
+   {
+    "key": "sun_azimuth_angle",
+    "label": "太阳方位角",
+    "type": "number",
+    "min": -180,
+    "max": 180,
+    "step": 1,
+    "unit": "°",
+    "default": 0
+   },
+   {
+    "key": "cloudiness",
+    "label": "云量",
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "unit": "%",
+    "default": 10
+   },
+   {
+    "key": "precipitation",
+    "label": "降水",
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "unit": "%",
+    "default": 0
+   },
+   {
+    "key": "precipitation_deposits",
+    "label": "路面积水",
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "unit": "%",
+    "default": 0
+   },
+   {
+    "key": "wetness",
+    "label": "湿滑",
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "unit": "%",
+    "default": 0
+   },
+   {
+    "key": "fog_density",
+    "label": "雾浓度",
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "unit": "%",
+    "default": 0
+   },
+   {
+    "key": "wind_intensity",
+    "label": "风速",
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "unit": "%",
+    "default": 10
+   },
+   {
+    "key": "dust_storm",
+    "label": "沙尘",
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "unit": "%",
+    "default": 0
+   }
+  ]
+ }
+}

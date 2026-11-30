@@ -1,0 +1,93 @@
+{
+ "map": "Carla/Maps/Town10HD_Opt",
+ "frame": 14787,
+ "elapsed_s": 381.6614314671606,
+ "tick_error": null,
+ "vehicles": [
+  {
+   "id": 52,
+   "type": "vehicle.tesla.model3",
+   "role": "autopilot",
+   "loc": [
+    -73.18,
+    22.488,
+    0.019
+   ]
+  },
+  {
+   "id": 53,
+   "type": "vehicle.ambulance.ford",
+   "role": "autopilot",
+   "loc": [
+    -81.691,
+    -67.843,
+    -0.02
+   ]
+  },
+  {
+   "id": 54,
+   "type": "vehicle.ue4.audi.tt",
+   "role": "autopilot",
+   "loc": [
+    -113.038,
+    -7.096,
+    -0.061
+   ]
+  },
+  {
+   "id": 55,
+   "type": "vehicle.ue4.ford.mustang",
+   "role": "autopilot",
+   "loc": [
+    -48.667,
+    46.311,
+    0.048
+   ]
+  },
+  {
+   "id": 56,
+   "type": "vehicle.kia.niro",
+   "role": "autopilot",
+   "loc": [
+    -79.946,
+    -64.601,
+    0.026
+   ]
+  }
+ ],
+ "cameras": [],
+ "walkers": 1,
+ "spectator": {
+  "loc": [
+   -172.2,
+   183.86,
+   27.64
+  ],
+  "pitch": 0.0,
+  "yaw": -45.59
+ },
+ "weather": {
+  "cloudiness": 5.0,
+  "precipitation": 0.0,
+  "precipitation_deposits": 0.0,
+  "wind_intensity": 10.0,
+  "sun_azimuth_angle": -1.0,
+  "sun_altitude_angle": 45.0,
+  "fog_density": 2.0,
+  "fog_distance": 0.75,
+  "fog_falloff": 0.10000000149011612,
+  "wetness": 0.0,
+  "scattering_intensity": 1.0,
+  "mie_scattering_scale": 0.029999999329447746,
+  "rayleigh_scattering_scale": 0.03310000151395798,
+  "dust_storm": 0.0
+ },
+ "settings": {
+  "synchronous_mode": true,
+  "fixed_delta_seconds": 0.5,
+  "max_substeps": 16,
+  "max_substep_delta_time": 0.0328125,
+  "substepping": true,
+  "no_rendering_mode": false
+ }
+}

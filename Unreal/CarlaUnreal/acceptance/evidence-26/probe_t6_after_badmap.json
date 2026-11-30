@@ -1,0 +1,42 @@
+{
+ "map": "Carla/Maps/Town10HD_Opt",
+ "frame": 14811,
+ "elapsed_s": 383.3802718613297,
+ "tick_error": null,
+ "vehicles": [],
+ "cameras": [],
+ "walkers": 0,
+ "spectator": {
+  "loc": [
+   -2.29,
+   36.25,
+   676.18
+  ],
+  "pitch": -89.0,
+  "yaw": 0.0
+ },
+ "weather": {
+  "cloudiness": 5.0,
+  "precipitation": 0.0,
+  "precipitation_deposits": 0.0,
+  "wind_intensity": 10.0,
+  "sun_azimuth_angle": -1.0,
+  "sun_altitude_angle": 45.0,
+  "fog_density": 2.0,
+  "fog_distance": 0.75,
+  "fog_falloff": 0.10000000149011612,
+  "wetness": 0.0,
+  "scattering_intensity": 1.0,
+  "mie_scattering_scale": 0.029999999329447746,
+  "rayleigh_scattering_scale": 0.03310000151395798,
+  "dust_storm": 0.0
+ },
+ "settings": {
+  "synchronous_mode": false,
+  "fixed_delta_seconds": null,
+  "max_substeps": 16,
+  "max_substep_delta_time": 0.0328125,
+  "substepping": true,
+  "no_rendering_mode": false
+ }
+}
