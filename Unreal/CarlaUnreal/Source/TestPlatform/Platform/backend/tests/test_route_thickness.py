@@ -1,10 +1,17 @@
-"""Regression tests for the fixed-width route overlay.
+"""Regression tests for the screen-fixed-width route overlay.
 
-Before this change the overlay was sized per view: pixel-adaptive from the map
-overview (falling back to 8.5 m when the pose was unreadable) and a fixed world
-width in the chase view. The overview and follow cameras must now draw the same
-*world* width, so the width must not depend on camera pose, distance or view
-state. These tests pin that: every input yields ROUTE_WIDTH_M.
+The overlay used to be a fixed *world* width (0.35 m), which is sub-pixel from
+the map overview and a slab from the chase camera. It is now a constant number
+of *screen* pixels: thickness = ROUTE_LINE_PIXELS * distance / ROUTE_FOCAL_PX,
+so the projected width does not depend on how far the camera is. These tests pin
+the properties the calibration relies on:
+
+* same distance -> same thickness (whatever the segment orientation);
+* twice the distance -> twice the thickness (a screen-fixed width is linear in
+  distance);
+* an unreadable camera pose uses an explicit assumed view height, never the old
+  8.5 m constant;
+* the clamps keep the result finite and visible.
 
 Runs under stdlib unittest because pytest is not installed in this environment:
 
@@ -27,40 +34,129 @@ class RouteThicknessTest(unittest.TestCase):
         # session, a world or CARLA.
         self.session = Session.__new__(Session)
 
-    def _assert_fixed(self, *args, **kwargs):
-        self.assertEqual(self.session._route_thickness(*args, **kwargs),
-                         session_runner.ROUTE_WIDTH_M)
-
-    def test_camera_none(self):
-        self._assert_fixed(None, _Vec(0, 0, 0), _Vec(10, 0, 0))
-
-    def test_near_segment_10m(self):
+    # -- distance -> world thickness ---------------------------------------
+    def test_same_distance_same_thickness(self):
+        # Two segments at the same distance, different orientations.
         camera = _Vec(0, 0, 0)
-        self._assert_fixed(camera, _Vec(5, 0, 0), _Vec(10, 0, 0))
+        a = self.session._route_thickness(
+            camera, _Vec(-100, 0, 0), _Vec(100, 0, 0), follow=False)
+        b = self.session._route_thickness(
+            camera, _Vec(0, -100, 0), _Vec(0, 100, 0), follow=False)
+        self.assertAlmostEqual(a, b, places=9)
 
-    def test_far_segment_600m(self):
-        camera = _Vec(0, 0, 600)
-        self._assert_fixed(camera, _Vec(300, 0, 0), _Vec(600, 0, 0))
+    def test_distance_doubles_thickness_doubles(self):
+        camera = _Vec(0, 0, 0)
+        near = self.session._route_thickness(
+            camera, _Vec(100, 0, 0), _Vec(100, 0, 0), follow=False)
+        far = self.session._route_thickness(
+            camera, _Vec(200, 0, 0), _Vec(200, 0, 0), follow=False)
+        # Neither is clamped at 100/200 m (1.6 m / 3.2 m).
+        self.assertAlmostEqual(far / near, 2.0, places=9)
 
-    def test_follow_true(self):
-        self._assert_fixed(_Vec(0, 0, 20), _Vec(0, 0, 0), _Vec(10, 0, 0),
-                           follow=True)
+    def test_matches_the_pixel_formula_per_view(self):
+        camera = _Vec(0, 0, 0)
+        seg = 250.0
+        begin = end = _Vec(seg, 0, 0)
+        for follow, px in ((True, session_runner.ROUTE_LINE_PIXELS),
+                           (False, session_runner.ROUTE_OVERVIEW_LINE_PIXELS)):
+            got = self.session._route_thickness(camera, begin, end, follow=follow)
+            want = px * seg / session_runner.ROUTE_FOCAL_PX
+            self.assertAlmostEqual(got, want, places=9)
 
-    def test_follow_false(self):
-        self._assert_fixed(_Vec(0, 0, 600), _Vec(0, 0, 0), _Vec(10, 0, 0),
-                           follow=False)
+    def test_chase_reproduces_0_35m_at_26px(self):
+        # The chase camera is 21.6 m from the ego (12 m back, 18 m up). The
+        # calibration point is 0.35 m there -> the task's 26 px baseline.
+        camera = _Vec(0, 0, 0)
+        begin = end = _Vec(21.6, 0, 0)
+        follow = self.session._route_thickness(camera, begin, end, follow=True)
+        self.assertAlmostEqual(follow, 0.35, places=3)
+        # The overview target is deliberately thinner per strand (the top-down
+        # loop crosses ~3.3 strands per scanline, not 2): see the constants.
+        preview = self.session._route_thickness(camera, begin, end, follow=False)
+        self.assertLess(preview, follow)
 
-    def test_width_is_the_agreed_follow_width(self):
-        self.assertEqual(session_runner.ROUTE_WIDTH_M, 0.35)
+    # -- camera None / assumed pose ----------------------------------------
+    def test_camera_none_overview_is_screen_scaled_not_8_5(self):
+        got = self.session._route_thickness(None, None, None, follow=False)
+        want = (session_runner.ROUTE_OVERVIEW_LINE_PIXELS
+                * session_runner.ROUTE_DEFAULT_OVERVIEW_HEIGHT_M
+                / session_runner.ROUTE_FOCAL_PX)
+        self.assertAlmostEqual(got, want, places=9)
+        self.assertNotAlmostEqual(got, 8.5, places=3)
+        self.assertGreater(got, 4.0)   # must still be visible from 676 m
+        self.assertLess(got, 20.0)
 
-    def test_adaptive_constants_removed(self):
-        for name in (
-            "ROUTE_LINE_PIXELS", "ROUTE_VIEWPORT_W_PX",
-            "ROUTE_MIN_THICKNESS_M", "ROUTE_MAX_THICKNESS_M",
-            "ROUTE_FALLBACK_THICKNESS_M", "ROUTE_MAX_LINE_PIXELS",
-            "ROUTE_FOLLOW_WIDTH_M",
-        ):
-            self.assertFalse(hasattr(session_runner, name), name)
+    def test_camera_none_follow_is_small_not_8_5(self):
+        got = self.session._route_thickness(None, None, None, follow=True)
+        want = (session_runner.ROUTE_LINE_PIXELS
+                * session_runner.ROUTE_DEFAULT_FOLLOW_HEIGHT_M
+                / session_runner.ROUTE_FOCAL_PX)
+        self.assertAlmostEqual(got, want, places=9)
+        self.assertNotAlmostEqual(got, 8.5, places=3)
+        self.assertLess(got, 1.0)      # never a slab from up close
+
+    def test_camera_position_uses_real_preview_pose(self):
+        self.session.state = "preview"
+        self.session.preview_camera = {"x": 100.0, "y": 200.0, "z": 67618.42,
+                                       "pitch": -89.5, "yaw": 0.0, "roll": 0.0}
+        loc, assumed = self.session._route_camera_position()
+        self.assertFalse(assumed)
+        self.assertAlmostEqual(loc.x, 1.0, places=6)
+        self.assertAlmostEqual(loc.y, 2.0, places=6)
+        self.assertAlmostEqual(loc.z, 676.1842, places=4)
+
+    def test_camera_position_falls_back_with_assumed_flag(self):
+        self.session.state = "preview"
+        self.session.preview_camera = None
+        self.session._route_points = [_Vec(10, 20, 0), _Vec(30, 40, 0)]
+        loc, assumed = self.session._route_camera_position()
+        self.assertTrue(assumed)
+        self.assertAlmostEqual(loc.x, 20.0, places=6)
+        self.assertAlmostEqual(loc.y, 30.0, places=6)
+        self.assertAlmostEqual(
+            loc.z, session_runner.ROUTE_DEFAULT_OVERVIEW_HEIGHT_M, places=6)
+
+    def test_camera_position_follow_fallback_height(self):
+        self.session.state = "running"
+        self.session.follow_camera = lambda: None
+        self.session._route_points = []
+        loc, assumed = self.session._route_camera_position()
+        self.assertTrue(assumed)
+        self.assertAlmostEqual(
+            loc.z, session_runner.ROUTE_DEFAULT_FOLLOW_HEIGHT_M, places=6)
+
+    def test_view_is_follow_matches_panel_states(self):
+        for state, want in (("running", True), ("stopping", True),
+                            ("preview", False), ("stopped", False),
+                            ("finished", False), ("error", False)):
+            self.session.state = state
+            self.assertEqual(self.session._route_view_is_follow(), want, state)
+
+    # -- clamps ------------------------------------------------------------
+    def test_min_clamp(self):
+        camera = _Vec(0, 0, 0)
+        got = self.session._route_thickness(
+            camera, _Vec(0, 0, 0), _Vec(0, 0, 0), follow=False)
+        self.assertEqual(got, session_runner.ROUTE_MIN_THICKNESS_M)
+
+    def test_max_clamp(self):
+        camera = _Vec(0, 0, 0)
+        got = self.session._route_thickness(
+            camera, _Vec(1e6, 0, 0), _Vec(1e6, 0, 0), follow=False)
+        self.assertEqual(got, session_runner.ROUTE_MAX_THICKNESS_M)
+
+    # -- constants ---------------------------------------------------------
+    def test_pixel_calibration_constants(self):
+        self.assertEqual(session_runner.ROUTE_LINE_PIXELS, 26.0)
+        self.assertAlmostEqual(session_runner.ROUTE_FOCAL_PX, 1604.6, places=1)
+        self.assertGreater(session_runner.ROUTE_OVERVIEW_LINE_PIXELS, 0.0)
+        self.assertLess(session_runner.ROUTE_OVERVIEW_LINE_PIXELS,
+                        session_runner.ROUTE_LINE_PIXELS)
+        self.assertLess(session_runner.ROUTE_MIN_THICKNESS_M,
+                        session_runner.ROUTE_MAX_THICKNESS_M)
+
+    def test_fixed_world_width_constant_removed(self):
+        self.assertFalse(hasattr(session_runner, "ROUTE_WIDTH_M"))
 
     def test_lift_and_color_unchanged(self):
         self.assertEqual(session_runner.ROUTE_LIFT_M, 1.5)
