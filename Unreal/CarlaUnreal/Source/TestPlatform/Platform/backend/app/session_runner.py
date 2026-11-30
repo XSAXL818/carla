@@ -400,6 +400,76 @@ class SessionError(RuntimeError):
 
 
 # --------------------------------------------------------------------------- #
+# map validation (world-free)
+#
+# Same layer and same reason as the weather check below: a *fresh config* is
+# checked before a Session exists and before preview_map destroys the running
+# one. Unknown map names used to pass the deny-list-only check, answer 200, and
+# only fail later while resolving the route -- after the operator's world had
+# already been torn down. The catalogue's ALLOWED_MAPS list is the allow-list;
+# EXCLUDED_MAPS stays a deny-list with its original wording.
+# --------------------------------------------------------------------------- #
+def map_key(value: Any) -> str:
+    """Comparison key for any map spelling the launch paths hand us.
+
+    Accepts the catalogue id (``Town10HD``), what the simulator actually ships
+    (``Town10HD_Opt``), an object path with the asset suffix
+    (``/Game/Carla/Maps/Town10HD_Opt.Town10HD_Opt``) and any casing; the key is
+    the package's leaf name, ``_Opt`` removed, lower-cased. This is the same
+    normalisation preview() and _resolve_world_name() used inline, collected in
+    one place so the allow-list check and the world-name match cannot drift.
+    """
+    text = str(value).strip()
+    leaf = text.replace("\\", "/").rsplit("/", 1)[-1]
+    dot = leaf.rfind(".")  # object path's trailing ".AssetName"
+    if dot > 0:
+        leaf = leaf[:dot]
+    low = leaf.lower()
+    if low.endswith("_opt"):
+        low = low[:-4]
+    return low
+
+
+_ALLOWED_MAP_BY_KEY = {map_key(name): name for name in paths.ALLOWED_MAPS}
+_EXCLUDED_MAP_BY_KEY = {map_key(name): name for name in paths.EXCLUDED_MAPS}
+
+
+def resolve_map_id(value: Any) -> str:
+    """Validate a config ``map`` value and return the catalogue id for it.
+
+    Raises SessionError naming the offending input; an excluded map keeps its
+    historical "不在可选地图列表里" message, anything outside the allow-list is
+    reported as an unknown map (with the selectable range), never as a missing
+    route preset.
+    """
+    if not isinstance(value, str):
+        raise SessionError(
+            f"map 必须是字符串，收到 {type(value).__name__}: {value!r}")
+    if not value.strip():
+        raise SessionError("map 不能为空")
+    key = map_key(value)
+    if not key:
+        raise SessionError(f"未知地图 {value!r}：无法从该值解析出地图名")
+    if key in _EXCLUDED_MAP_BY_KEY:
+        raise SessionError(f"{_EXCLUDED_MAP_BY_KEY[key]} 不在可选地图列表里")
+    canonical = _ALLOWED_MAP_BY_KEY.get(key)
+    if canonical is None:
+        allowed = "、".join(paths.ALLOWED_MAPS)
+        raise SessionError(f"未知地图 {value!r}；可选地图：{allowed}")
+    return canonical
+
+
+def validate_map_config(config: dict) -> None:
+    """Validate ``config['map']`` and canonicalise it to the catalogue id.
+
+    Rewriting the value here (``/Game/.../Town10HD_Opt`` -> ``Town10HD``) is what
+    lets the rest of the runner keep using ``config['map']`` as the route-preset
+    key instead of having to normalise it again at every use.
+    """
+    config["map"] = resolve_map_id(config.get("map"))
+
+
+# --------------------------------------------------------------------------- #
 # weather validation (world-free)
 #
 # These live at module level, not on Session, because a *fresh config* has to be
@@ -521,8 +591,7 @@ def validate_new_session_config(config: dict) -> None:
     """
     if not isinstance(config, dict):
         raise SessionError("会话配置必须是对象")
-    if config.get("map") in paths.EXCLUDED_MAPS:
-        raise SessionError(f"{config.get('map')} 不在可选地图列表里")
+    validate_map_config(config)
     validate_weather_config(config.get("weather"))
 
 
@@ -1591,10 +1660,9 @@ class Session:
             available = [m.split("/")[-1] for m in self.client.get_available_maps()]
         except Exception:  # noqa: BLE001
             return self.map_name
-        wanted = self.map_name.lower()
+        wanted = map_key(self.map_name)
         for candidate in available:
-            low = candidate.lower()
-            if low == wanted or low.replace("_opt", "") == wanted or low == wanted + "_opt":
+            if map_key(candidate) == wanted:
                 return candidate
         raise SessionError(
             f"地图 {self.map_name} 在当前模拟器中不存在"
@@ -1641,8 +1709,8 @@ class Session:
             raw_name = self._current_world_name()
             # e.g. "Carla/Maps/Town10HD_Opt" -> "town10hd"; the entry level's
             # empty map name never matches, so the town is loaded.
-            current = raw_name.split("/")[-1].lower().replace("_opt", "")
-            if current != self.map_name.lower():
+            current = map_key(raw_name)
+            if current != map_key(self.map_name):
                 world_name = self._resolve_world_name()
                 # loading a map takes tens of seconds; the RPC call must not time out
                 self.client.set_timeout(300.0)

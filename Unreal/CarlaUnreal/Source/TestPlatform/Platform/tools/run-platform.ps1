@@ -552,6 +552,16 @@ try {
 }
 $logDir = $logDirSetting.Value
 
+# Entry-map verdict, shared with run-editor-lowquality.ps1 through
+# lib/resolve-config.ps1. This script waits for both readiness markers, so the
+# verdict is reporting only -- but a short -Map is classified the same way on
+# both launch paths instead of only in the editor script.
+$panelExpected = $null
+if ($Client -eq 'editor' -and -not [string]::IsNullOrWhiteSpace($projectSetting.Value)) {
+    $entryMaps = @(Get-EntryMaps -ProjectRoot (Split-Path -Parent $projectSetting.Value))
+    $panelExpected = $ForceUI -or $Map -eq '' -or (Test-EntryMapName -Name $Map -EntryMaps $entryMaps)
+}
+
 if ($Check) {
     # Resolve and report, start nothing. Same provenance shape as launch.ps1 -Check:
     # what was resolved, then where it came from.
@@ -561,6 +571,9 @@ if ($Check) {
         $(if ([string]::IsNullOrWhiteSpace($configFile)) { '(none)' } else { $configFile }))
     Write-Host ("   engine  ({0})" -f $engineResolved.Source) -ForegroundColor DarkGray
     Write-Host ("   config  ({0})" -f $platformInfo.Source) -ForegroundColor DarkGray
+    if ($null -ne $panelExpected) {
+        Write-Host ("   panel   {0}" -f $(if ($panelExpected) { 'expected (entry map)' } else { 'off (not an entry map)' })) -ForegroundColor DarkGray
+    }
     exit 0
 }
 
@@ -688,6 +701,9 @@ if ($Client -eq 'editor') {
 Write-Step "启动客户端（$Client）"
 Write-Info "可执行文件：$clientExe"
 Write-Info "日志：$logFile"
+if ($null -ne $panelExpected) {
+    Write-Info ("入口图面板：{0}" -f $(if ($panelExpected) { '预期出现' } else { '不出现（不是入口图）' }))
+}
 $clientProcess = Start-Process -FilePath $clientExe -ArgumentList $arguments -PassThru
 Write-Ok "已启动 pid $($clientProcess.Id)"
 

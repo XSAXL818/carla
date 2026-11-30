@@ -17,7 +17,31 @@ from . import paths
 if str(paths.TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(paths.TOOLS_DIR))
 
-import render_map_preview as renderer  # noqa: E402  (path set up above)
+_renderer = None
+
+
+def _render():
+    """Import the offline renderer on first use, not at module import.
+
+    ``preview.py`` is imported by ``app.main`` while the API is coming up; a
+    missing ``tools/render_map_preview.py`` used to abort that import with a
+    bare ModuleNotFoundError before the startup preflight could explain it.
+    Importing here lets ``app.preflight.check_tools()`` report the real
+    problem, and still names the file if something calls the renderer without
+    the preflight having run (tests, direct imports).
+    """
+    global _renderer
+    if _renderer is None:
+        try:
+            import render_map_preview as renderer  # noqa: PLC0415
+        except ImportError as exc:
+            raise RuntimeError(
+                f"缺少地图预览渲染模块：{paths.TOOLS_DIR / 'render_map_preview.py'} "
+                f"（{exc}）；运行 tools\\setup.ps1 或从完整仓库恢复该文件"
+            ) from exc
+        _renderer = renderer
+    return _renderer
+
 
 _roads_lock = threading.Lock()
 _roads_cache: dict[str, dict] = {}
@@ -43,7 +67,7 @@ def roads_for(map_name: str) -> dict:
     path = xodr_path(map_name)
     if path is None:
         raise FileNotFoundError(f"OpenDRIVE for {map_name} not found under {paths.MAPS_DIR}")
-    roads = renderer.parse_roads(str(path), step=1.5)
+    roads = _render().parse_roads(str(path), step=1.5)
     with _roads_lock:
         _roads_cache[map_name] = roads
     return roads
@@ -76,7 +100,7 @@ def preview_svg(
     if cached.is_file():
         return cached.read_text(encoding="utf-8")
 
-    svg = renderer.build_svg(
+    svg = _render().build_svg(
         roads,
         preset,
         width=width,

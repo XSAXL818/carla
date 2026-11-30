@@ -704,3 +704,124 @@ function Find-PlatformUproject {
     if ($null -ne $known) { return $known.FullName }
     return $null
 }
+
+# --------------------------------------------------------------------------- #
+# map names (shared by run-editor-lowquality.ps1 and run-platform.ps1)
+#
+# The -Map value and the +EntryMaps whitelist can be written three ways: a short
+# name (L_TestPlatformEntry), an object path with the asset suffix
+# (/Game/.../L_TestPlatformEntry.L_TestPlatformEntry), or a plain package path.
+# These helpers normalise all of them once so the two launch scripts cannot
+# classify the same map differently.
+# --------------------------------------------------------------------------- #
+function ConvertTo-MapPackageName {
+    <#
+    .SYNOPSIS
+        Drop an object path's trailing ".AssetName"; keep a package path as-is.
+    #>
+    param([string]$Value)
+    $text = "$Value".Trim()
+    if ($text -eq '') { return '' }
+    $dot = $text.LastIndexOf('.')
+    if ($dot -gt $text.LastIndexOf('/')) { $text = $text.Substring(0, $dot) }
+    return $text
+}
+
+function Get-MapShortName {
+    <#
+    .SYNOPSIS
+        The leaf of a map name/package path (L_TestPlatformEntry for /Game/.../L_TestPlatformEntry).
+    #>
+    param([string]$Value)
+    $package = ConvertTo-MapPackageName $Value
+    if ($package -eq '') { return '' }
+    $slash = $package.LastIndexOf('/')
+    if ($slash -ge 0) { return $package.Substring($slash + 1) }
+    return $package
+}
+
+function Get-EntryMaps {
+    <#
+    .SYNOPSIS
+        The +EntryMaps whitelist from <ProjectRoot>\Config\DefaultGame.ini.
+    .DESCRIPTION
+        Falls back to the built-in entry level when the file or the key is
+        absent so callers always have something to compare against.
+    #>
+    param([string]$ProjectRoot)
+
+    $maps = @()
+    if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
+        $ini = Join-Path $ProjectRoot 'Config\DefaultGame.ini'
+        if (Test-Path -LiteralPath $ini) {
+            $maps = @(Select-String -Path $ini -Pattern '^\s*\+EntryMaps\s*=\s*(\S.*?)\s*$' |
+                ForEach-Object { $_.Matches[0].Groups[1].Value })
+        }
+    }
+    if ($maps.Count -eq 0) { $maps = @('/Game/TestPlatform/Maps/L_TestPlatformEntry') }
+    return $maps
+}
+
+function Resolve-EntryMapPackage {
+    <#
+    .SYNOPSIS
+        The full package path a -Map value names, resolved against +EntryMaps.
+    .DESCRIPTION
+        A short name (L_TestPlatformEntry) is expanded to the matching whitelist
+        entry (/Game/TestPlatform/Maps/L_TestPlatformEntry); a package path and
+        an object path (with a trailing ".AssetName") are normalised to their
+        package form. Anything that matches no entry is returned normalised but
+        unchanged. This is the "normalise the short name to the full package
+        path, then compare" step: callers compare the *result* with the
+        whitelist instead of comparing a leaf name with a full path.
+    #>
+    param([string]$Name, [string[]]$EntryMaps)
+
+    $package = ConvertTo-MapPackageName $Name
+    if ($package -eq '') { return '' }
+    $short = Get-MapShortName $package
+    foreach ($entry in @($EntryMaps)) {
+        $candidate = ConvertTo-MapPackageName $entry
+        if ($candidate -eq '') { continue }
+        if ([string]::Equals($candidate, $package, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $candidate
+        }
+        if ([string]::Equals((Get-MapShortName $candidate), $short, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $candidate
+        }
+        # A -Map value may already carry extra folders before the whitelisted
+        # package (/Game/TestPlatform/Maps/L_TestPlatformEntry vs a longer path
+        # ending in it); accept that suffix form too.
+        if ($package.Length -gt $candidate.Length -and
+            $package.EndsWith($candidate, [System.StringComparison]::OrdinalIgnoreCase) -and
+            $package[$package.Length - $candidate.Length - 1] -eq '/') {
+            return $candidate
+        }
+    }
+    return $package
+}
+
+function Test-EntryMapName {
+    <#
+    .SYNOPSIS
+        True when a -Map value names one of the entry maps.
+    .DESCRIPTION
+        The name is first normalised to a full package path against the
+        whitelist (Resolve-EntryMapPackage), so "-Map L_TestPlatformEntry"
+        becomes "/Game/TestPlatform/Maps/L_TestPlatformEntry" and matches
+        "+EntryMaps=/Game/TestPlatform/Maps/L_TestPlatformEntry".
+    #>
+    param([string]$Name, [string[]]$EntryMaps)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    $resolved = Resolve-EntryMapPackage -Name $Name -EntryMaps $EntryMaps
+    if ($resolved -eq '') { return $false }
+    foreach ($entry in @($EntryMaps)) {
+        $candidate = ConvertTo-MapPackageName $entry
+        if ($candidate -eq '') { continue }
+        if ([string]::Equals($candidate, $resolved, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}

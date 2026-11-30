@@ -6,8 +6,7 @@ result is cached briefly instead of blocking a request.
 """
 from __future__ import annotations
 
-from . import paths
-
+import importlib.metadata as _importlib_metadata
 import threading
 import time
 
@@ -28,35 +27,90 @@ _status_at = 0.0
 _TTL = 5.0
 
 
+def _major(version: str) -> int | None:
+    """Major version of "1.0-..." / "0.10.0" / "1.0"; None when unparseable."""
+    try:
+        return int(str(version).strip().split(".")[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _package_version() -> str:
+    """Installed ``carla`` distribution version, or "" (carla has no __version__)."""
+    try:
+        return _importlib_metadata.version("carla")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def version_check(client_version: str, server_version: str,
+                  package_version: str = "") -> dict:
+    """Compare the client's major version(s) with the simulator's.
+
+    A CARLA RPC client older/newer than the server only prints a WARNING and
+    then fails on the first real call, so the backend used to die with no
+    explanation. Both the linked client runtime version and the installed
+    package version are compared (they agree in a healthy install); any known
+    mismatch is reported instead of ignored.
+    """
+    server_major = _major(server_version)
+    candidates = []
+    for label, value in (("client runtime", client_version),
+                         ("carla package", package_version)):
+        if value:
+            candidates.append((label, value, _major(value)))
+    if server_major is None or not candidates:
+        return {"version_compatible": None, "version_error": None}
+    bad = [(label, value) for label, value, major in candidates
+           if major is not None and major != server_major]
+    if not bad:
+        return {"version_compatible": True, "version_error": None}
+    detail = "、".join(f"{label} {value}" for label, value in bad)
+    return {
+        "version_compatible": False,
+        "version_error": (
+            f"CARLA 客户端与模拟器主版本不一致：模拟器 {server_version}，"
+            f"{detail}。两边 carla 主版本必须一致，否则连接会被拒绝或在首次"
+            "调用时静默中断。"),
+    }
+
+
 def _probe() -> dict:
     global _client
+    # The client's own versions are readable without a server (the runtime
+    # version comes from the linked library). Reporting them even on a failed
+    # handshake is what lets the startup preflight say "client 0.10 vs server
+    # 1.0" instead of only "time-out".
+    result = {
+        "connected": False,
+        "host": paths.CARLA_HOST,
+        "port": paths.CARLA_PORT,
+        "client_version": "",
+        "client_package_version": _package_version(),
+    }
     if carla is None:
-        return {
-            "connected": False,
-            "host": paths.CARLA_HOST,
-            "port": paths.CARLA_PORT,
-            "error": f"carla package unavailable: {_import_error}",
-        }
+        result["error"] = f"carla package unavailable: {_import_error}"
+        return result
     try:
         client = carla.Client(paths.CARLA_HOST, paths.CARLA_PORT)
         client.set_timeout(1.0)
+        try:
+            result["client_version"] = client.get_client_version()
+        except Exception:  # noqa: BLE001
+            pass
         version = client.get_server_version()
-        _client = client
-        return {
+        result.update({
             "connected": True,
-            "host": paths.CARLA_HOST,
-            "port": paths.CARLA_PORT,
             "server_version": version,
-            "client_version": client.get_client_version(),
-        }
+        })
+        result.update(version_check(result["client_version"], version,
+                                    result["client_package_version"]))
+        _client = client
+        return result
     except Exception as exc:
         _client = None
-        return {
-            "connected": False,
-            "host": paths.CARLA_HOST,
-            "port": paths.CARLA_PORT,
-            "error": str(exc),
-        }
+        result["error"] = str(exc)
+        return result
 
 
 def status(force: bool = False) -> dict:

@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import carla_bridge, catalog, paths, preview, thumbs
+from . import carla_bridge, catalog, paths, preflight, preview, thumbs
 from . import sessions_api
 
 app = FastAPI(
@@ -40,12 +40,22 @@ app.add_middleware(
 
 
 @app.on_event("startup")
-def unfreeze_world() -> None:
-    """A crashed backend can leave the world in synchronous mode with nobody
+def startup_checks_and_unfreeze() -> None:
+    """Fail with a readable message before serving, then reset a stale world.
+
+    ``run.py`` already runs the preflight before importing this module; calling
+    it again here covers ``uvicorn app.main:app`` and is a no-op when the first
+    call connected. A missing ``tools/`` module or an incompatible carla client
+    raises here, so uvicorn reports the reason instead of the app serving with a
+    broken preview / dead simulator link.
+
+    A crashed backend can leave the world in synchronous mode with nobody
     ticking it, which makes every later client time out. Reset that on boot -
-    in a worker thread, because a dead simulator must never block startup."""
+    in a worker thread, because a dead simulator must never block startup.
+    """
     import threading  # noqa: PLC0415
 
+    preflight.run_preflight(verbose=False)
     threading.Thread(target=carla_bridge.reset_settings, daemon=True).start()
 
 _spin_dir = paths.DATA_DIR / "vehicle_spin"

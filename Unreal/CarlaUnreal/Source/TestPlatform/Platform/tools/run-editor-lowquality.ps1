@@ -35,6 +35,9 @@ param(
     # force the panel on any -Map; same switch the module reads as
     # -TestPlatformForceUI, so the readiness wait below still applies.
     [switch]$ForceUI,
+    # resolve and print the entry-map verdict, then exit before touching any
+    # process. Lets "-Map <short name>" be checked without launching the editor.
+    [switch]$ResolveOnly,
     # explicit overrides; normally enginePath/pythonExe in platform.config.json,
     # their environment variables, or discovery decide (see lib\resolve-config.ps1).
     [string]$EnginePath = '',
@@ -120,54 +123,30 @@ $python = $pythonResolved.Value
 # The panel whitelist the module reads (UTestPlatformSettings::EntryMaps), so the
 # readiness wait below can know whether the panel is supposed to appear. Only
 # Config/DefaultGame.ini is read; an -ini:Game override on the command line is
-# not visible from here.
-$entryMaps = @()
-$defaultGameIni = Join-Path (Split-Path $project) 'Config\DefaultGame.ini'
-if (Test-Path $defaultGameIni) {
-    $entryMaps = @(Select-String -Path $defaultGameIni -Pattern '^\s*\+EntryMaps\s*=\s*(\S.*?)\s*$' |
-        ForEach-Object { $_.Matches[0].Groups[1].Value })
-}
-if ($entryMaps.Count -eq 0) { $entryMaps = @('/Game/TestPlatform/Maps/L_TestPlatformEntry') }
+# not visible from here. Get-EntryMaps / Test-EntryMapName live in
+# lib/resolve-config.ps1 and normalise short names, package paths and object
+# paths the same way run-platform.ps1 does.
+$entryMaps = @(Get-EntryMaps -ProjectRoot (Split-Path -Parent $project))
 
-# DefaultEngine.ini writes maps in the object-path form
-# (/Game/.../L_TestPlatformEntry.L_TestPlatformEntry), while what matters here is
-# the package name, so a trailing ".<AssetName>" is dropped - from the -Map value
-# and from the whitelist entries alike. Only a dot after the last slash counts, so
-# a folder that merely contains a dot is left alone.
-function ConvertTo-MapPackageName([string]$Value) {
-    $text = "$Value".Trim()
-    $dot = $text.LastIndexOf('.')
-    if ($dot -gt $text.LastIndexOf('/')) { $text = $text.Substring(0, $dot) }
-    return $text
-}
-
-function Test-EntryMap([string]$Name) {
-    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
-    $mapName = ConvertTo-MapPackageName $Name
-    $short = $mapName.Substring($mapName.LastIndexOf('/') + 1)
-    foreach ($entry in $entryMaps) {
-        $candidate = ConvertTo-MapPackageName $entry
-        if ($candidate -eq '') { continue }
-        if ([string]::Equals($candidate, $mapName, [System.StringComparison]::OrdinalIgnoreCase) -or
-            [string]::Equals($candidate, $short, [System.StringComparison]::OrdinalIgnoreCase)) {
-            return $true
-        }
-        if ($mapName.Length -gt $candidate.Length -and
-            $mapName.EndsWith($candidate, [System.StringComparison]::OrdinalIgnoreCase) -and
-            $mapName[$mapName.Length - $candidate.Length - 1] -eq '/') {
-            return $true
-        }
-    }
-    return $false
-}
-
-# No -Map means the project default map, which is the entry level.
-$panelExpected = $ForceUI -or $Map -eq '' -or (Test-EntryMap $Map)
+# No -Map means the project default map, which is the entry level. A short name
+# (-Map L_TestPlatformEntry) matches the full +EntryMaps package path.
+$panelExpected = $ForceUI -or $Map -eq '' -or (Test-EntryMapName -Name $Map -EntryMaps $entryMaps)
 $readyPattern = if ($panelExpected) {
     'test platform UI added'
 } else {
     # the panel is gated off here, so the engine's own map-load line is the signal
     'LogWorld: Bringing World .* up for play'
+}
+
+if ($ResolveOnly) {
+    # Proof-of-classification line, emitted before any process is touched. The
+    # package column is the short name expanded to the whitelist's full path,
+    # so a short -Map and the full package path print the same value.
+    $shownMap = if ($Map -eq '') { 'project default (entry level)' } else { $Map }
+    Write-Host ("MAPRESOLVE map='{0}' package='{1}' panel={2} ready='{3}'" -f `
+        $shownMap, (Resolve-EntryMapPackage -Name $Map -EntryMaps $entryMaps), `
+        $(if ($panelExpected) { 'expected' } else { 'off (not an entry map)' }), $readyPattern)
+    exit 0
 }
 
 # one server at a time: these hold CARLA's :2000 and the backend endpoint, and lock the pak files

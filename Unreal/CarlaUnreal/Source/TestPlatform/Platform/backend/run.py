@@ -24,7 +24,7 @@ import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from app import paths  # noqa: E402
+from app import paths, preflight  # noqa: E402
 
 if __name__ == "__main__":
     print(f"backend     http://{paths.API_HOST}:{paths.API_PORT}")
@@ -32,6 +32,14 @@ if __name__ == "__main__":
     print(f"maps        {paths.MAPS_DIR}")
     print(f"carla root  {paths.CARLA_ROOT}")
     print(f"tools       {paths.TOOLS_DIR}")
+    # Preflight before uvicorn imports the app: a missing tools/ module or an
+    # incompatible carla client must be a readable launch error, not a deferred
+    # ModuleNotFoundError when a map is opened or a silent death on first RPC.
+    try:
+        preflight.run_preflight()
+    except preflight.PreflightError as exc:
+        print(f"\n{exc}\n", file=sys.stderr)
+        sys.exit(2)
     uvicorn.run(
         "app.main:app",
         host=paths.API_HOST,
