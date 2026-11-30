@@ -1,0 +1,2 @@
+launched pid=7964 map=town03 log=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\evidence-28\32b-editor-lowercase-town03.log
+C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject -game -windowed -ResX=1280 -ResY=720 -nosound -nologtimes -TestPlatformBackend=http://127.0.0.1:8765 -Map town03 -ExecCmds=r.ScreenPercentage 70,r.Shadow.Virtual.Enable 0,sg.ViewDistanceQuality 0,sg.TextureQuality 1,sg.ShadowQuality 0 -ABSLOG=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\evidence-28\32b-editor-lowercase-town03.log

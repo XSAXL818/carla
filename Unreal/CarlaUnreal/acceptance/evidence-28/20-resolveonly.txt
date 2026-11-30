@@ -1,0 +1,3 @@
+MAPRESOLVE map='ltestplatformentry' package='/Game/TestPlatform/Maps/L_TestPlatformEntry' panel=expected ready='test platform UI added'
+MAPRESOLVE map='L_TestPlatformEntry' package='/Game/TestPlatform/Maps/L_TestPlatformEntry' panel=expected ready='test platform UI added'
+MAPRESOLVE map='Town03' package='Town03' panel=off (not an entry map) ready='LogWorld: Bringing World .* up for play'

@@ -1,0 +1,7 @@
+=== cold start: kill backend 1252 (and any python running run.py) at 2026-11-30T15:09:19.1050860+08:00
+port 8765 listening: False
+restarted backend pid=25784
+backend ready after 2.77 s
+preview POST 0.32 s state preview_loading 20261130-150928-b7a0cd
+first entry ready after 4.14 s state preview err None tick 0
+health {"connected": true, "rpc_healthy": true, "server": "1.0-2e7637280-dirty"}

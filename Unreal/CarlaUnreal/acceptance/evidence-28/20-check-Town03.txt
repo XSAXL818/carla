@@ -1,0 +1,8 @@
+
+CARLA 测试平台
+  后端 http://127.0.0.1:8765   客户端 editor
+
+RESOLVED repoRoot=C:\GameProject\CarlaUE5\carla engine=G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe project=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject backendDir=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend backend=http://127.0.0.1:8765 config=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\TestPlatform\backend.json
+   engine  (platform.config.json (enginePath))
+   config  (repo root)
+   panel   off (not an entry map)

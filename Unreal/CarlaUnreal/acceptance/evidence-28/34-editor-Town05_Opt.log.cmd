@@ -1,0 +1,2 @@
+launched pid=16448 map=Town05_Opt log=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\evidence-28\34-editor-Town05_Opt.log
+C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject -game -windowed -ResX=1280 -ResY=720 -nosound -nologtimes -TestPlatformBackend=http://127.0.0.1:8765 -Map Town05_Opt -ExecCmds=r.ScreenPercentage 70,r.Shadow.Virtual.Enable 0,sg.ViewDistanceQuality 0,sg.TextureQuality 1,sg.ShadowQuality 0 -ABSLOG=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\evidence-28\34-editor-Town05_Opt.log

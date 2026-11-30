@@ -1,0 +1,311 @@
+{
+ "event": "health_anomaly",
+ "at": 1796022463.0487237,
+ "editor_pid": 33612,
+ "preview": {
+  "ok": true,
+  "code": 200,
+  "post_s": 0.77,
+  "preview_s": 0.94,
+  "id": "20261130-150743-2687cf",
+  "status": {
+   "id": "20261130-150743-2687cf",
+   "state": "preview",
+   "error": null,
+   "map": "Town05",
+   "tick": 1,
+   "sim_time": 0.033,
+   "traffic": 4,
+   "traffic_detail": {
+    "requested": 4,
+    "spawn_points": 302,
+    "blueprints": 18,
+    "skipped_clearance": 0,
+    "skipped_gap": 4,
+    "attempted": 4,
+    "spawned": 4,
+    "failed": 0,
+    "reasons": [],
+    "ego_clearance_m": 25.0,
+    "min_gap_m": 25.0
+   },
+   "walkers": 0,
+   "route": {
+    "visible": true,
+    "points": 1681,
+    "draw_error": null,
+    "plan": {
+     "points": 1681,
+     "length_m": 3390.1,
+     "preset_waypoints": 10,
+     "unresolved_waypoints": 2,
+     "hops": 6,
+     "walked": 4,
+     "traced": 2,
+     "failed": 3
+    },
+    "spawn": {
+     "x": 6.08,
+     "y": -200.48,
+     "z": -0.02,
+     "yaw": 179.76,
+     "plan_yaw": 179.76,
+     "plan_first_waypoint": {
+      "road_id": 37,
+      "lane_id": -1,
+      "s": 1.0
+     },
+     "source": "plan_start",
+     "requested_distance_to_plan_start_m": 0.3,
+     "measured": true,
+     "distance_to_plan_start_m": 0.06,
+     "yaw_delta_deg": -0.0
+    }
+   },
+   "preview_degraded": false,
+   "algorithm": {
+    "id": "carla.behavior",
+    "params": {}
+   },
+   "sync_mode": true,
+   "fixed_delta": 0.03333,
+   "sync_lost": false,
+   "sync_lost_detail": null,
+   "sync_reasserts": 0,
+   "ego": {
+    "x": 6.079010009765625,
+    "y": -200.47860717773438,
+    "z": -0.0066116927191615105,
+    "yaw": 179.75665283203125,
+    "speed_kmh": 1.5233082369548399,
+    "control": {
+     "throttle": 0.0,
+     "brake": 0.0,
+     "steer": 0.0,
+     "hand_brake": false,
+     "gear": 0
+    }
+   },
+   "cameras": {
+    "preview": {
+     "x": -3250.164031982422,
+     "y": 59.9822998046875,
+     "z": 141054.95635016452,
+     "pitch": -89.5,
+     "yaw": 0.0,
+     "roll": 0.0
+    },
+    "follow": {
+     "x": 1807.8901777206968,
+     "y": -20052.9573536183,
+     "z": 1799.3388307280838,
+     "pitch": -62.0,
+     "yaw": 179.75665283203125,
+     "roll": 0.0
+    }
+   },
+   "events": 4,
+   "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-150743-2687cf",
+   "stop_reason": null,
+   "max_duration_s": 120.0,
+   "arrival_stop_s": 3.0,
+   "arrived": false
+  },
+  "why": null
+ },
+ "health_normal": {
+  "ms": 956,
+  "http": 200,
+  "connected": true,
+  "carla_error": "",
+  "rpc_healthy": true,
+  "consecutive_timeouts": 0,
+  "total_timeouts": 0,
+  "total_calls": 1611,
+  "seconds_since_last_success": 0.02,
+  "seconds_since_last_timeout": null,
+  "last_error": ""
+ },
+ "susp_probe": "suspend pid=33612 rc=0 threads=106",
+ "while_suspended": [
+  {
+   "t": 1.01,
+   "health": {
+    "ms": 1014,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 2.08,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 3.03,
+   "health": {
+    "ms": 1527,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 4.11,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 5.56,
+   "health": {
+    "ms": 1448,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 6.63,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 8.01,
+   "health": {
+    "ms": 1259,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 9.09,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 10.28,
+   "health": {
+    "ms": 1464,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 11.36,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 12.76,
+   "health": {
+    "ms": 1924,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 13.85,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 15.69,
+   "health": {
+    "ms": 1085,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 16.76,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 17.79,
+   "health": {
+    "ms": 2101,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 18.86,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 20.9,
+   "health": {
+    "ms": 2079,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 21.97,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 23.98,
+   "health": {
+    "ms": 2294,
+    "http": 200,
+    "connected": false,
+    "carla_error": "time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1649,
+    "seconds_since_last_success": 25.05,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  }
+ ],
+ "resume_probe": "resume pid=33612 rc=0 threads=106",
+ "after_resume": [
+  {
+   "t": 1.02,
+   "health": {
+    "ms": 23,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1667,
+    "seconds_since_last_success": 0.04,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  }
+ ]
+}

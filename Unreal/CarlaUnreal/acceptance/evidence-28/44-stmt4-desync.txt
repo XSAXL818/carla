@@ -1,0 +1,200 @@
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+{
+ "event": "stmt4_desync",
+ "at": 1796022317.6951008,
+ "editor_pid": 33612,
+ "actors_before": {
+  "total": 114,
+  "vehicles": 0,
+  "walkers": 0,
+  "vehicle_roles": []
+ },
+ "preview": {
+  "ok": true,
+  "secs": 0.7,
+  "id": "20261130-150517-c605d8"
+ },
+ "start": {
+  "code": 200,
+  "state": "running",
+  "secs": 0.84
+ },
+ "first_3s": {
+  "n": 27,
+  "lost_any": false,
+  "sync_mode_false_any": false,
+  "samples": [
+   {
+    "t": 0.0,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 5,
+    "reasserts": 0
+   },
+   {
+    "t": 0.11,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 7,
+    "reasserts": 0
+   },
+   {
+    "t": 0.22,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 9,
+    "reasserts": 0
+   },
+   {
+    "t": 0.35,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 10,
+    "reasserts": 0
+   },
+   {
+    "t": 0.45,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 12,
+    "reasserts": 0
+   },
+   {
+    "t": 0.56,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 14,
+    "reasserts": 0
+   },
+   {
+    "t": 0.69,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 16,
+    "reasserts": 0
+   },
+   {
+    "t": 0.8,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 18,
+    "reasserts": 0
+   },
+   {
+    "t": 0.92,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 20,
+    "reasserts": 0
+   },
+   {
+    "t": 1.04,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 22,
+    "reasserts": 0
+   },
+   {
+    "t": 1.14,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 23,
+    "reasserts": 0
+   },
+   {
+    "t": 1.25,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 25,
+    "reasserts": 0
+   },
+   {
+    "t": 1.36,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 27,
+    "reasserts": 0
+   },
+   {
+    "t": 1.47,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 29,
+    "reasserts": 0
+   },
+   {
+    "t": 1.58,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 30,
+    "reasserts": 0
+   },
+   {
+    "t": 1.69,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 32,
+    "reasserts": 0
+   },
+   {
+    "t": 1.8,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 34,
+    "reasserts": 0
+   },
+   {
+    "t": 1.91,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 36,
+    "reasserts": 0
+   },
+   {
+    "t": 2.02,
+    "state": "running",
+    "sync_mode": true,
+    "sync_lost": false,
+    "detail": "",
+    "tick": 37,
+    "reasserts": 0
+   },
+   {

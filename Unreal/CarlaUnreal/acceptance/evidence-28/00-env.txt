@@ -1,0 +1,10 @@
+timestamp=20261130T062506Z
+cwd=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal
+683827c4395973d76d8e309957b0bdad505134b0
+--- UnrealEditor processes:
+--- python:
+carla ok C:\SoftWare\MiniConda\envs\chat_carla\lib\site-packages\carla.cp310-win_amd64.pyd
+--- port8765:
+False
+--- port2000:
+False

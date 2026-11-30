@@ -1,0 +1,8 @@
+--- markers (town03):
+[15:12:26] LogPackageName: SearchForPackageOnDisk took   3.171s, but failed to resolve town03.
+[15:12:26] LogWorld: Bringing World /Game/TestPlatform/Maps/L_TestPlatformEntry.L_TestPlatformEntry up for play (max tick rate 0) at 2026.11.30-15.12.26
+[15:12:53] LogTestPlatform: panel gate: run started on /Game/TestPlatform/Maps/L_TestPlatformEntry: entry map, the panel is armed for this run
+[15:12:53] LogTestPlatform: map /Game/TestPlatform/Maps/L_TestPlatformEntry: config panel enabled (entry map)
+[15:12:53] LogTestPlatform: test platform UI added to the game viewport
+alive_before_kill=True pid=7964
+unrealeditor_left=False

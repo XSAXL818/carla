@@ -1,0 +1,117 @@
+{
+ "event": "post_loop_repeat",
+ "at": 1796022137.0355198,
+ "editor_pid": 33612,
+ "health_idle": {
+  "ms": 18,
+  "http": 200,
+  "connected": true,
+  "carla_error": "",
+  "rpc_healthy": true,
+  "consecutive_timeouts": 0,
+  "total_timeouts": 0,
+  "total_calls": 1043,
+  "seconds_since_last_success": 126.5,
+  "seconds_since_last_timeout": null,
+  "last_error": ""
+ },
+ "proc_idle": {
+  "backend": {
+   "threads": 53,
+   "rss_mb": 170.0,
+   "handles": 458,
+   "cpu_s": 56.2
+  },
+  "editor": {
+   "threads": 106,
+   "rss_mb": 12762.1,
+   "handles": 8224,
+   "cpu_s": 6784.1
+  }
+ },
+ "series": [
+  {
+   "i": 1,
+   "map": "Town05",
+   "ok": true,
+   "secs": 1.18,
+   "state": "preview",
+   "tick": 0,
+   "start_code": 200,
+   "start_s": 3.88,
+   "sync_lost_any": false,
+   "sync_samples": 9,
+   "stop_code": 200,
+   "stop_s": 1.13
+  },
+  {
+   "i": 2,
+   "map": "Town05",
+   "ok": true,
+   "secs": 1.37,
+   "state": "preview",
+   "tick": 1,
+   "start_code": 200,
+   "start_s": 5.86,
+   "sync_lost_any": false,
+   "sync_samples": 9,
+   "stop_code": 200,
+   "stop_s": 0.77
+  },
+  {
+   "i": 3,
+   "map": "Town05",
+   "ok": true,
+   "secs": 2.44,
+   "state": "preview",
+   "tick": 4,
+   "start_code": 200,
+   "start_s": 6.49,
+   "sync_lost_any": false,
+   "sync_samples": 9,
+   "stop_code": 200,
+   "stop_s": 1.55
+  },
+  {
+   "i": 4,
+   "map": "Town10HD",
+   "ok": true,
+   "secs": 58.13,
+   "state": "preview",
+   "tick": 0,
+   "start_code": 200,
+   "start_s": 6.27,
+   "sync_lost_any": false,
+   "sync_samples": 10,
+   "stop_code": 200,
+   "stop_s": 1.54
+  }
+ ],
+ "health_after": {
+  "ms": 9,
+  "http": 200,
+  "connected": true,
+  "carla_error": "",
+  "rpc_healthy": true,
+  "consecutive_timeouts": 0,
+  "total_timeouts": 0,
+  "total_calls": 1105,
+  "seconds_since_last_success": 1.42,
+  "seconds_since_last_timeout": null,
+  "last_error": ""
+ },
+ "proc_after": {
+  "backend": {
+   "threads": 55,
+   "rss_mb": 132.4,
+   "handles": 481,
+   "cpu_s": 58.7
+  },
+  "editor": {
+   "threads": 106,
+   "rss_mb": 20056.6,
+   "handles": 7482,
+   "cpu_s": 6995.5
+  }
+ }
+}

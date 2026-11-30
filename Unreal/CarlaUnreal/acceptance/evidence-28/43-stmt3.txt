@@ -1,0 +1,190 @@
+{
+ "event": "stmt3",
+ "at": 1796022245.080675,
+ "preview": {
+  "ok": true,
+  "code": 200,
+  "post_s": 0.01,
+  "preview_s": 26.84,
+  "id": "20261130-150405-e8f869",
+  "status": {
+   "id": "20261130-150405-e8f869",
+   "state": "preview",
+   "error": null,
+   "map": "Town05",
+   "tick": 0,
+   "sim_time": 0.0,
+   "traffic": 4,
+   "traffic_detail": {
+    "requested": 4,
+    "spawn_points": 302,
+    "blueprints": 18,
+    "skipped_clearance": 0,
+    "skipped_gap": 4,
+    "attempted": 4,
+    "spawned": 4,
+    "failed": 0,
+    "reasons": [],
+    "ego_clearance_m": 25.0,
+    "min_gap_m": 25.0
+   },
+   "walkers": 0,
+   "route": {
+    "visible": true,
+    "points": 1681,
+    "draw_error": null,
+    "plan": {
+     "points": 1681,
+     "length_m": 3390.1,
+     "preset_waypoints": 10,
+     "unresolved_waypoints": 2,
+     "hops": 6,
+     "walked": 4,
+     "traced": 2,
+     "failed": 3
+    },
+    "spawn": {
+     "x": null,
+     "y": null,
+     "z": null,
+     "yaw": null,
+     "plan_yaw": 179.76,
+     "plan_first_waypoint": {
+      "road_id": 37,
+      "lane_id": -1,
+      "s": 1.0
+     },
+     "source": "plan_start",
+     "requested_distance_to_plan_start_m": 0.3,
+     "measured": false
+    }
+   },
+   "preview_degraded": false,
+   "algorithm": {
+    "id": "carla.behavior",
+    "params": {}
+   },
+   "sync_mode": true,
+   "fixed_delta": 0.03333,
+   "sync_lost": false,
+   "sync_lost_detail": null,
+   "sync_reasserts": 0,
+   "ego": {
+    "x": 6.0805277824401855,
+    "y": -200.47854614257812,
+    "z": 0.05212533846497536,
+    "yaw": 179.75942993164062,
+    "speed_kmh": 0.7668398402413713,
+    "control": {
+     "throttle": 0.0,
+     "brake": 0.0,
+     "steer": 0.0,
+     "hand_brake": false,
+     "gear": 0
+    }
+   },
+   "cameras": {
+    "preview": {
+     "x": -3250.164031982422,
+     "y": 59.9822998046875,
+     "z": 141054.95635016452,
+     "pitch": -89.5,
+     "yaw": 0.0,
+     "roll": 0.0
+    },
+    "follow": {
+     "x": 1808.0422006101414,
+     "y": -20052.893087183103,
+     "z": 1805.2125338464975,
+     "pitch": -62.0,
+     "yaw": 179.75942993164062,
+     "roll": 0.0
+    }
+   },
+   "events": 3,
+   "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-150405-e8f869",
+   "stop_reason": null,
+   "max_duration_s": 120.0,
+   "arrival_stop_s": 3.0,
+   "arrived": false
+  },
+  "why": null
+ },
+ "start": {
+  "code": 200,
+  "state": "running"
+ },
+ "before": {
+  "backend": {
+   "threads": 55,
+   "rss_mb": 170.0,
+   "handles": 480,
+   "cpu_s": 60.2
+  }
+ },
+ "sessions_before": {
+  "sessions": [
+   {
+    "id": "20261130-142800-d73376",
+    "state": "stopped",
+    "error": null,
+    "map": "Town10HD",
+    "tick": 23,
+    "sim_time": 0.767,
+    "traffic": 0,
+    "traffic_detail": {
+     "requested": 4,
+     "spawn_points": 155,
+     "blueprints": 18,
+     "skipped_clearance": 0,
+     "skipped_gap": 10,
+     "attempted": 4,
+     "spawned": 4,
+     "failed": 0,
+     "reasons": [],
+     "ego_clearance_m": 25.0,
+     "min_gap_m": 25.0
+    },
+    "walkers": 0,
+    "route": {
+     "visible": false,
+     "points": 0,
+     "draw_error": null,
+     "plan": {
+      "points": 0,
+      "length_m": 541.8,
+      "preset_waypoints": 24,
+      "unresolved_waypoints": 0,
+      "hops": 23,
+      "walked": 12,
+      "traced": 11,
+      "failed": 0
+     },
+     "spawn": {
+      "x": -72.2,
+      "y": 132.09,
+      "z": 0.03,
+      "yaw": -161.67,
+      "plan_yaw": -161.68,
+      "plan_first_waypoint": {
+       "road_id": 5,
+       "lane_id": -1,
+       "s": 1.0
+      },
+      "source": "plan_start",
+      "requested_distance_to_plan_start_m": 0.3,
+      "measured": true,
+      "distance_to_plan_start_m": 0.03,
+      "yaw_delta_deg": 0.01
+     }
+    },
+    "preview_degraded": true,
+    "algorithm": {
+     "id": "carla.behavior",
+     "params": {
+      "behavior": "normal",
+      "target_speed_kmh": 50,
+      "ignore_traffic_lights": false,
+      "ignore_stop_signs": false,
+      "ignore_vehicles": false,
+      "sampling_

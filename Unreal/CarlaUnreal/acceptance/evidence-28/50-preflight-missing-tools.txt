@@ -1,0 +1,12 @@
+
+backend     http://127.0.0.1:8799
+carla probe 127.0.0.1:2000
+maps        C:\Temp\acc28-preflight\Platform\Content\Carla\Maps
+carla root  C:\Temp\acc28-preflight\Platform
+tools       C:\Temp\acc28-preflight\Platform\tools
+后端启动预检失败：缺少地图预览渲染模块。
+  缺失文件：C:\Temp\acc28-preflight\Platform\tools\render_map_preview.py
+  tools/ 目录应位于：C:\Temp\acc28-preflight\Platform\tools
+  修复：从完整仓库恢复该文件（例如 git checkout -- Unreal/CarlaUnreal/Source/TestPlatform/Platform/tools/render_map_preview.py），或重新运行 tools\setup.ps1。
+  说明：只复制 backend/ 目录启动后端时不会带上 tools/；以前这会把 ModuleNotFoundError 推迟到用户点开地图时才暴露。
+

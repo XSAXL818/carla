@@ -1,0 +1,286 @@
+{
+ "event": "regress",
+ "at": 1796022545.3383775,
+ "preview": {
+  "ok": true,
+  "code": 200,
+  "post_s": 0.01,
+  "preview_s": 0.66,
+  "id": "20261130-150905-78e788",
+  "status": {
+   "id": "20261130-150905-78e788",
+   "state": "preview",
+   "error": null,
+   "map": "Town05",
+   "tick": 0,
+   "sim_time": 0.0,
+   "traffic": 4,
+   "traffic_detail": {
+    "requested": 4,
+    "spawn_points": 302,
+    "blueprints": 18,
+    "skipped_clearance": 0,
+    "skipped_gap": 4,
+    "attempted": 4,
+    "spawned": 4,
+    "failed": 0,
+    "reasons": [],
+    "ego_clearance_m": 25.0,
+    "min_gap_m": 25.0
+   },
+   "walkers": 0,
+   "route": {
+    "visible": true,
+    "points": 1681,
+    "draw_error": null,
+    "plan": {
+     "points": 1681,
+     "length_m": 3390.1,
+     "preset_waypoints": 10,
+     "unresolved_waypoints": 2,
+     "hops": 6,
+     "walked": 4,
+     "traced": 2,
+     "failed": 3
+    },
+    "spawn": {
+     "x": null,
+     "y": null,
+     "z": null,
+     "yaw": null,
+     "plan_yaw": 179.76,
+     "plan_first_waypoint": {
+      "road_id": 37,
+      "lane_id": -1,
+      "s": 1.0
+     },
+     "source": "plan_start",
+     "requested_distance_to_plan_start_m": 0.3,
+     "measured": false
+    }
+   },
+   "preview_degraded": false,
+   "algorithm": {
+    "id": "carla.behavior",
+    "params": {}
+   },
+   "sync_mode": true,
+   "fixed_delta": 0.03333,
+   "sync_lost": false,
+   "sync_lost_detail": null,
+   "sync_reasserts": 0,
+   "ego": {
+    "x": 6.079177379608154,
+    "y": -200.4788818359375,
+    "z": -0.014043905772268772,
+    "yaw": 179.75784301757812,
+    "speed_kmh": 1.2697589395364681,
+    "control": {
+     "throttle": 0.0,
+     "brake": 0.0,
+     "steer": 0.0,
+     "hand_brake": false,
+     "gear": 0
+    }
+   },
+   "cameras": {
+    "preview": {
+     "x": -3250.164031982422,
+     "y": 59.9822998046875,
+     "z": 141054.95635016452,
+     "pitch": -89.5,
+     "yaw": 0.0,
+     "roll": 0.0
+    },
+    "follow": {
+     "x": 1807.9070203167157,
+     "y": -20052.95989247454,
+     "z": 1798.5956094227731,
+     "pitch": -62.0,
+     "yaw": 179.75784301757812,
+     "roll": 0.0
+    }
+   },
+   "events": 3,
+   "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-150905-78e788",
+   "stop_reason": null,
+   "max_duration_s": 120.0,
+   "arrival_stop_s": 3.0,
+   "arrived": false
+  },
+  "why": null
+ },
+ "before_invalid": {
+  "id": "20261130-150905-78e788",
+  "state": "preview",
+  "map": "Town05"
+ },
+ "invalid_map": {
+  "code": 400,
+  "body": {
+   "detail": "未知地图 'Town99'；可选地图：Town01、Town02、Town03、Town04、Town05、Town06、Town07、Town10HD、Town_C"
+  },
+  "seconds": 0.0
+ },
+ "after_invalid": {
+  "id": "20261130-150905-78e788",
+  "state": "preview",
+  "map": "Town05"
+ },
+ "weather_clear": [
+  200,
+  {
+   "id": "20261130-150905-78e788",
+   "state": "preview",
+   "error": null,
+   "map": "Town05",
+   "tick": 1,
+   "sim_time": 0.033,
+   "traffic": 4,
+   "traffic_detail": {
+    "requested": 4,
+    "spawn_points": 302,
+    "blueprints": 18,
+    "skipped_clearance": 0,
+    "skipped_gap": 4,
+    "attempted": 4,
+    "spawned": 4,
+    "failed": 0,
+    "reasons": [],
+    "ego_clearance_m": 25.0,
+    "min_gap_m": 25.0
+   },
+   "walkers": 0,
+   "route": {
+    "visible": true,
+    "points": 1681,
+    "draw_error": null,
+    "plan": {
+     "points": 1681,
+     "length_m": 3390.1,
+     "preset_waypoints": 10,
+     "unresolved_waypoints": 2,
+     "hops": 6,
+     "walked": 4,
+     "traced": 2,
+     "failed": 3
+    },
+    "spawn": {
+     "x": 6.08,
+     "y": -200.48,
+     "z": -0.01,
+     "yaw": 179.76,
+     "plan_yaw": 179.76,
+     "plan_first_waypoint": {
+      "road_id": 37,
+      "lane_id": -1,
+      "s": 1.0
+     },
+     "source": "plan_start",
+     "requested_distance_to_plan_start_m": 0.3,
+     "measured": true,
+     "distance_to_plan_start_m": 0.05,
+     "yaw_delta_deg": -0.0
+    }
+   },
+   "preview_degraded": false,
+   "algorithm": {
+    "id": "carla.behavior",
+    "params": {}
+   },
+   "sync_mode": true,
+   "fixed_delta": 0.03333,
+   "sync_lost": false,
+   "sync_lost_detail": null,
+   "sync_reasserts": 0,
+   "ego": {
+    "x": 6.079390525817871,
+    "y": -200.4789276123047,
+    "z": 0.00021810746693518013,
+    "yaw": 179.75811767578125,
+    "speed_kmh": 1.6701675248691004,
+    "control": {
+     "throttle": 0.0,
+     "brake": 0.0,
+     "steer": 0.0,
+     "hand_brake": false,
+     "gear": 0
+    }
+   },
+   "cameras": {
+    "preview": {
+     "x": -3250.164031982422,
+     "y": 59.9822998046875,
+     "z": 141054.95635016452,
+     "pitch": -89.5,
+     "yaw": 0.0,
+     "roll": 0.0
+    },
+    "follow": {
+     "x": 1807.9283592360998,
+     "y": -20052.958717734622,
+     "z": 1800.0218107466935,
+     "pitch": -62.0,
+     "yaw": 179.75811767578125,
+     "roll": 0.0
+    }
+   },
+   "events": 4,
+   "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-150905-78e788",
+   "stop_reason": null,
+   "max_duration_s": 120.0,
+   "arrival_stop_s": 3.0,
+   "arrived": false
+  }
+ ],
+ "weather_rain": [
+  200,
+  {
+   "id": "20261130-150905-78e788",
+   "state": "preview",
+   "error": null,
+   "map": "Town05",
+   "tick": 1,
+   "sim_time": 0.033,
+   "traffic": 4,
+   "traffic_detail": {
+    "requested": 4,
+    "spawn_points": 302,
+    "blueprints": 18,
+    "skipped_clearance": 0,
+    "skipped_gap": 4,
+    "attempted": 4,
+    "spawned": 4,
+    "failed": 0,
+    "reasons": [],
+    "ego_clearance_m": 25.0,
+    "min_gap_m": 25.0
+   },
+   "walkers": 0,
+   "route": {
+    "visible": true,
+    "points": 1681,
+    "draw_error": null,
+    "plan": {
+     "points": 1681,
+     "length_m": 3390.1,
+     "preset_waypoints": 10,
+     "unresolved_waypoints": 2,
+     "hops": 6,
+     "walked": 4,
+     "traced": 2,
+     "failed": 3
+    },
+    "spawn": {
+     "x": 6.08,
+     "y": -200.48,
+     "z": -0.01,
+     "yaw": 179.76,
+     "plan_yaw": 179.76,
+     "plan_first_waypoint": {
+      "road_id": 37,
+      "lane_id": -1,
+      "s": 1.0
+     },
+     "source": "plan_start",
+

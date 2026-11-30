@@ -1,0 +1,32 @@
+loop start rounds=30 backend_pid=1252 editor_pid=33612
+round 1 map=Town10HD preview=1.77s start=200 stop=0.02s lost=False threads=54 rss=114.3MB health=9ms rpc_ok=True
+round 2 map=Town05 preview=32.15s start=200 stop=0.0s lost=False threads=54 rss=149.9MB health=38ms rpc_ok=True
+round 3 map=Town10HD preview=52.37s start=200 stop=0.03s lost=False threads=54 rss=135.4MB health=20ms rpc_ok=True
+round 4 map=Town05 preview=29.12s start=200 stop=0.02s lost=False threads=54 rss=147.9MB health=10ms rpc_ok=True
+round 5 map=Town10HD preview=52.01s start=200 stop=0.0s lost=False threads=54 rss=131.6MB health=24ms rpc_ok=True
+round 6 map=Town05 preview=30.03s start=200 stop=0.0s lost=False threads=54 rss=151.8MB health=26ms rpc_ok=True
+round 7 map=Town10HD preview=54.87s start=200 stop=0.0s lost=False threads=54 rss=132.1MB health=29ms rpc_ok=True
+round 8 map=Town05 preview=30.2s start=200 stop=0.0s lost=False threads=54 rss=155.9MB health=8ms rpc_ok=True
+round 9 map=Town10HD preview=52.51s start=200 stop=0.0s lost=False threads=54 rss=133.2MB health=8ms rpc_ok=True
+round 10 map=Town05 preview=28.72s start=200 stop=0.01s lost=False threads=54 rss=153.4MB health=8ms rpc_ok=True
+round 11 map=Town10HD preview=51.02s start=200 stop=0.01s lost=False threads=54 rss=136.8MB health=12ms rpc_ok=True
+round 12 map=Town05 preview=29.94s start=200 stop=0.0s lost=False threads=54 rss=173.5MB health=12ms rpc_ok=True
+round 13 map=Town10HD preview=54.0s start=200 stop=0.0s lost=False threads=54 rss=127.2MB health=9ms rpc_ok=True
+round 14 map=Town05 preview=30.53s start=200 stop=0.03s lost=False threads=54 rss=164.2MB health=8ms rpc_ok=True
+round 15 map=Town10HD preview=52.52s start=200 stop=0.02s lost=False threads=54 rss=143.7MB health=9ms rpc_ok=True
+round 16 map=Town05 preview=28.97s start=200 stop=0.0s lost=False threads=54 rss=159.8MB health=10ms rpc_ok=True
+round 17 map=Town10HD preview=50.31s start=200 stop=0.03s lost=False threads=54 rss=140.3MB health=8ms rpc_ok=True
+round 18 map=Town05 preview=26.72s start=200 stop=0.0s lost=False threads=54 rss=167.4MB health=22ms rpc_ok=True
+round 19 map=Town10HD preview=50.15s start=200 stop=0.0s lost=False threads=55 rss=138.5MB health=18ms rpc_ok=True
+round 20 map=Town05 preview=26.11s start=200 stop=0.01s lost=False threads=54 rss=166.7MB health=19ms rpc_ok=True
+round 21 map=Town10HD preview=48.27s start=200 stop=0.0s lost=False threads=55 rss=153.4MB health=7ms rpc_ok=True
+round 22 map=Town05 preview=27.56s start=200 stop=0.0s lost=False threads=54 rss=178.0MB health=29ms rpc_ok=True
+round 23 map=Town10HD preview=50.03s start=200 stop=0.0s lost=False threads=55 rss=129.9MB health=20ms rpc_ok=True
+round 24 map=Town05 preview=26.73s start=200 stop=0.03s lost=False threads=55 rss=163.9MB health=7ms rpc_ok=True
+round 25 map=Town10HD preview=50.73s start=200 stop=0.02s lost=False threads=54 rss=129.0MB health=7ms rpc_ok=True
+round 26 map=Town05 preview=26.77s start=200 stop=0.0s lost=False threads=54 rss=167.8MB health=7ms rpc_ok=True
+round 27 map=Town10HD preview=50.14s start=200 stop=0.0s lost=False threads=54 rss=154.8MB health=33ms rpc_ok=True
+round 28 map=Town05 preview=26.87s start=200 stop=0.02s lost=False threads=55 rss=169.9MB health=8ms rpc_ok=True
+round 29 map=Town10HD preview=48.65s start=200 stop=0.0s lost=False threads=55 rss=156.4MB health=8ms rpc_ok=True
+round 30 map=Town05 preview=26.46s start=200 stop=0.03s lost=False threads=54 rss=171.1MB health=10ms rpc_ok=True
+loop done

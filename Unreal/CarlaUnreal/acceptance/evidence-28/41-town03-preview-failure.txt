@@ -1,0 +1,11 @@
+Town03 preview failure (round 2 of the loop), evidence:
+  POST /sessions/preview_map {"map":"Town03"} -> 200, session 20261130-142918-425091
+  state after 245 s: error, error="路线计划为空：无法确定主车出生位姿"
+  events: map_ready_timeout detail="地图就绪检查：超时，等待上限 30 s，实际 30.15 s，尝试 142 次，航点 0/18 可解析，拓扑 503"
+          route_plan detail="路线计划：0 段（沿车道 0，跨路 0，失败 17），0 点，0 m，预设航点 18 个"
+  retried on an already-loaded Town03: 30.4 s -> state error (same message)
+  control: Town05 -> preview 39.9 s; Town10HD -> preview 80.5 s (both OK)
+  editor log: LogCarla: Loaded OpenDrive file 'Content/Carla/Maps/OpenDrive/Town03_Opt.xodr' (twice)
+              LoadErrors: ... MF_WorldspaceColorVariation dependent package
+              /Game/Functions/Engine_MaterialFunctions02/Utility/BreakOutFloat3Components not available
+              LoadErrors: ... BaseUSDImportVehicle dependent package AnimBP_USDVehicleBase not available

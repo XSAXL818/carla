@@ -1,0 +1,7 @@
+--- markers (Town05_Opt):
+[15:15:03] LogWorld: Bringing World /Game/Carla/Maps/Town05_Opt.Town05_Opt up for play (max tick rate 0) at 2026.11.30-15.15.02
+[15:15:34] LogTestPlatform: panel gate: run started on /Game/Carla/Maps/Town05_Opt: not an entry map, the panel stays off even if an entry map is loaded later
+[15:15:34] LogTestPlatform: panel gate: run started on /Game/Carla/Maps/Town05_Opt: not an entry map, the panel stays off even if an entry map is loaded later
+[15:15:34] LogTestPlatform: map /Game/Carla/Maps/Town05_Opt: config panel disabled (this run started on /Game/Carla/Maps/Town05_Opt, which is not an entry map)
+alive_before_kill=True pid=16448
+unrealeditor_left=False

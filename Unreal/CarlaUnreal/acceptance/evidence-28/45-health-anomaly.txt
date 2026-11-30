@@ -1,0 +1,309 @@
+{
+ "event": "health_anomaly",
+ "at": 1796022351.5805893,
+ "editor_pid": 33612,
+ "preview": {
+  "ok": true,
+  "code": 200,
+  "post_s": 0.65,
+  "preview_s": 0.68,
+  "id": "20261130-150552-252acb",
+  "status": {
+   "id": "20261130-150552-252acb",
+   "state": "preview",
+   "error": null,
+   "map": "Town05",
+   "tick": 1,
+   "sim_time": 0.033,
+   "traffic": 4,
+   "traffic_detail": {
+    "requested": 4,
+    "spawn_points": 302,
+    "blueprints": 18,
+    "skipped_clearance": 0,
+    "skipped_gap": 4,
+    "attempted": 4,
+    "spawned": 4,
+    "failed": 0,
+    "reasons": [],
+    "ego_clearance_m": 25.0,
+    "min_gap_m": 25.0
+   },
+   "walkers": 0,
+   "route": {
+    "visible": true,
+    "points": 1681,
+    "draw_error": null,
+    "plan": {
+     "points": 1681,
+     "length_m": 3390.1,
+     "preset_waypoints": 10,
+     "unresolved_waypoints": 2,
+     "hops": 6,
+     "walked": 4,
+     "traced": 2,
+     "failed": 3
+    },
+    "spawn": {
+     "x": 6.08,
+     "y": -200.48,
+     "z": -0.01,
+     "yaw": 179.76,
+     "plan_yaw": 179.76,
+     "plan_first_waypoint": {
+      "road_id": 37,
+      "lane_id": -1,
+      "s": 1.0
+     },
+     "source": "plan_start",
+     "requested_distance_to_plan_start_m": 0.3,
+     "measured": true,
+     "distance_to_plan_start_m": 0.05,
+     "yaw_delta_deg": -0.0
+    }
+   },
+   "preview_degraded": false,
+   "algorithm": {
+    "id": "carla.behavior",
+    "params": {}
+   },
+   "sync_mode": true,
+   "fixed_delta": 0.03333,
+   "sync_lost": false,
+   "sync_lost_detail": null,
+   "sync_reasserts": 0,
+   "ego": {
+    "x": 6.079575538635254,
+    "y": -200.4780731201172,
+    "z": 0.0024755073245614767,
+    "yaw": 179.75743103027344,
+    "speed_kmh": 1.7107538022716593,
+    "control": {
+     "throttle": 0.0,
+     "brake": 0.0,
+     "steer": 0.0,
+     "hand_brake": false,
+     "gear": 0
+    }
+   },
+   "cameras": {
+    "preview": {
+     "x": -3250.164031982422,
+     "y": 59.9822998046875,
+     "z": 141054.95635016452,
+     "pitch": -89.5,
+     "yaw": 0.0,
+     "roll": 0.0
+    },
+    "follow": {
+     "x": 1807.9467997201039,
+     "y": -20052.887649457243,
+     "z": 1800.2475507324561,
+     "pitch": -62.0,
+     "yaw": 179.75743103027344,
+     "roll": 0.0
+    }
+   },
+   "events": 4,
+   "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261130-150552-252acb",
+   "stop_reason": null,
+   "max_duration_s": 120.0,
+   "arrival_stop_s": 3.0,
+   "arrived": false
+  },
+  "why": null
+ },
+ "health_normal": {
+  "ms": 12,
+  "http": 200,
+  "connected": true,
+  "carla_error": "",
+  "rpc_healthy": true,
+  "consecutive_timeouts": 0,
+  "total_timeouts": 0,
+  "total_calls": 1363,
+  "seconds_since_last_success": 0.01,
+  "seconds_since_last_timeout": null,
+  "last_error": ""
+ },
+ "while_suspended": [
+  {
+   "t": 1.0,
+   "health": {
+    "ms": 753,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1386,
+    "seconds_since_last_success": 0.64,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 2.77,
+   "health": {
+    "ms": 37,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1403,
+    "seconds_since_last_success": 0.03,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 3.81,
+   "health": {
+    "ms": 9,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1419,
+    "seconds_since_last_success": 0.05,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 4.82,
+   "health": {
+    "ms": 11,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1428,
+    "seconds_since_last_success": 0.01,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 5.83,
+   "health": {
+    "ms": 209,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1443,
+    "seconds_since_last_success": 0.0,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 7.05,
+   "health": {
+    "ms": 285,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1464,
+    "seconds_since_last_success": 0.03,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 8.34,
+   "health": {
+    "ms": 210,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1481,
+    "seconds_since_last_success": 0.19,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 9.55,
+   "health": {
+    "ms": 358,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1501,
+    "seconds_since_last_success": 0.21,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 10.92,
+   "health": {
+    "ms": 115,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1520,
+    "seconds_since_last_success": 0.05,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  },
+  {
+   "t": 12.04,
+   "health": {
+    "ms": 491,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1544,
+    "seconds_since_last_success": 0.06,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  }
+ ],
+ "after_resume": [
+  {
+   "t": 1.29,
+   "health": {
+    "ms": 276,
+    "http": 200,
+    "connected": true,
+    "carla_error": "",
+    "rpc_healthy": true,
+    "consecutive_timeouts": 0,
+    "total_timeouts": 0,
+    "total_calls": 1569,
+    "seconds_since_last_success": 0.05,
+    "seconds_since_last_timeout": null,
+    "last_error": ""
+   }
+  }
+ ]
+}
