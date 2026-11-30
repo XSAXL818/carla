@@ -9,98 +9,98 @@
    "name": "城市环线",
    "kind": "loop",
    "note": "回到起点的闭环，适合反复起停与信号灯工况",
-   "length_m": 615.8,
+   "length_m": 739.9,
    "roads": 9,
    "waypoints": [
     {
-     "road_id": 8,
+     "road_id": 12,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 8,
+     "road_id": 12,
      "lane_id": -1,
-     "s": 307.69
+     "s": 223.25
     },
     {
-     "road_id": 11,
-     "lane_id": -1,
-     "s": 14.82
-    },
-    {
-     "road_id": 11,
+     "road_id": 201,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 0,
+     "road_id": 201,
+     "lane_id": -1,
+     "s": 18.56
+    },
+    {
+     "road_id": 19,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 0,
+     "road_id": 19,
      "lane_id": -1,
-     "s": 35.36
+     "s": 107.29
     },
     {
-     "road_id": 40,
+     "road_id": 169,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 40,
+     "road_id": 169,
      "lane_id": -1,
-     "s": 21.6
+     "s": 17.43
     },
     {
-     "road_id": 1,
+     "road_id": 6,
+     "lane_id": 1,
+     "s": 223.1
+    },
+    {
+     "road_id": 6,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 108,
+     "lane_id": 1,
+     "s": 16.75
+    },
+    {
+     "road_id": 108,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 24,
+     "lane_id": 1,
+     "s": 107.97
+    },
+    {
+     "road_id": 24,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 256,
+     "lane_id": 1,
+     "s": 17.57
+    },
+    {
+     "road_id": 256,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 12,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 1,
+     "road_id": 12,
      "lane_id": -1,
-     "s": 156.55
-    },
-    {
-     "road_id": 41,
-     "lane_id": -1,
-     "s": 21.6
-    },
-    {
-     "road_id": 41,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 0,
-     "lane_id": -1,
-     "s": 35.36
-    },
-    {
-     "road_id": 0,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 11,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 11,
-     "lane_id": -1,
-     "s": 14.82
-    },
-    {
-     "road_id": 8,
-     "lane_id": -1,
-     "s": 307.69
-    },
-    {
-     "road_id": 8,
-     "lane_id": -1,
-     "s": 1.0
+     "s": 223.25
     }
    ]
   },
@@ -124,12 +124,12 @@
     },
     {
      "road_id": 11,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 14.82
     },
     {
      "road_id": 11,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     },
     {
@@ -163,12 +163,12 @@
      "s": 156.55
     },
     {
-     "road_id": 61,
+     "road_id": 62,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 61,
+     "road_id": 62,
      "lane_id": -1,
      "s": 22.12
     },
@@ -183,12 +183,12 @@
      "s": 41.27
     },
     {
-     "road_id": 117,
+     "road_id": 118,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 117,
+     "road_id": 118,
      "lane_id": -1,
      "s": 22.31
     },
@@ -204,12 +204,12 @@
     },
     {
      "road_id": 13,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 16.22
     },
     {
      "road_id": 13,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     },
     {
@@ -224,12 +224,12 @@
     },
     {
      "road_id": 20,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 15.7
     },
     {
      "road_id": 20,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     },
     {
@@ -243,12 +243,12 @@
      "s": 68.63
     },
     {
-     "road_id": 93,
+     "road_id": 94,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 93,
+     "road_id": 94,
      "lane_id": -1,
      "s": 20.98
     },
@@ -284,12 +284,12 @@
     },
     {
      "road_id": 14,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 15.38
     },
     {
      "road_id": 14,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     }
    ]
@@ -299,98 +299,98 @@
    "name": "跨图长途",
    "kind": "cross",
    "note": "拓扑上最远的两点，适合长距离导航与能耗统计",
-   "length_m": 1060.6,
+   "length_m": 996.0,
    "roads": 19,
    "waypoints": [
     {
-     "road_id": 13,
+     "road_id": 117,
+     "lane_id": 1,
+     "s": 22.31
+    },
+    {
+     "road_id": 117,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 2,
+     "lane_id": 1,
+     "s": 41.27
+    },
+    {
+     "road_id": 2,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 83,
+     "lane_id": 1,
+     "s": 18.13
+    },
+    {
+     "road_id": 83,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 25,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 13,
+     "road_id": 25,
      "lane_id": -1,
-     "s": 16.22
+     "s": 34.18
     },
     {
-     "road_id": 3,
-     "lane_id": -1,
-     "s": 67.35
-    },
-    {
-     "road_id": 3,
+     "road_id": 339,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 133,
+     "road_id": 339,
+     "lane_id": -1,
+     "s": 17.69
+    },
+    {
+     "road_id": 10,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 133,
+     "road_id": 10,
      "lane_id": -1,
-     "s": 11.18
+     "s": 156.99
     },
     {
-     "road_id": 21,
+     "road_id": 229,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 21,
+     "road_id": 229,
      "lane_id": -1,
-     "s": 33.91
+     "s": 18.71
     },
     {
-     "road_id": 178,
+     "road_id": 17,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 178,
+     "road_id": 17,
      "lane_id": -1,
-     "s": 21.0
+     "s": 50.55
     },
     {
-     "road_id": 22,
+     "road_id": 296,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 22,
+     "road_id": 296,
      "lane_id": -1,
-     "s": 50.69
-    },
-    {
-     "road_id": 307,
-     "lane_id": -1,
-     "s": 11.27
-    },
-    {
-     "road_id": 307,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 4,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 4,
-     "lane_id": -1,
-     "s": 223.22
-    },
-    {
-     "road_id": 297,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 297,
-     "lane_id": -1,
-     "s": 12.09
+     "s": 22.09
     },
     {
      "road_id": 18,
@@ -423,14 +423,14 @@
      "s": 107.29
     },
     {
-     "road_id": 145,
-     "lane_id": -1,
-     "s": 10.95
-    },
-    {
-     "road_id": 145,
+     "road_id": 150,
      "lane_id": -1,
      "s": 1.0
+    },
+    {
+     "road_id": 150,
+     "lane_id": -1,
+     "s": 17.36
     },
     {
      "road_id": 7,
@@ -444,12 +444,12 @@
     },
     {
      "road_id": 14,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 15.38
     },
     {
      "road_id": 14,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     },
     {
@@ -464,12 +464,12 @@
     },
     {
      "road_id": 11,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 14.82
     },
     {
      "road_id": 11,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     },
     {
@@ -499,237 +499,137 @@
    "name": "路口穿行",
    "kind": "turns",
    "note": "高频路口转向，适合验证转向与让行逻辑",
-   "length_m": 1426.3,
+   "length_m": 1513.4,
    "roads": 24,
    "waypoints": [
     {
-     "road_id": 8,
+     "road_id": 9,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 8,
+     "road_id": 9,
      "lane_id": -1,
-     "s": 307.69
+     "s": 42.6
     },
     {
-     "road_id": 11,
-     "lane_id": -1,
-     "s": 14.82
-    },
-    {
-     "road_id": 11,
+     "road_id": 355,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 0,
+     "road_id": 355,
+     "lane_id": -1,
+     "s": 21.18
+    },
+    {
+     "road_id": 10,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 0,
+     "road_id": 10,
      "lane_id": -1,
-     "s": 35.36
+     "s": 156.99
     },
     {
-     "road_id": 40,
+     "road_id": 229,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 40,
+     "road_id": 229,
      "lane_id": -1,
-     "s": 21.6
+     "s": 18.71
     },
     {
-     "road_id": 1,
+     "road_id": 17,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 1,
+     "road_id": 17,
      "lane_id": -1,
-     "s": 156.55
+     "s": 50.55
     },
     {
-     "road_id": 62,
+     "road_id": 296,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 62,
+     "road_id": 296,
      "lane_id": -1,
-     "s": 22.12
+     "s": 22.09
     },
     {
-     "road_id": 2,
+     "road_id": 18,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 2,
+     "road_id": 18,
      "lane_id": -1,
-     "s": 41.27
+     "s": 40.98
     },
     {
-     "road_id": 118,
+     "road_id": 218,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 118,
+     "road_id": 218,
      "lane_id": -1,
-     "s": 22.31
+     "s": 22.51
     },
     {
-     "road_id": 3,
+     "road_id": 19,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 3,
+     "road_id": 19,
      "lane_id": -1,
-     "s": 67.35
+     "s": 107.29
     },
     {
-     "road_id": 117,
-     "lane_id": -1,
-     "s": 22.31
-    },
-    {
-     "road_id": 117,
+     "road_id": 169,
      "lane_id": -1,
      "s": 1.0
     },
     {
-     "road_id": 2,
+     "road_id": 169,
      "lane_id": -1,
-     "s": 41.27
-    },
-    {
-     "road_id": 2,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 61,
-     "lane_id": -1,
-     "s": 22.12
-    },
-    {
-     "road_id": 61,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 1,
-     "lane_id": -1,
-     "s": 156.55
-    },
-    {
-     "road_id": 1,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 40,
-     "lane_id": -1,
-     "s": 21.6
-    },
-    {
-     "road_id": 40,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 0,
-     "lane_id": -1,
-     "s": 35.36
-    },
-    {
-     "road_id": 0,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 11,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 11,
-     "lane_id": -1,
-     "s": 14.82
-    },
-    {
-     "road_id": 8,
-     "lane_id": -1,
-     "s": 307.69
-    },
-    {
-     "road_id": 8,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 14,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 14,
-     "lane_id": -1,
-     "s": 15.38
-    },
-    {
-     "road_id": 7,
-     "lane_id": -1,
-     "s": 35.35
-    },
-    {
-     "road_id": 7,
-     "lane_id": -1,
-     "s": 1.0
-    },
-    {
-     "road_id": 157,
-     "lane_id": -1,
-     "s": 21.01
-    },
-    {
-     "road_id": 157,
-     "lane_id": -1,
-     "s": 1.0
+     "s": 17.43
     },
     {
      "road_id": 6,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 223.1
     },
     {
      "road_id": 6,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     },
     {
      "road_id": 93,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 20.98
     },
     {
      "road_id": 93,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     },
     {
      "road_id": 5,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 68.63
     },
     {
      "road_id": 5,
-     "lane_id": -1,
+     "lane_id": 1,
      "s": 1.0
     },
     {
@@ -741,6 +641,106 @@
      "road_id": 20,
      "lane_id": -1,
      "s": 15.7
+    },
+    {
+     "road_id": 15,
+     "lane_id": 1,
+     "s": 306.64
+    },
+    {
+     "road_id": 15,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 13,
+     "lane_id": -1,
+     "s": 1.0
+    },
+    {
+     "road_id": 13,
+     "lane_id": -1,
+     "s": 16.22
+    },
+    {
+     "road_id": 3,
+     "lane_id": 1,
+     "s": 67.35
+    },
+    {
+     "road_id": 3,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 117,
+     "lane_id": 1,
+     "s": 22.31
+    },
+    {
+     "road_id": 117,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 2,
+     "lane_id": 1,
+     "s": 41.27
+    },
+    {
+     "road_id": 2,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 61,
+     "lane_id": 1,
+     "s": 22.12
+    },
+    {
+     "road_id": 61,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 1,
+     "lane_id": 1,
+     "s": 156.55
+    },
+    {
+     "road_id": 1,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 41,
+     "lane_id": 1,
+     "s": 21.6
+    },
+    {
+     "road_id": 41,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 0,
+     "lane_id": 1,
+     "s": 35.36
+    },
+    {
+     "road_id": 0,
+     "lane_id": 1,
+     "s": 1.0
+    },
+    {
+     "road_id": 11,
+     "lane_id": -1,
+     "s": 1.0
+    },
+    {
+     "road_id": 11,
+     "lane_id": -1,
+     "s": 14.82
     }
    ]
   }

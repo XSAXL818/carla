@@ -8,8 +8,8 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 0.59,
-     "waypoints": 18
+     "length_km": 0.54,
+     "waypoints": 22
     },
     {
      "id": "turns",
@@ -24,27 +24,9 @@
    "junctions": 5,
    "presets": [
     {
-     "id": "loop",
-     "name": "城市环线",
-     "length_km": 0.64,
-     "waypoints": 10
-    },
-    {
      "id": "arterial",
      "name": "干道直行",
      "length_km": 0.56,
-     "waypoints": 8
-    },
-    {
-     "id": "cross",
-     "name": "跨图长途",
-     "length_km": 3.0,
-     "waypoints": 10
-    },
-    {
-     "id": "turns",
-     "name": "路口穿行",
-     "length_km": 0.58,
      "waypoints": 8
     }
    ]
@@ -56,7 +38,7 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 0.62,
+     "length_km": 0.74,
      "waypoints": 18
     },
     {
@@ -68,13 +50,13 @@
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 1.06,
+     "length_km": 1.0,
      "waypoints": 38
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 1.43,
+     "length_km": 1.51,
      "waypoints": 48
     }
    ]
@@ -86,8 +68,8 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 0.4,
-     "waypoints": 18
+     "length_km": 0.55,
+     "waypoints": 26
     },
     {
      "id": "arterial",
@@ -98,13 +80,13 @@
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 0.5,
-     "waypoints": 26
+     "length_km": 0.63,
+     "waypoints": 34
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 0.95,
+     "length_km": 0.98,
      "waypoints": 48
     }
    ]
@@ -116,25 +98,13 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 1.17,
+     "length_km": 0.5,
      "waypoints": 18
-    },
-    {
-     "id": "arterial",
-     "name": "干道直行",
-     "length_km": 0.92,
-     "waypoints": 20
-    },
-    {
-     "id": "cross",
-     "name": "跨图长途",
-     "length_km": 1.69,
-     "waypoints": 48
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 0.91,
+     "length_km": 1.34,
      "waypoints": 48
     }
    ]
@@ -146,8 +116,8 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 0.87,
-     "waypoints": 10
+     "length_km": 0.47,
+     "waypoints": 18
     },
     {
      "id": "arterial",
@@ -158,13 +128,13 @@
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 2.19,
-     "waypoints": 22
+     "length_km": 3.1,
+     "waypoints": 42
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 1.2,
+     "length_km": 1.02,
      "waypoints": 48
     }
    ]
@@ -176,25 +146,25 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 1.17,
-     "waypoints": 10
+     "length_km": 0.46,
+     "waypoints": 20
     },
     {
      "id": "arterial",
      "name": "干道直行",
-     "length_km": 1.97,
-     "waypoints": 54
+     "length_km": 0.43,
+     "waypoints": 36
     },
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 1.05,
-     "waypoints": 46
+     "length_km": 1.88,
+     "waypoints": 48
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 0.99,
+     "length_km": 0.91,
      "waypoints": 48
     }
    ]
@@ -206,8 +176,8 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 0.63,
-     "waypoints": 18
+     "length_km": 0.47,
+     "waypoints": 26
     },
     {
      "id": "arterial",
@@ -218,13 +188,13 @@
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 1.23,
-     "waypoints": 44
+     "length_km": 2.12,
+     "waypoints": 74
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 1.66,
+     "length_km": 1.64,
      "waypoints": 48
     }
    ]
@@ -236,8 +206,8 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 0.51,
-     "waypoints": 10
+     "length_km": 0.44,
+     "waypoints": 22
     },
     {
      "id": "arterial",
@@ -248,13 +218,13 @@
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 0.67,
-     "waypoints": 42
+     "length_km": 0.73,
+     "waypoints": 48
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 1.08,
+     "length_km": 1.12,
      "waypoints": 48
     }
    ]
@@ -296,8 +266,8 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 1.33,
-     "waypoints": 10
+     "length_km": 1.93,
+     "waypoints": 20
     },
     {
      "id": "arterial",
@@ -314,8 +284,8 @@
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 7.58,
-     "waypoints": 10
+     "length_km": 2.59,
+     "waypoints": 14
     }
    ]
   },
@@ -326,8 +296,8 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 1.39,
-     "waypoints": 10
+     "length_km": 1.28,
+     "waypoints": 14
     },
     {
      "id": "arterial",
@@ -338,14 +308,14 @@
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 4.73,
-     "waypoints": 124
+     "length_km": 4.46,
+     "waypoints": 38
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 2.04,
-     "waypoints": 30
+     "length_km": 1.16,
+     "waypoints": 48
     }
    ]
   },
@@ -356,8 +326,8 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 1.31,
-     "waypoints": 10
+     "length_km": 1.1,
+     "waypoints": 14
     },
     {
      "id": "arterial",
@@ -368,14 +338,14 @@
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 4.87,
-     "waypoints": 66
+     "length_km": 3.46,
+     "waypoints": 56
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 1.87,
-     "waypoints": 30
+     "length_km": 2.44,
+     "waypoints": 26
     }
    ]
   },
@@ -386,26 +356,20 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 0.8,
-     "waypoints": 10
+     "length_km": 0.99,
+     "waypoints": 14
     },
     {
      "id": "arterial",
      "name": "干道直行",
-     "length_km": 1.35,
-     "waypoints": 44
+     "length_km": 1.14,
+     "waypoints": 48
     },
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 3.05,
-     "waypoints": 116
-    },
-    {
-     "id": "turns",
-     "name": "路口穿行",
-     "length_km": 1.46,
-     "waypoints": 48
+     "length_km": 3.25,
+     "waypoints": 138
     }
    ]
   },
@@ -416,26 +380,26 @@
     {
      "id": "loop",
      "name": "城市环线",
-     "length_km": 0.8,
-     "waypoints": 10
+     "length_km": 0.88,
+     "waypoints": 14
     },
     {
      "id": "arterial",
      "name": "干道直行",
-     "length_km": 1.23,
-     "waypoints": 36
+     "length_km": 1.43,
+     "waypoints": 38
     },
     {
      "id": "cross",
      "name": "跨图长途",
-     "length_km": 2.95,
+     "length_km": 4.56,
      "waypoints": 72
     },
     {
      "id": "turns",
      "name": "路口穿行",
-     "length_km": 1.71,
-     "waypoints": 40
+     "length_km": 1.63,
+     "waypoints": 48
     }
    ]
   }

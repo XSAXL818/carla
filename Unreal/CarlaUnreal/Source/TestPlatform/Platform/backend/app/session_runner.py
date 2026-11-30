@@ -1006,8 +1006,9 @@ class Session:
         # and let the caller skip the point.
         return None
 
-    def _waypoint_spec_travel_sign(self, index: int) -> int | None:
-        """Which way the preset travels through ``self.route_waypoints[index]``.
+    @staticmethod
+    def _spec_travel_sign(specs: list[dict], index: int) -> int | None:
+        """Which way a preset travels through ``specs[index]``.
 
         Taken from the neighbouring waypoint on the same road: a positive delta
         in ``s`` towards that neighbour means the route goes along +s there, and
@@ -1015,8 +1016,10 @@ class Session:
         entry point is followed by the exit, an exit point follows the entry).
         Without such a neighbour (a road visited only once, one point) the
         direction is unknown and the caller passes None.
+
+        Static because the readiness probe and the full resolution must not be
+        able to disagree about the direction: both call this one function.
         """
-        specs = self.route_waypoints
         if not 0 <= index < len(specs):
             return None
         spec = specs[index]
@@ -1033,15 +1036,78 @@ class Session:
                 return 1 if delta > 0 else -1
         return None
 
+    def _waypoint_spec_travel_sign(self, index: int) -> int | None:
+        """Direction for ``self.route_waypoints[index]`` (see ``_spec_travel_sign``)."""
+        return self._spec_travel_sign(self.route_waypoints, index)
+
+    def _resolve_waypoint_spec(self, specs: list[dict], index: int):
+        """One preset waypoint as a driving-lane ``carla.Waypoint``, or None.
+
+        The single source of truth for "does this preset waypoint resolve":
+        ``_wait_for_map_ready()``'s cheap probe calls it with index 0 and the
+        full resolution calls it for every index, so the probe can never pass a
+        waypoint the full walk then rejects (it used to: the probe only asked
+        whether the lane *existed*, not whether it was a driving lane travelling
+        the route's way, and waited out the whole readiness timeout on every
+        preset whose first lane was a shoulder).
+        """
+        spec = specs[index]
+        return self._waypoint_at(int(spec["road_id"]), int(spec["lane_id"]),
+                                 float(spec["s"]),
+                                 self._spec_travel_sign(specs, index))
+
     def _resolve_route_waypoints(self) -> list:
         """Every preset waypoint as a carla.Waypoint on a driving lane, in order."""
-        resolved = []
-        for i, spec in enumerate(self.route_waypoints):
-            waypoint = self._waypoint_at(int(spec["road_id"]), int(spec["lane_id"]),
-                                         float(spec["s"]),
-                                         self._waypoint_spec_travel_sign(i))
-            resolved.append(waypoint)
-        return resolved
+        return [self._resolve_waypoint_spec(self.route_waypoints, i)
+                for i in range(len(self.route_waypoints))]
+
+    def _lane_types_at(self, road_id: int, s: float) -> list[str]:
+        """Distinct lane types the map reports at one ``(road, s)``, for messages.
+
+        Probes the driving and opposite sides of the reference line, so an
+        all-waypoints-unresolvable error can say what is actually there
+        ("Shoulder/Sidewalk") instead of the misleading silence of a ``None``
+        waypoint. Only ever runs on the all-failed path, never in the poll.
+        """
+        if self.map is None:
+            return []
+        seen: list[str] = []
+        # Lane 0 is the OpenDRIVE reference line, not a lane: asking for it can
+        # return a synthetic waypoint whose type prints as "NONE", which would
+        # pollute the diagnostic. Probe only real lanes.
+        for lane in (1, 2, 3, 4, 5, 6, -1, -2, -3, -4, -5, -6):
+            try:
+                waypoint = self.map.get_waypoint_xodr(road_id, lane, s)
+            except Exception:  # noqa: BLE001
+                waypoint = None
+            if waypoint is None:
+                continue
+            name = str(waypoint.lane_type).rsplit(".", 1)[-1]
+            if name not in seen:
+                seen.append(name)
+        return seen
+
+    def _unresolvable_route_error(self, expected: int, ready: bool) -> SessionError:
+        """Error for "not one preset waypoint resolved", naming the first failure.
+
+        Old behaviour let this fall through to ``_spawn_ego()``'s generic
+        "路线计划为空", which said nothing about *which* preset waypoint or road
+        was broken. This one carries the preset id, the failure count, the first
+        failing ``road/lane/s`` and the lane types actually present there.
+        """
+        first = self.route_waypoints[0]
+        road_id = int(first["road_id"])
+        lane_id = int(first["lane_id"])
+        s = float(first["s"])
+        types = self._lane_types_at(road_id, s)
+        preset_id = (self.config.get("route") or {}).get("preset_id") or "custom"
+        type_text = "/".join(types) if types else "NONE"
+        map_state = "地图已就绪" if ready else "地图就绪检查超时"
+        return SessionError(
+            f"路线预设 '{preset_id}' 的 {expected} 个航点全部无法解析："
+            f"首个失败 road={road_id} lane={lane_id} s={s!r}"
+            f"（该位置没有与该路线方向一致的 Driving 车道，实际车道类型：{type_text}；"
+            f"{map_state}）。请重跑 tools/gen_route_presets.py 重新生成该地图的预设。")
 
     def _map_topology_size(self):
         """Number of segments in the map's topology graph, or None if unreadable."""
@@ -1073,7 +1139,7 @@ class Session:
         so the full resolution runs exactly once.
         """
         expected = len(self.route_waypoints)
-        first = self.route_waypoints[0] if self.route_waypoints else None
+        has_first = bool(self.route_waypoints)
         started = time.time()
         attempts = 0
         topology_n = None
@@ -1081,16 +1147,18 @@ class Session:
         while True:
             attempts += 1
             # Cheap readiness probe: the topology must be non-empty (that is
-            # the edge source for trace_route) and one known preset waypoint
-            # must resolve. Only once both hold is the full resolution below
-            # worth its ~13 RPCs per waypoint.
+            # the edge source for trace_route) and the first preset waypoint
+            # must resolve *the same way the full walk resolves it* -- driving
+            # lane, travel direction included. It is the same call the full
+            # resolution makes below, so the two cannot disagree; that is also
+            # why it stays cheap: for a preset waypoint it is one
+            # get_waypoint_xodr plus a lane-type/direction check.
             topology_n = self._map_topology_size()
             probe_ok = False
-            if first is not None and self.map is not None:
+            if has_first and self.map is not None:
                 try:
-                    probe_ok = self.map.get_waypoint_xodr(
-                        int(first["road_id"]), int(first["lane_id"]),
-                        float(first["s"])) is not None
+                    probe_ok = self._resolve_waypoint_spec(
+                        self.route_waypoints, 0) is not None
                 except Exception:  # noqa: BLE001
                     probe_ok = False
             if expected == 0 or (bool(topology_n) and probe_ok):
@@ -1116,6 +1184,12 @@ class Session:
             "detail": detail,
         })
         print(f"[session {self.id}] {detail}", flush=True)
+        if expected and resolved_n == 0 and self.map is not None:
+            # Not one waypoint resolved: fail here, naming the preset and the
+            # first broken road, instead of later from _spawn_ego() with a
+            # message that cannot be acted on. A missing map (connection lost)
+            # keeps the old path -- there is no preset waypoint to blame yet.
+            raise self._unresolvable_route_error(expected, ready)
         return resolved, ready
 
     # ------------------------------------------------------------------ #
