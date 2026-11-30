@@ -210,6 +210,13 @@ private:
 	void RebuildRunSettings();
 	void RebuildSummary();
 	void UpdateChrome();
+	/**
+	 * Write 运行设置 -> 时间步长 from the clock the backend reports
+	 * (Session.FixedDelta when the session is active and synchronous, 「—」
+	 * otherwise). Called from UpdateChrome, so the row follows the same refresh
+	 * cadence as the top-bar chips instead of freezing a build-time constant.
+	 */
+	void UpdateTimestepText();
 	EActiveTimerReturnType TickRefresh(double Time, float DeltaTime);
 
 	// ---- backend card (state follows the live /health answer, see UpdateChrome)
@@ -268,6 +275,13 @@ private:
 	/** 同步模式 chip: the clock the backend reports, never a constant */
 	TSharedPtr<STextBlock> SyncChipText;
 	/**
+	 * 运行设置 -> 时间步长 的读数 ("0.10 s · 10 Hz"). It is a live value the
+	 * backend reports, so it is assigned once in RebuildRunSettings and then
+	 * kept in step by UpdateTimestepText: assigning a constant here (0.05 s ·
+	 * 20 Hz) printed a number that was only true for the one default delta.
+	 */
+	TSharedPtr<STextBlock> TimestepText;
+	/**
 	 * <n> fps chip, right of the sync chip. The top bar is the only part of the
 	 * panel that is visible in every layout (config, run, expanded), which is why
 	 * the readout lives there. Its text is set by SetFrameRate, never rebuilt.
@@ -315,6 +329,15 @@ private:
 	/** last endpoint printed in the chip, so a moved backend still repaints */
 	bool bLastCarlaEndpointKnown = false;
 	int32 LastCarlaPort = 0;
+	/**
+	 * Last clock the 时间步长 row was painted with. The polled session can change
+	 * its fixed delta / sync mode / activity without moving any of the backend
+	 * or CARLA flags above, so these three are inputs of the repaint gate too
+	 * (see TickRefresh) — otherwise the row would keep the old number.
+	 */
+	bool bLastSyncMode = false;
+	float LastFixedDelta = 0.f;
+	bool bLastSessionActive = false;
 	/**
 	 * The backend says a map load is in flight (preview_loading). Together with
 	 * bLoadingMap it closes the window in which /health cannot be believed.

@@ -83,11 +83,16 @@ namespace
 		return ComSpec.IsEmpty() ? FString(TEXT("C:/Windows/System32/cmd.exe")) : ComSpec;
 	}
 
-	/** 0 disables the automatic run.py spawn so a hand-started backend wins. */
+	/**
+	 * 0 disables the automatic run.py spawn so a hand-started backend wins.
+	 * Shares the switch with UTestPlatformSettings::BackendAutoStart: the spawn
+	 * happens only while both are on, so an ini-only setup can turn it off too
+	 * (see FTestPlatformModule::TryStartBackend).
+	 */
 	TAutoConsoleVariable<int32> CVarBackendAutoStart(
 		TEXT("TestPlatform.BackendAutoStart"),
 		1,
-		TEXT("Spawn the Python backend automatically when nothing answers on the backend URL (0 disables)."),
+		TEXT("Spawn the Python backend automatically when nothing answers on the backend URL (0 disables; the project setting UTestPlatformSettings.BackendAutoStart must also be on)."),
 		ECVF_Default);
 
 	/**
@@ -381,7 +386,16 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 		UI->OnResetView = [this]() { CameraRig.ResetUserView(); };
 		// The panel's own map requests are what may keep an entry run's panel
 		// through a world change; see the map gate in TickRuntime.
-		UI->OnPreviewRequest = [this](const FString& MapId) { ExpectedPreviewMap = MapId; };
+		UI->OnPreviewRequest = [this](const FString& MapId)
+		{
+			// Which session was current *before* the POST is the one this request
+			// replaces: the backend keeps answering with it (in its old state,
+			// `error` included) until it has destroyed it and created the new one.
+			// Recording the id here is what lets HandleSessionState tell that stale
+			// error apart from a failure of this request (B8).
+			PreviewRequestSessionId = LastPolledSessionId;
+			ExpectedPreviewMap = MapId;
+		};
 		// A request that never turns into a world change must not stay expected:
 		// only a live, requested preview keeps the arm (see the map gate).
 		UI->OnPreviewFailed = [this]() { ClearExpectedPreview(TEXT("the preview request failed")); };
@@ -393,7 +407,7 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 	UE_LOG(LogTestPlatform, Log, TEXT("test platform UI added to the game viewport"));
 }
 
-void FTestPlatformModule::RemovePanelFromViewport()
+void FTestPlatformModule::RemovePanelFromViewport(const FString& InMapId, const FString& InReason)
 {
 	if (!UI.IsValid() || !bPanelAdded)
 	{
@@ -416,7 +430,50 @@ void FTestPlatformModule::RemovePanelFromViewport()
 	// The panel owned the cursor and GameAndUI input; give the map back so a
 	// browse is not left with a dead mouse pointer.
 	ApplyInputMode(false);
-	UE_LOG(LogTestPlatform, Log, TEXT("test platform UI removed from the game viewport"));
+	// The only caller is the map gate in TickRuntime: the panel is the front end
+	// of an entry level, so a world nobody asked for takes it off the viewport.
+	// "removed from the game viewport" alone is untraceable afterwards -- it
+	// cannot be told apart from a shutdown, a travel or a second client's
+	// load_world, and it names neither the map nor the session it interrupted.
+	// So the removal names the map and repeats the gate's own verdict reason.
+	FString MapId = InMapId;
+	if (MapId.IsEmpty() && ViewportClient != nullptr)
+	{
+		MapId = WorldMapId(ViewportClient->GetWorld());
+	}
+	// Short name, normalised exactly like the gate and IsBackendPreviewMap do
+	// (LastMapSegment + StripPiePrefix): an operator greps Town05, not
+	// /Game/Carla/Maps/Town05, and the PIE instance id is never part of it.
+	const FString MapName = MapId.IsEmpty()
+		? FString(TEXT("(no world)"))
+		: LastMapSegment(StripPiePrefix(MapId));
+	const FString Reason = InReason.IsEmpty()
+		? FString(TEXT("the gate recorded no verdict for this frame"))
+		: InReason;
+	// Was the operator still configuring when it went away? The panel is on the
+	// viewport in *both* layouts (a run collapses it to the top bar + run bar),
+	// so "it was visible" cannot be the criterion -- the run layout is. The
+	// latch is set from the polled session state and is true only for `running`
+	// and `stopping` (HandleSessionState -> SetPanelRunMode), i.e. while a run
+	// is in progress; false means the config screen was up, which is the case
+	// worth recording: the world change interrupted someone setting a run up.
+	const bool bMidConfiguration = !bRunLayoutActive;
+	// `LastSessionState` / `LastPolledSessionId` are the values the last
+	// /sessions/current poll produced -- the same snapshot the panel paints, and
+	// unlike the widget they are not suppressed while a load is in flight, which
+	// is exactly when an external load_world happens. "none" = no session.
+	const FString SessionIdText = LastPolledSessionId.IsEmpty()
+		? FString(TEXT("none"))
+		: LastPolledSessionId;
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("test platform UI removed: the world changed to %s, which is not an entry map (%s); the panel was %s, session running: %s, state %s, id %s"),
+		*MapName,
+		*Reason,
+		bMidConfiguration ? TEXT("mid-configuration") : TEXT("in a run"),
+		bMidConfiguration ? TEXT("no") : TEXT("yes"),
+		*LastSessionState,
+		*SessionIdText);
+	GLog->Flush();
 }
 
 FString FTestPlatformModule::WorldMapId(const UWorld* World)
@@ -1346,6 +1403,9 @@ bool FTestPlatformModule::StartBackendNow(FString& OutError)
 	// duplicated even though this path bypasses the one-shot latch.
 	bBackendProbeInFlight = true;
 	bBackendProbeIsManual = true;
+	// An explicit start answers "no /health" by spawning, even when the automatic
+	// start is switched off: that switch only governs the unattended path.
+	bBackendProbeAdoptOnly = false;
 	BackendProbeRequest = FHttpModule::Get().CreateRequest();
 	BackendProbeRequest->SetURL(GetPanelUrl() + TEXT("/health"));
 	BackendProbeRequest->SetVerb(TEXT("GET"));
@@ -1370,13 +1430,37 @@ bool FTestPlatformModule::StartBackendNow(FString& OutError)
 
 void FTestPlatformModule::TryStartBackend()
 {
+	// The automatic spawn runs only while BOTH switches are on:
+	//   * UTestPlatformSettings::BackendAutoStart -- the project setting, written
+	//     as `BackendAutoStart=False` under
+	//     [/Script/TestPlatform.TestPlatformSettings] (DefaultGame.ini, or the
+	//     per-user Game.ini), so an ini-only setup can turn it off; and
+	//   * TestPlatform.BackendAutoStart -- the runtime CVar, for a console
+	//     override that needs no restart.
+	// The project setting is the master switch (default on, so today's behaviour
+	// is unchanged) and the CVar can only switch an already-on automatic start
+	// further off -- never on against the project's wish. Either one off means
+	// "this client does not open a process", but the /health probe below still
+	// runs once: a backend the user started by hand is adopted, not duplicated.
+	const UTestPlatformSettings* Settings = GetDefault<UTestPlatformSettings>();
+	const bool bSettingsAutoStart = Settings == nullptr || Settings->BackendAutoStart;
+	const bool bCvarAutoStart = CVarBackendAutoStart.GetValueOnGameThread() != 0;
+	const bool bAutoStartEnabled = bSettingsAutoStart && bCvarAutoStart;
+
+	if (!bAutoStartEnabled && !bAutoStartDisabledLogged)
+	{
+		// One line, once: without it "the backend never came up" looks like a bug
+		// in the panel instead of the operator's own setting.
+		bAutoStartDisabledLogged = true;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("TestPlatform: backend auto-start disabled (UTestPlatformSettings.BackendAutoStart=%s / TestPlatform.BackendAutoStart=%d); waiting for the backend to be started by the user (an already answering backend is still adopted)"),
+			bSettingsAutoStart ? TEXT("true") : TEXT("false"),
+			bCvarAutoStart ? 1 : 0);
+	}
+
 	// Give the page/API a grace period to answer on its own, and never spawn a
 	// second backend: the first one only needs a moment to bind the port.
 	if (RuntimeSeconds < 10.0 || bBackendSpawnAttempted)
-	{
-		return;
-	}
-	if (CVarBackendAutoStart.GetValueOnGameThread() == 0)
 	{
 		return;
 	}
@@ -1411,6 +1495,7 @@ void FTestPlatformModule::TryStartBackend()
 	// loopback port only returns after ~2 s. The HTTP request is driven by the
 	// HTTP module's own thread, so the game thread never waits for it.
 	bBackendProbeInFlight = true;
+	bBackendProbeAdoptOnly = !bAutoStartEnabled;
 	BackendProbeRequest = FHttpModule::Get().CreateRequest();
 	BackendProbeRequest->SetURL(GetPanelUrl() + TEXT("/health"));
 	BackendProbeRequest->SetVerb(TEXT("GET"));
@@ -1419,10 +1504,23 @@ void FTestPlatformModule::TryStartBackend()
 		this, &FTestPlatformModule::OnBackendProbeResponse);
 	if (!BackendProbeRequest->ProcessRequest())
 	{
-		// The probe could not even be queued: fail safe towards one spawn.
 		bBackendProbeInFlight = false;
+		bBackendProbeAdoptOnly = false;
 		BackendProbeRequest.Reset();
-		SpawnBackend(Host, Port);
+		if (bAutoStartEnabled)
+		{
+			// The probe could not even be queued: fail safe towards one spawn.
+			SpawnBackend(Host, Port);
+		}
+		else
+		{
+			// A disabled automatic start must never fall back to a spawn, and no
+			// probe means nothing to adopt either: latch and wait for the user.
+			bBackendSpawnAttempted = true;
+			UE_LOG(LogTestPlatform, Log,
+				TEXT("no /health probe could be sent to %s; backend auto-start is off, waiting for the user"),
+				*GetPanelUrl());
+		}
 	}
 }
 
@@ -1430,8 +1528,10 @@ void FTestPlatformModule::OnBackendProbeResponse(
 	FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnectedSuccessfully)
 {
 	const bool bExplicit = bBackendProbeIsManual;
+	const bool bAdoptOnly = bBackendProbeAdoptOnly;
 	bBackendProbeInFlight = false;
 	bBackendProbeIsManual = false;
+	bBackendProbeAdoptOnly = false;
 	BackendProbeRequest.Reset();
 
 	// Any HTTP answer means the port is taken; a second run.py would only die
@@ -1443,6 +1543,19 @@ void FTestPlatformModule::OnBackendProbeResponse(
 			TEXT("%s backend already answering on %s (GET /health -> %d), not spawning another"),
 			bExplicit ? TEXT("explicit start requested but") : TEXT("backend"),
 			*GetPanelUrl(), Response->GetResponseCode());
+		return;
+	}
+
+	if (bAdoptOnly)
+	{
+		// The probe was an adoption check only (automatic start switched off).
+		// "No answer" is not a reason to open a terminal window, and the latch
+		// keeps the 2 s poller from re-probing: the user starts the backend and
+		// the panel adopts it through its own session polling.
+		bBackendSpawnAttempted = true;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("no /health answer on %s; backend auto-start is off, not spawning run.py"),
+			*GetPanelUrl());
 		return;
 	}
 
@@ -1826,9 +1939,14 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 		LastRuntimeMapId = MapId;
 	}
 	const bool bAllowed = bForceUI || bEntryMapArmed || bPanelManuallyShown || bSessionErrored;
+	// The verdict's reason outlives the block below on purpose: the removal that
+	// follows reports it, so the line that takes the panel away says what the
+	// gate saw instead of leaving the operator to correlate two log lines.
+	// Empty when the block is skipped, which only happens when the verdict did
+	// not change and the panel is already gone (the removal returns early).
+	FString Reason;
 	if (bAllowed != bPanelAllowed || !MapId.Equals(LastGatedMapId))
 	{
-		FString Reason;
 		if (bForceUI)
 		{
 			Reason = TEXT("-TestPlatformForceUI");
@@ -1874,7 +1992,7 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 	{
 		// Clean browse: no widget, no preview camera, no input capture and no
 		// screen-message suppression in a map that is not the entry level.
-		RemovePanelFromViewport();
+		RemovePanelFromViewport(MapId, Reason);
 		return true;
 	}
 
@@ -2138,13 +2256,40 @@ void FTestPlatformModule::HandleSessionState(
 		}
 	}
 
+	// `/sessions/current` names the session it is answering for, so an error can
+	// be attributed: the id that comes back is the one the previous preview
+	// request has to be compared against (B8). A poll with nothing current
+	// answers `id: null`, which leaves this empty.
+	FString PolledSessionId;
+	Root->TryGetStringField(TEXT("id"), PolledSessionId);
+	LastPolledSessionId = PolledSessionId;
+
 	// A session that ended in error will never deliver the world change the panel
 	// asked for, so that map must not stay armed as the expected preview. The arm
 	// is *not* what keeps the panel up any more -- see the panel gate below.
 	bSessionErrored = State == TEXT("error");
 	if (bSessionErrored)
 	{
-		ClearExpectedPreview(TEXT("the session reported an error"));
+		// ...but only an error of the session this request created is a verdict on
+		// it. While POST /preview_map is still retiring the previous session it
+		// stays `current` -- and a session that ended in `error` keeps that state
+		// through destroy() -- so every poll in that window describes the session
+		// the panel is replacing. Clearing the expectation on such an answer is the
+		// B8 race: the preview then lands as a world change nobody requested and
+		// the panel leaves the viewport. Distinct session ids never collide (they
+		// carry a uuid), so an id mismatch really is a newer session talking.
+		if (!ExpectedPreviewMap.IsEmpty() && !PreviewRequestSessionId.IsEmpty()
+			&& PolledSessionId == PreviewRequestSessionId)
+		{
+			UE_LOG(LogTestPlatform, Log,
+				TEXT("panel gate: keeping the expected preview %s: the error is from session %s, which was already current when the preview was requested (B8)"),
+				*ExpectedPreviewMap, *PolledSessionId);
+			GLog->Flush();
+		}
+		else
+		{
+			ClearExpectedPreview(TEXT("the session reported an error"));
+		}
 	}
 
 	if (State != LastSessionState)

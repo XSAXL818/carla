@@ -11,7 +11,10 @@
 
     One UE client at a time: the editor is a singleton and a second instance
     blocks both. An existing UnrealEditor / CarlaUnreal / CarlaUnreal-Win64-Shipping
-    process is reported as an error instead of being killed.
+    process is reported as an error instead of being killed; -KillExisting is the
+    explicit opt-in that prints each one (pid / start time / path) and ends it.
+    This script starts the client itself (it does not run
+    run-editor-lowquality.ps1), so the switch is applied here, not forwarded.
 
     Exiting this script does NOT stop the backend (the panel keeps polling it).
     The stop switch is -Stop.
@@ -37,12 +40,20 @@
 .PARAMETER Stop
     Stop the backend listening on the -Backend endpoint, then exit.
 
+.PARAMETER KillExisting
+    Kill an already running UE client (UnrealEditor / UnrealEditor-Cmd /
+    CarlaUnreal / CarlaUnreal-Win64-Shipping) before starting one, after
+    printing each process's pid, start time and path. Without it such a process
+    is an error (exit 1): an open editor may hold unsaved work. Ignored, with a
+    note, under -Check, which starts nothing and kills nothing.
+
 .EXAMPLE
     pwsh -NoProfile -File run-platform.ps1
     pwsh -NoProfile -File run-platform.ps1 -Client editor
     pwsh -NoProfile -File run-platform.ps1 -Client editor -ResX 1600 -ResY 900 -Screen 50
     pwsh -NoProfile -File run-platform.ps1 -NoClient
     pwsh -NoProfile -File run-platform.ps1 -Stop
+    pwsh -NoProfile -File run-platform.ps1 -Client editor -KillExisting
 
 .NOTES
     Paths are resolved through lib\resolve-config.ps1: command line > environment
@@ -82,6 +93,12 @@ param(
     [switch]$ForceUI,
     [switch]$NoClient,
     [switch]$Stop,
+
+    # kill an already running UE client before starting one (off by default:
+    # an open editor may hold unsaved work, so it is reported instead). Same
+    # switch and meaning as run-editor-lowquality.ps1's; this script applies it
+    # itself before Start-Process, it does not forward it anywhere.
+    [switch]$KillExisting,
 
     # how long to wait for the client's readiness marker before giving up on it
     # (the client keeps running either way)
@@ -246,6 +263,16 @@ $UeProcessNames = @('UnrealEditor', 'UnrealEditor-Cmd', 'CarlaUnreal', 'CarlaUnr
 
 function Get-UeProcesses {
     return @(Get-Process -Name $UeProcessNames -ErrorAction SilentlyContinue)
+}
+
+function Format-UeProcessLine([System.Diagnostics.Process]$Process) {
+    # StartTime and Path throw for a process this user may not open (another
+    # user's, or elevated), so each one is guarded instead of aborting the report.
+    $started = '(无法读取)'
+    try { $started = $Process.StartTime.ToString('yyyy-MM-dd HH:mm:ss') } catch { }
+    $path = '(无法读取)'
+    try { $path = $Process.Path } catch { }
+    return ("{0} pid {1} 启动时间 {2} 路径 {3}" -f $Process.ProcessName, $Process.Id, $started, $path)
 }
 
 function Get-ListenerPids {
@@ -460,6 +487,12 @@ $backendHost = $backendUri.Host
 $backendPort = $backendUri.Port
 
 if ($Stop) {
+    # -Check promises to change nothing ("resolve and print, start nothing"), and
+    # -Stop ends the backend. Given together they would make -Check kill a
+    # process, so the combination is rejected before Stop-Backend is reached.
+    if ($Check) {
+        Stop-Here '-Check 与 -Stop 一起给没有意义：-Check 只解析并上报，-Stop 会停止后端。请只给其中一个。'
+    }
     Stop-Backend -Url $backendUrl -Port $backendPort
     exit 0
 }
@@ -648,6 +681,12 @@ if ($Check) {
     if ($null -ne $panelExpected) {
         Write-Host ("   panel   {0}" -f $panelText) -ForegroundColor DarkGray
     }
+    if ($KillExisting) {
+        # Said out loud rather than silently ignored: -Check must never be read
+        # as "check and then kill", and this branch exits before any process
+        # operation including the UE singleton check at the top of step 2.
+        Write-Note '-KillExisting 在 -Check 下无意义：-Check 只解析并上报，不启动也不杀任何进程。'
+    }
     exit 0
 }
 
@@ -655,8 +694,19 @@ if ($Check) {
 if (-not $NoClient) {
     $running = Get-UeProcesses
     if ($running.Count -gt 0) {
-        $detail = ($running | ForEach-Object { "$($_.ProcessName) (pid $($_.Id))" }) -join ', '
-        Stop-Here "已经有一个 UE 客户端在跑：$detail。编辑器是单例，第二个会互相阻塞。先关掉它再运行（本脚本不会替你杀进程）。"
+        Write-Note "检测到已运行的 UE 客户端 $($running.Count) 个："
+        foreach ($process in $running) {
+            Write-Note ("    " + (Format-UeProcessLine $process))
+        }
+        if (-not $KillExisting) {
+            Stop-Here '已经有一个 UE 客户端在跑（见上）。编辑器是单例，第二个会互相阻塞。先关掉它再运行，或加 -KillExisting 让本脚本强制结束它们（未保存的内容会丢）。'
+        }
+        Write-Note '-KillExisting：强制结束上面这些进程，然后继续启动'
+        foreach ($process in $running) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Seconds 3
+        Write-Ok "已结束 $($running.Count) 个 UE 进程"
     }
 }
 

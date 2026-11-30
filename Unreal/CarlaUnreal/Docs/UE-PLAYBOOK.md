@@ -99,3 +99,36 @@
 - 做法：渲染端把每辆车 16 个角度的最坏投影包络记进 `framing.json`；后处理端读它，包络没完全落在不透明区就**拒绝出图**；再用独立脚本复核"包络内 alpha 最小值是否 255"。三处用同一判据，才不会互相打架。
 - 别再试：不要用"把遮罩调大一圈"来收工——车队里有 4.7 m 到 8.6 m 的跨度，调大一圈就会把小车压得很小，或者又把大车裁掉。
 - 证据：`Source/TestPlatform/Platform/tools/verify_art.py`、`postprocess_vehicle_art.py` 的 `envelope_clear()`、`acceptance/evidence-20-vehicle-art/after/verify.json`。
+
+- 日期：2026-12-01
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`
+- 现象：把 `[/Script/TestPlatform.TestPlatformSettings] BackendAutoStart=False` 写进
+  `Saved/Config/Windows/Game.ini` 再 `UnrealEditor.exe -game` 启动，面板照样拉起 `run.py`。
+- 根因：`UnrealEditor.exe -game` 的 `FPaths::GeneratedConfigDir()` 是编译期 `WITH_EDITOR`
+  分支，配置目录是 `Saved/Config/**WindowsEditor**/`，不是 `Saved/Config/Windows/`。
+  `Windows/` 那份被忽略（同时引擎会顺手写出 `WindowsEditor/Engine.ini`，容易误以为生效）。
+- 做法：**ini 覆盖一律写 `Saved/Config/WindowsEditor/Game.ini`**（`-game` 模式下）。
+  验证生效不要看文件，看日志里那行配置摘要（本次新增的
+  `backend auto-start disabled (UTestPlatformSettings.BackendAutoStart=false …)`）。
+  间接铁证：`Saved/Config/WindowsEditor/Engine.ini` 出现 = 该目录确实被当配置根用。
+- 别再试：不要用「重启一次还是拉起 run.py」推断开关代码没实现——先确认 ini 落在哪个目录。
+- 证据：`%TEMP%\panel-polish\evidence\server-launch1.log`（读 `Windows/`，仍
+  `spawning run.py (automatic start)`）vs `server-launch2.log`（读 `WindowsEditor/`，
+  `backend auto-start is off, not spawning run.py`）。
+
+- 日期：2026-12-01
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`
+- 现象：验收 agent 独立复核时「任何鼠标输入都进不去」——`PostMessage` / `mouse_event` /
+  `SendInput` / `AttachThreadInput+SetForegroundWindow` / 真实激活后点击 / 1500 ms 长按
+  全部无效，遂判 BLOCKED；换工具后同一台机器上一次点击就成功。
+- 根因：三件事叠加——① `ui.ps1` 必须在 **Windows PowerShell 5.1** 下跑（pwsh 7 里
+  `Add-Type` 的 `P/Invoke` 行为不同，注入静默失效）；② Slate 按钮要求**先 hover 再按下**，
+  裸 click 会被吞；③ tooltip 是**独立顶层窗口**，`PrintWindow(hwnd,…)` 抓主窗口永远抓不到它。
+- 做法：取证/验收窗口统一用 `%TEMP%\panel-polish\tools\ui.ps1`
+  （`-Action info|cap|hover|click`，`PrintWindow(hwnd,hdc,3)` 抓的是 client 区，坐标可直接回喂）、
+  `tipscan.ps1`（枚举悬停后新出现的可见窗口找 tooltip）、`grab.ps1`（按屏幕矩形抓 tooltip）。
+  视口可能只有 ~0.5 fps，`-SettleMs` 至少 4500，否则 tooltip 来不及绘制。
+- 别再试：不要把「合成输入全失败」当成产品缺陷上报；先换 PowerShell 5.1 + hover→click 顺序。
+  也别让新起的子 agent 从零发明注入脚本——把 `%TEMP%\panel-polish\tools\` 直接交给它。
+- 证据：`%TEMP%\panel-polish\acceptance\final-20261201-0511Z.md`（BLOCKED 版）与其 PASS 版
+  `final-20261201-0533Z.md`（同一批检查，换工具后逐条通过，含 `z-tooltip.png`）。

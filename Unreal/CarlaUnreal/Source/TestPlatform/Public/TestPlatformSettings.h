@@ -92,4 +92,28 @@ public:
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "CARLA maps dir (Content/Carla/Maps)"))
 	FString CarlaMapsDir;
+
+	// ------------------------------------------------------------------ //
+	// Backend auto-start
+	// ------------------------------------------------------------------ //
+
+	/**
+	 * Start the Python backend (run.py) automatically when the panel finds no
+	 * /health answer. Off means the user starts it; a backend that is already
+	 * answering is still adopted. Mirrors TestPlatform.BackendAutoStart for
+	 * ini-only setups, i.e. `[/Script/TestPlatform.TestPlatformSettings]`
+	 * `BackendAutoStart=False`. Either switch off disables the spawn (the CVar
+	 * can only turn an already-on automatic start further off); see
+	 * FTestPlatformModule::TryStartBackend for the effective value.
+	 *
+	 * Deliberately spelled without the usual `b` prefix: a bool UPROPERTY's ini
+	 * key is its C++ name -- UObject config loading does
+	 * `Key = Property->GetName()` (Engine/Source/Runtime/CoreUObject/Private/
+	 * UObject/Obj.cpp:3024), which is why BaseEngine.ini carries
+	 * `bSmoothFrameRate=false` for UEngine::bSmoothFrameRate. Only this spelling
+	 * makes the documented `BackendAutoStart=False` line load; `bBackendAutoStart`
+	 * would be a separate, silently ignored key.
+	 */
+	UPROPERTY(config, EditAnywhere, Category = "Backend", meta = (DisplayName = "Auto-start backend"))
+	bool BackendAutoStart = true;
 };

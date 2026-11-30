@@ -42,8 +42,17 @@ private:
 	bool TickSessionPoll(float DeltaTime);
 
 	void EnsureUI(UGameViewportClient* ViewportClient);
-	/** Takes the panel off the game viewport and hands the input back to the map. */
-	void RemovePanelFromViewport();
+	/**
+	 * Takes the panel off the game viewport and hands the input back to the map.
+	 *
+	 * MapId/Reason are the verdict the map gate just reached (TickRuntime passes
+	 * the same two values it logs): the removal is the line an operator greps
+	 * after the panel vanished, so it names the map it happened in and why,
+	 * instead of only saying "removed from the game viewport". Both default to
+	 * empty for a caller that has no verdict; the log then falls back to the
+	 * viewport's own world and says no reason was recorded.
+	 */
+	void RemovePanelFromViewport(const FString& InMapId = FString(), const FString& InReason = FString());
 	void EnsureCamera(UWorld* World, APlayerController* PlayerController);
 	void ApplyCameraPose();
 	void ApplyInputMode(bool bUICaptured);
@@ -272,6 +281,24 @@ private:
 	 * it is cleared once the matching world change has been observed.
 	 */
 	FString ExpectedPreviewMap;
+	/**
+	 * Session id the poll saw when that preview was requested, and the id it saw
+	 * on the latest poll (empty when /sessions/current reports no session).
+	 *
+	 * B8: POST /sessions/preview_map destroys the old session and creates the new
+	 * one inside the same request (see sessions_api.py), so until manager.create()
+	 * has swapped `current_id`, GET /sessions/current keeps answering with the
+	 * *old* session -- and destroy() leaves a session that ended in `error` in
+	 * that state. Such an answer can reach HandleSessionState after
+	 * OnPreviewRequest armed the expectation, and clearing it there disarms a
+	 * preview that is being served at that very moment: the world change that
+	 * follows then looks like a load nobody requested and the panel is taken off
+	 * the viewport. An error can only be a verdict on this request when it comes
+	 * from a session other than the one that was already current when it was
+	 * issued, which is what comparing against PreviewRequestSessionId decides.
+	 */
+	FString PreviewRequestSessionId;
+	FString LastPolledSessionId;
 	/** TestPlatform.Panel 1: an explicit request outranks the gate until Panel 0. */
 	bool bPanelManuallyShown = false;
 	double LastBackendAttempt = -100.0;
@@ -281,6 +308,17 @@ private:
 	bool bBackendProbeInFlight = false;
 	/** the in-flight probe belongs to an explicit start (spawns on "no answer") */
 	bool bBackendProbeIsManual = false;
+	/**
+	 * The in-flight probe only checks whether a backend is already running, and
+	 * must not spawn on "no answer": the automatic start is switched off
+	 * (UTestPlatformSettings::BackendAutoStart or TestPlatform.BackendAutoStart).
+	 * The probe survives the switch because a backend the user started by hand
+	 * (or one already running from an earlier session) has to be adopted, not
+	 * duplicated; only the launch is suppressed.
+	 */
+	bool bBackendProbeAdoptOnly = false;
+	/** the "auto-start disabled" line is logged once, not once per tick. */
+	bool bAutoStartDisabledLogged = false;
 	FProcHandle BackendProcess;
 	TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> PollRequest;
 	TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> BackendProbeRequest;

@@ -121,6 +121,43 @@ namespace
 			.ColorAndOpacity(FSlateColor(Color));
 	}
 
+	/** Hover text for the weather card's title row: the unit / range of every
+	 *  custom weather field and how it maps onto carla.WeatherParameters.
+	 *
+	 *  Ranges are copied verbatim from Platform/backend/app/catalog.py
+	 *  WEATHER_CUSTOM_KEYS (:159-178) so the hint cannot drift from the schema
+	 *  the backend validates against. The CARLA side is the 0..100 scale this
+	 *  fork actually uses, not the 0..1 of upstream CARLA: weather.yml calls
+	 *  cloudiness/precipitation/... "0 to 100", LibCarla's presets carry
+	 *  ClearNoon cloudiness = 5.0 / HardRainNoon = 100.0
+	 *  (LibCarla/source/carla/rpc/WeatherParameters.cpp:16,21) and
+	 *  FWeatherParameters clamps those fields to 0..100
+	 *  (Plugins/Carla/Source/Carla/Weather/WeatherParameters.h:16-47). Panel
+	 *  percent therefore goes to CARLA unchanged -- there is no /100 step.
+	 *
+	 *  The panel renders no custom-weather sliders at all (only the six CARLA
+	 *  presets, see RebuildWeather), so this hint hangs on the card title
+	 *  instead of on a per-slider tooltip. */
+	FString WeatherUnitTooltip()
+	{
+		TArray<FString> Lines;
+		Lines.Add(TEXT("自定义天气参数：面板单位与 carla.WeatherParameters 同量纲，同值直接使用（无需换算）"));
+		Lines.Add(TEXT(""));
+		Lines.Add(TEXT("云量 cloudiness：0–100 % → carla.WeatherParameters.cloudiness 0.0–100.0"));
+		Lines.Add(TEXT("降水 precipitation：0–100 % → carla.WeatherParameters.precipitation 0.0–100.0"));
+		Lines.Add(TEXT("路面积水 precipitation_deposits：0–100 % → carla.WeatherParameters.precipitation_deposits 0.0–100.0"));
+		Lines.Add(TEXT("湿滑 wetness：0–100 % → carla.WeatherParameters.wetness 0.0–100.0"));
+		Lines.Add(TEXT("风速 wind_intensity：0–100 % → carla.WeatherParameters.wind_intensity 0.0–100.0"));
+		Lines.Add(TEXT("雾浓度 fog_density：0–100 % → carla.WeatherParameters.fog_density 0.0–100.0"));
+		Lines.Add(TEXT("沙尘 dust_storm：0–100 % → carla.WeatherParameters.dust_storm 0.0–100.0"));
+		Lines.Add(TEXT("太阳高度角 sun_altitude_angle：−90–90 ° → carla.WeatherParameters.sun_altitude_angle −90.0–90.0（度）"));
+		Lines.Add(TEXT("太阳方位角 sun_azimuth_angle：−180–180 °（面板）→ carla.WeatherParameters.sun_azimuth_angle（度；CARLA 文档为 0–360，UE 上限 360，负值反向计数）"));
+		Lines.Add(TEXT(""));
+		Lines.Add(TEXT("注：CARLA 1.0 / UE 5.8 起这些字段是 0–100 的百分比（FWeatherParameters 上限 100），"));
+		Lines.Add(TEXT("不再是旧版 0..1；面板值 ÷ 100 的换算法不适用。"));
+		return FString::Join(Lines, TEXT("\n"));
+	}
+
 	/** Width of the right-hand column. The wrapping hints derive their wrap
 	 *  width from it, so resizing the column cannot silently re-clip them. */
 	constexpr float RightColumnWidth = 384.f;
@@ -1003,8 +1040,12 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
 				Card(SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						NumberedTitle(TEXT("4"), LOCTEXT("WeatherTitle", "天气").ToString(),
-							LOCTEXT("WeatherAside", "CARLA 预设").ToString())
+						SNew(SBox)
+						.ToolTipText(FText::FromString(WeatherUnitTooltip()))
+						[
+							NumberedTitle(TEXT("4"), LOCTEXT("WeatherTitle", "天气").ToString(),
+								LOCTEXT("WeatherAside", "CARLA 预设").ToString())
+						]
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
 					[
@@ -1738,8 +1779,24 @@ void STestPlatformUI::RebuildRunSettings()
 	[
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().FillWidth(1.f)[Text(LOCTEXT("Timestep", "时间步长").ToString(), 10, false, ColMuted)]
-		+ SHorizontalBox::Slot().AutoWidth()[Text(TEXT("0.05 s · 20 Hz"), 10, true)]
+		// The value is the clock the backend reports, not this build's default:
+		// 0.05 s · 20 Hz was a constant that only held while run.fixed_delta_seconds
+		// happened to be 0.05. The widget is held in a member because this row is
+		// re-created on every RebuildRunSettings (RunBox->ClearChildren above), and
+		// the poll has to keep writing into the live one; UpdateTimestepText below
+		// fills it now and on every chrome update. Same font/colour as Text().
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			SAssignNew(TimestepText, STextBlock)
+			.Text(FText::FromString(TEXT("—")))
+			.Font(F(10, true))
+			.ColorAndOpacity(FSlateColor(ColText))
+		]
 	];
+	// Fill the fresh widget immediately: the next chrome update is up to a tick
+	// away, and a dash for that long while a session is already running would be
+	// a new lie in place of the old one.
+	UpdateTimestepText();
 
 	// background traffic
 	TSharedRef<SWrapBox> TrafficWrap = SNew(SWrapBox).UseAllottedSize(true)
@@ -2490,6 +2547,10 @@ void STestPlatformUI::UpdateChrome()
 		SyncChipText->SetColorAndOpacity(FSlateColor(SyncColor));
 		SyncChipText->SetToolTipText(FText::FromString(SyncTip));
 	}
+	// 运行设置 -> 时间步长 prints the same clock as the sync chip, so it is
+	// refreshed from the same place: a value only as fresh as the last chrome
+	// update is acceptable, a value fixed when the row was built is not.
+	UpdateTimestepText();
 	if (ServerChipText.IsValid())
 	{
 		// The address in this chip is CARLA's RPC endpoint, so it has to be the
@@ -2583,6 +2644,28 @@ void STestPlatformUI::UpdateChrome()
 		// This is the only stop label in the panel (the bottom bar's copy is gone),
 		// so the confirmation state cannot be shown in one place and not the other.
 		StopLabelText->SetText(StopLabel());
+	}
+}
+
+void STestPlatformUI::UpdateTimestepText()
+{
+	// The row may only print a clock the backend actually reported: an active
+	// synchronous session with a positive fixed delta. Everything else — no
+	// session, a preview still loading, or a simulator that dropped sync while
+	// the run continues — prints 「—」 instead of the value the session was
+	// configured with, because there is no fixed clock in those states.
+	if (TimestepText.IsValid())
+	{
+		if (Session.IsActive() && Session.bSyncMode && Session.FixedDelta > 0.f)
+		{
+			const int32 Hz = FMath::Max(1, FMath::RoundToInt(1.f / Session.FixedDelta));
+			TimestepText->SetText(FText::FromString(
+				FString::Printf(TEXT("%.2f s · %d Hz"), Session.FixedDelta, Hz)));
+		}
+		else
+		{
+			TimestepText->SetText(FText::FromString(TEXT("—")));
+		}
 	}
 }
 
@@ -2757,12 +2840,25 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	}
 	const bool bEndpointKnown = Api->HasCarlaEndpoint();
 	const int32 Port = bEndpointKnown ? Api->CarlaPort() : 0;
+	// The 时间步长 row is built from the polled session, and the session can
+	// change its clock without moving any of the backend/CARLA flags above: a
+	// new session with another fixed_delta, sync dropping mid-run, or the run
+	// ending while the backend stays reachable. Those are inputs of the row, so
+	// they are part of this gate — otherwise UpdateChrome would not run and the
+	// row would keep printing the previous session's number until an unrelated
+	// flag happened to flicker.
+	const bool bSyncMode = Session.bSyncMode;
+	const float FixedDelta = Session.FixedDelta;
+	const bool bSessionActive = Session.IsActive();
 	if (bReady != bLastBackendReady ||
 		bReachable != bLastBackendReachable ||
 		Api->IsCarlaConnected() != bLastCarlaConnected ||
 		Api->HasCarlaState() != bLastCarlaKnown ||
 		bEndpointKnown != bLastCarlaEndpointKnown ||
-		Port != LastCarlaPort)
+		Port != LastCarlaPort ||
+		bSyncMode != bLastSyncMode ||
+		!FMath::IsNearlyEqual(FixedDelta, LastFixedDelta) ||
+		bSessionActive != bLastSessionActive)
 	{
 		bLastBackendReady = bReady;
 		bLastBackendReachable = bReachable;
@@ -2770,6 +2866,9 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		bLastCarlaKnown = Api->HasCarlaState();
 		bLastCarlaEndpointKnown = bEndpointKnown;
 		LastCarlaPort = Port;
+		bLastSyncMode = bSyncMode;
+		LastFixedDelta = FixedDelta;
+		bLastSessionActive = bSessionActive;
 		UpdateChrome();
 	}
 	return EActiveTimerReturnType::Continue;

@@ -32,6 +32,13 @@
 #   pwsh -File run-editor-lowquality.ps1 -Map /Game/Carla/Maps/Town05_Opt   # browse a town, no panel
 #   pwsh -File run-editor-lowquality.ps1 -Map /Game/Carla/Maps/Town05_Opt -ForceUI   # panel forced on
 #   pwsh -File run-editor-lowquality.ps1 -Backend 127.0.0.1:8791   # non-default backend endpoint
+#   pwsh -File run-editor-lowquality.ps1 -KillExisting  # kill an editor that is already open
+#
+# An editor / CarlaUnreal / LiveCodingConsole that is already running is only
+# *reported* by default: the launch is refused with exit code 3, because an open
+# editor can hold unsaved work. -KillExisting is the explicit opt-in that prints
+# each process (pid / start time / path) and then ends it.
+[CmdletBinding()]
 param(
     [int]$ResX = 1280,
     [int]$ResY = 720,
@@ -49,6 +56,10 @@ param(
     # resolve and print the entry-map verdict, then exit before touching any
     # process. Lets "-Map <short name>" be checked without launching the editor.
     [switch]$ResolveOnly,
+    # kill an already running UnrealEditor / LiveCodingConsole / CarlaUnreal
+    # before launching. Without it such a process is reported and the run is
+    # refused (exit 3): an open editor may hold unsaved work.
+    [switch]$KillExisting,
     # explicit overrides; normally enginePath/pythonExe in platform.config.json,
     # their environment variables, or discovery decide (see lib\resolve-config.ps1).
     [string]$EnginePath = '',
@@ -220,10 +231,42 @@ if ($ResolveOnly) {
     exit 0
 }
 
-# one server at a time: these hold CARLA's :2000 and the backend endpoint, and lock the pak files
-Get-Process UnrealEditor, LiveCodingConsole, CarlaUnreal -ErrorAction SilentlyContinue |
-    ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
-Start-Sleep -Seconds 3
+# one server at a time: these hold CARLA's :2000 and the backend endpoint, and lock the pak files.
+#
+# Detection always runs; killing is opt-in (-KillExisting). An editor that is
+# already open can hold unsaved work, and this script used to end it without
+# asking, so the default is now to report and refuse instead of destroying it:
+#   exit 3 = a UE process is running and -KillExisting was not given.
+# (exit 2 stays "missing dependency / bad config", see Stop-Clean.)
+function Format-UeProcessLine([System.Diagnostics.Process]$Process) {
+    # StartTime and Path throw for a process this user may not open (another
+    # user's, or elevated), so each one is guarded instead of aborting the report.
+    $started = '(无法读取)'
+    try { $started = $Process.StartTime.ToString('yyyy-MM-dd HH:mm:ss') } catch { }
+    $path = '(无法读取)'
+    try { $path = $Process.Path } catch { }
+    return ("{0} pid {1} 启动时间 {2} 路径 {3}" -f $Process.ProcessName, $Process.Id, $started, $path)
+}
+
+$existingUe = @(Get-Process UnrealEditor, LiveCodingConsole, CarlaUnreal -ErrorAction SilentlyContinue)
+if ($existingUe.Count -gt 0) {
+    Write-Host "检测到已运行的 UE 进程 $($existingUe.Count) 个：" -ForegroundColor Yellow
+    foreach ($process in $existingUe) {
+        Write-Host ("    " + (Format-UeProcessLine $process)) -ForegroundColor Yellow
+    }
+    if (-not $KillExisting) {
+        Write-Host "未加 -KillExisting：不杀这些进程，本次不启动编辑器。" -ForegroundColor Yellow
+        Write-Host "编辑器里未保存的内容不会丢。确实要杀掉重开，请加 -KillExisting，或先自己关闭它们。" -ForegroundColor Yellow
+        Write-Host "（退出码 3 = 检测到已运行的 UE 进程；-ResolveOnly 不受影响）" -ForegroundColor DarkGray
+        exit 3
+    }
+    Write-Host "-KillExisting：强制结束上面这些进程，然后继续启动。" -ForegroundColor Yellow
+    foreach ($process in $existingUe) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Seconds 3
+    Write-Host "已结束 $($existingUe.Count) 个进程。" -ForegroundColor Yellow
+}
 
 # the FastAPI backend must be listening before the panel polls it
 $healthy = $false
