@@ -1,0 +1,56 @@
+### run-platform.ps1 -Client editor -Check  (2026-11-30T20:56:59.6993032+08:00)
+
+--- CASE: empty  args: -Client editor  -Check ---
+
+CARLA 测试平台
+  后端 http://127.0.0.1:8765   客户端 editor
+
+RESOLVED repoRoot=C:\GameProject\CarlaUE5\carla engine=G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe project=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject backendDir=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend backend=http://127.0.0.1:8765 config=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\TestPlatform\backend.json
+   engine  (platform.config.json (enginePath))
+   config  (repo root)
+   map     project default (/Game/TestPlatform/Maps/L_TestPlatformEntry)
+   engineArg none
+   panel   expected (entry map)
+exit=0
+
+--- CASE: short  args: -Client editor -Map ltestplatformentry -Check ---
+
+CARLA 测试平台
+  后端 http://127.0.0.1:8765   客户端 editor
+
+RESOLVED repoRoot=C:\GameProject\CarlaUE5\carla engine=G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe project=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject backendDir=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend backend=http://127.0.0.1:8765 config=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\TestPlatform\backend.json
+   engine  (platform.config.json (enginePath))
+   config  (repo root)
+   map     ltestplatformentry -> /Game/TestPlatform/Maps/L_TestPlatformEntry
+   engineArg /Game/TestPlatform/Maps/L_TestPlatformEntry
+   panel   expected (entry map)
+exit=0
+
+--- CASE: town03  args: -Client editor -Map town03 -Check ---
+
+CARLA 测试平台
+  后端 http://127.0.0.1:8765   客户端 editor
+WARNING: -Map 'town03' is not a package path (/Game/...) and matches no +EntryMaps entry.
+WARNING: the engine cannot resolve that name - it logs "Can't Find URL" and reverts to the project default map (/Game/TestPlatform/Maps/L_TestPlatformEntry), so this run will NOT be on 'town03'.
+WARNING: usable names: '/Game/TestPlatform/Maps/L_TestPlatformEntry' (or any full /Game/... package path).
+
+RESOLVED repoRoot=C:\GameProject\CarlaUE5\carla engine=G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe project=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject backendDir=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend backend=http://127.0.0.1:8765 config=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\TestPlatform\backend.json
+   engine  (platform.config.json (enginePath))
+   config  (repo root)
+   map     town03 (unresolvable -> engine reverts to /Game/TestPlatform/Maps/L_TestPlatformEntry)
+   engineArg town03
+   panel   expected (via fallback to the default map)
+exit=0
+
+--- CASE: full  args: -Client editor -Map /Game/TestPlatform/Maps/L_TestPlatformEntry -Check ---
+
+CARLA 测试平台
+  后端 http://127.0.0.1:8765   客户端 editor
+
+RESOLVED repoRoot=C:\GameProject\CarlaUE5\carla engine=G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe project=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject backendDir=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend backend=http://127.0.0.1:8765 config=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\TestPlatform\backend.json
+   engine  (platform.config.json (enginePath))
+   config  (repo root)
+   map     /Game/TestPlatform/Maps/L_TestPlatformEntry
+   engineArg /Game/TestPlatform/Maps/L_TestPlatformEntry
+   panel   expected (entry map)
+exit=0

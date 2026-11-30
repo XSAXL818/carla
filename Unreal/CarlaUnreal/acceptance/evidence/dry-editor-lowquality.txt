@@ -1,0 +1,20 @@
+### run-editor-lowquality.ps1 -ResolveOnly  (2026-11-30T20:56:51.9407816+08:00)
+
+--- CASE: empty  args:  ---
+MAPRESOLVE map='project default (entry level)' package='' panel=expected ready='test platform UI added' engineArg='none'
+exit=0
+
+--- CASE: short  args: -Map ltestplatformentry ---
+MAPRESOLVE map='ltestplatformentry' package='/Game/TestPlatform/Maps/L_TestPlatformEntry' panel=expected ready='test platform UI added' engineArg='/Game/TestPlatform/Maps/L_TestPlatformEntry'
+exit=0
+
+--- CASE: town03  args: -Map town03 ---
+WARNING: -Map 'town03' is not a package path (/Game/...) and matches no +EntryMaps entry.
+WARNING: the engine cannot resolve that name - it logs "Can't Find URL" and reverts to the project default map (/Game/TestPlatform/Maps/L_TestPlatformEntry), so this run will NOT be on 'town03'.
+WARNING: usable names: '/Game/TestPlatform/Maps/L_TestPlatformEntry' (or any full /Game/... package path).
+MAPRESOLVE map='town03' package='town03' panel=expected (via fallback to the default map) ready='test platform UI added' engineArg='town03'
+exit=0
+
+--- CASE: full  args: -Map /Game/TestPlatform/Maps/L_TestPlatformEntry ---
+MAPRESOLVE map='/Game/TestPlatform/Maps/L_TestPlatformEntry' package='/Game/TestPlatform/Maps/L_TestPlatformEntry' panel=expected ready='test platform UI added' engineArg='/Game/TestPlatform/Maps/L_TestPlatformEntry'
+exit=0

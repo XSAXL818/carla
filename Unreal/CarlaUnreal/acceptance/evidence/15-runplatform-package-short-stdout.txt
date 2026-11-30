@@ -1,0 +1,18 @@
+
+CARLA 测试平台
+  后端 http://127.0.0.1:8765   客户端 package
+== 检查后端
+   后端配置：C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\TestPlatform\backend.json
+   已在 Windows Terminal 里开分栏（-w -1 new-tab）：CARLA 后端 127.0.0.1:8765
+   后端已在分栏里应答 http://127.0.0.1:8765/health
+== 启动客户端（package）
+   可执行文件：C:\GameProject\CarlaUE5\carla\Build\Package\Carla-1.0-Win64-Shipping\CarlaUnreal.exe
+   日志：C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\runs\launcher\client-20261130-212415.log
+   map=ltestplatformentry -> /Game/TestPlatform/Maps/L_TestPlatformEntry
+   已启动 pid 35324
+   等了 300 秒仍没在日志里看到就绪标记；客户端仍在运行，只是比这个时限慢。日志：C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\runs\launcher\client-20261130-212415.log
+
+客户端运行中。关闭客户端窗口即可结束；本窗口可以关掉，后端不受影响。
+
+客户端已退出。
+后端也已停止。

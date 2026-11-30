@@ -1,0 +1,7 @@
+# source log: C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\Logs\CarlaUnreal.log copied to 07-editor-default-launch.log
+# captured: 2026-11-30T13:10:17Z  size=203173  lines=1977
+516: LogInit: Command Line: -windowed -ResX=1280 -ResY=720 -nosound -nologtimes -TestPlatformBackend=http://127.0.0.1:8765 -ExecCmds=sg.ViewDistanceQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 0,sg.EffectsQuality 0,sg.FoliageQuality 0,sg.ShadingQuality 0,sg.AntiAliasingQuality 0,r.DynamicGlobalIlluminationMethod 0,r.ReflectionMethod 0,r.Shadow.Virtual.Enable 0,r.AntiAliasingMethod 0,r.SSR.Quality 0,r.AmbientOcclusionLevels 0,r.BloomQuality 0,r.MotionBlurQuality 0,r.DepthOfFieldQuality 0,t.MaxFPS 30,stat fps,stat unit,r.ScreenPercentage 70 -game
+1705: LogSockets: Warning: GetAddressInfo failed to resolve host with error SE_HOST_NOT_FOUND [11001]
+1783: LogWorld: Bringing World /Game/TestPlatform/Maps/L_TestPlatformEntry.L_TestPlatformEntry up for play (max tick rate 0) at 2026.11.30-21.09.54
+1933: LogTestPlatform: map /Game/TestPlatform/Maps/L_TestPlatformEntry: config panel enabled (entry map)
+1934: LogTestPlatform: test platform UI added to the game viewport

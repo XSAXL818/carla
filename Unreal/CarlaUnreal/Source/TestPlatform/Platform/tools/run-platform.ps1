@@ -73,7 +73,10 @@ param(
     # when the UE client has written it, otherwise launch.ps1's own defaults.
     [string]$Config = '',
 
-    # empty = the project/package default map (the entry level with the panel)
+    # empty = the project/package default map (the entry level with the panel).
+    # A short name is expanded against Config\DefaultGame.ini's +EntryMaps before
+    # it reaches the engine; a name the engine cannot resolve is reported before
+    # launch instead of silently becoming the default map.
     [string]$Map = '',
 
     [switch]$ForceUI,
@@ -552,14 +555,83 @@ try {
 }
 $logDir = $logDirSetting.Value
 
-# Entry-map verdict, shared with run-editor-lowquality.ps1 through
-# lib/resolve-config.ps1. This script waits for both readiness markers, so the
-# verdict is reporting only -- but a short -Map is classified the same way on
-# both launch paths instead of only in the editor script.
+# Entry-map resolution, shared with run-editor-lowquality.ps1 through
+# lib/resolve-config.ps1. A whitelisted short name is forwarded to the engine as
+# the whitelist's full package path, because the engine cannot resolve the short
+# name itself: it logs "Can't Find URL" and reverts to the Default URL, which is
+# the project default map. Both client branches forward the resolved value, never
+# the raw -Map token.
+$projectRoot = Split-Path -Parent $projectSetting.Value
+$entryMaps = @(Get-EntryMaps -ProjectRoot $projectRoot)
+$resolvedMap = if ($Map -eq '') { '' } else { Resolve-EntryMapPackage -Name $Map -EntryMaps $entryMaps }
+$mapIsPackagePath = $resolvedMap -ne '' -and $resolvedMap.StartsWith('/')
+
+# Where the engine lands when it cannot use -Map: the project default map. It is
+# read rather than assumed, because the panel gate (FTestPlatformModule::
+# IsEntryMap) is decided from the world that loaded, not from the -Map string.
+$defaultMapPackage = ''
+$engineIni = Join-Path $projectRoot 'Config\DefaultEngine.ini'
+if (Test-Path -LiteralPath $engineIni) {
+    $defaultMapHit = Select-String -Path $engineIni -Pattern '^\s*GameDefaultMap\s*=\s*(\S.*?)\s*$' |
+        Select-Object -First 1
+    if ($defaultMapHit) {
+        $defaultMapPackage = ConvertTo-MapPackageName $defaultMapHit.Matches[0].Groups[1].Value
+    }
+}
+$panelOnDefaultMap = $defaultMapPackage -ne '' -and
+    (Test-EntryMapName -Name $defaultMapPackage -EntryMaps $entryMaps)
+
+# No -Map means the project default map; so does a -Map the engine will discard,
+# because the world that loads is then the same fallback map. A short name
+# (-Map L_TestPlatformEntry) matches the full +EntryMaps package path. The panel
+# gate lives in the editor build, so the package client reports no verdict.
 $panelExpected = $null
 if ($Client -eq 'editor' -and -not [string]::IsNullOrWhiteSpace($projectSetting.Value)) {
-    $entryMaps = @(Get-EntryMaps -ProjectRoot (Split-Path -Parent $projectSetting.Value))
-    $panelExpected = $ForceUI -or $Map -eq '' -or (Test-EntryMapName -Name $Map -EntryMaps $entryMaps)
+    $panelExpected = if ($ForceUI) {
+        $true
+    } elseif ($Map -eq '' -or -not $mapIsPackagePath) {
+        $panelOnDefaultMap
+    } else {
+        Test-EntryMapName -Name $resolvedMap -EntryMaps $entryMaps
+    }
+}
+
+# The engine cannot resolve a -Map that is not a package path; say so before
+# anything is launched, because the run silently becomes the default map.
+if ($Map -ne '' -and -not $mapIsPackagePath) {
+    $fallbackText = if ($defaultMapPackage -eq '') {
+        'the engine default map (GameDefaultMap is not set in Config\DefaultEngine.ini)'
+    } else {
+        $defaultMapPackage
+    }
+    Write-Host ("WARNING: -Map '{0}' is not a package path (/Game/...) and matches no +EntryMaps entry." -f $Map) `
+        -ForegroundColor Yellow
+    Write-Host ("WARNING: the engine cannot resolve that name - it logs ""Can't Find URL"" and reverts to the project default map ({0}), so this run will NOT be on '{1}'." -f `
+        $fallbackText, $Map) -ForegroundColor Yellow
+    Write-Host ("WARNING: usable names: {0} (or any full /Game/... package path)." -f `
+        ((@($entryMaps) | ForEach-Object { "'$(ConvertTo-MapPackageName $_)'" }) -join ', ')) -ForegroundColor Yellow
+}
+
+# How the map and the panel verdict are spelled in the report lines: never the
+# bare "off (not an entry map)" when the engine is going to fall back to an entry
+# map, because that is exactly the mismatch this reporting used to hide.
+$mapText = if ($resolvedMap -eq '') {
+    if ($defaultMapPackage -ne '') { "project default ($defaultMapPackage)" } else { 'project default' }
+} elseif (-not $mapIsPackagePath) {
+    "$Map (unresolvable -> engine reverts to $fallbackText)"
+} elseif ($resolvedMap -ne $Map) {
+    "$Map -> $resolvedMap"
+} else {
+    $Map
+}
+$panelText = if ($null -eq $panelExpected) {
+    ''
+} elseif ($panelExpected) {
+    if ($Map -ne '' -and -not $mapIsPackagePath) { 'expected (via fallback to the default map)' } else { 'expected (entry map)' }
+} elseif ($Map -ne '' -and -not $mapIsPackagePath) {
+    'off (fallback map is not an entry map)'
+} else {
+    'off (not an entry map)'
 }
 
 if ($Check) {
@@ -571,8 +643,10 @@ if ($Check) {
         $(if ([string]::IsNullOrWhiteSpace($configFile)) { '(none)' } else { $configFile }))
     Write-Host ("   engine  ({0})" -f $engineResolved.Source) -ForegroundColor DarkGray
     Write-Host ("   config  ({0})" -f $platformInfo.Source) -ForegroundColor DarkGray
+    Write-Host ("   map     {0}" -f $mapText) -ForegroundColor DarkGray
+    Write-Host ("   engineArg {0}" -f $(if ($resolvedMap -eq '') { 'none' } else { $resolvedMap })) -ForegroundColor DarkGray
     if ($null -ne $panelExpected) {
-        Write-Host ("   panel   {0}" -f $(if ($panelExpected) { 'expected (entry map)' } else { 'off (not an entry map)' })) -ForegroundColor DarkGray
+        Write-Host ("   panel   {0}" -f $panelText) -ForegroundColor DarkGray
     }
     exit 0
 }
@@ -682,7 +756,7 @@ if ($Client -eq 'editor') {
         "-TestPlatformBackend=$backendUrl",
         "-ABSLOG=`"$logFile`""
     )
-    if ($Map -ne '') { $arguments += $Map }
+    if ($resolvedMap -ne '') { $arguments += $resolvedMap }
     if ($ForceUI) { $arguments += '-TestPlatformForceUI' }
     $arguments += "-ExecCmds=$($cvars -join ',')"
 } else {
@@ -694,7 +768,7 @@ if ($Client -eq 'editor') {
         "-TestPlatformBackend=$backendUrl",
         "-ABSLOG=`"$logFile`""
     )
-    if ($Map -ne '') { $arguments += $Map }
+    if ($resolvedMap -ne '') { $arguments += $resolvedMap }
     if ($ForceUI) { $arguments += '-TestPlatformForceUI' }
 }
 
@@ -702,7 +776,9 @@ Write-Step "启动客户端（$Client）"
 Write-Info "可执行文件：$clientExe"
 Write-Info "日志：$logFile"
 if ($null -ne $panelExpected) {
-    Write-Info ("入口图面板：{0}" -f $(if ($panelExpected) { '预期出现' } else { '不出现（不是入口图）' }))
+    Write-Info ("map={0} panel={1}" -f $mapText, $panelText)
+} else {
+    Write-Info ("map={0}" -f $mapText)
 }
 $clientProcess = Start-Process -FilePath $clientExe -ArgumentList $arguments -PassThru
 Write-Ok "已启动 pid $($clientProcess.Id)"

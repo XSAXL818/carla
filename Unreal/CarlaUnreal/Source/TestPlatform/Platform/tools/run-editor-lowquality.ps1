@@ -7,14 +7,25 @@
 #
 # With no -Map the run uses the project's GameDefaultMap, which is the
 # test-platform entry level (Content/TestPlatform/Maps/L_TestPlatformEntry), so
-# the config panel appears. Any other map runs without it: the panel is gated to
-# the entry maps listed in DefaultGame.ini (that file is read here too).
+# the config panel appears. A whitelisted -Map (a short name such as
+# L_TestPlatformEntry, or its package path) is forwarded to the engine as the
+# whitelist's full package path, so the engine loads that level itself instead
+# of relying on the Default URL fallback. Any other map runs without the panel:
+# the panel is gated to the entry maps listed in DefaultGame.ini (that file is
+# read here too).
 #
-# Readiness: on a run that may show the panel (no -Map, a whitelisted -Map, or
-# -ForceUI) the script waits for "test platform UI added". On any other -Map it
-# waits for the engine's own "LogWorld: Bringing World ... up for play" line
-# instead - by design the panel never appears there, so waiting for its marker
-# could only time out.
+# A -Map the engine cannot resolve - not a /Game/... package path, and matching
+# no whitelist entry, e.g. "town03" - is called out before launch: the engine
+# discards it, logs "Can't Find URL" and reverts to GameDefaultMap, so the run
+# is on that fallback map whatever the operator typed. The panel verdict follows
+# the world that actually loads, not the -Map string.
+#
+# Readiness: on a run that may show the panel (no -Map, a whitelisted -Map, an
+# unresolvable -Map whose fallback is an entry map, or -ForceUI) the script
+# waits for "test platform UI added". On any other -Map it waits for the
+# engine's own "LogWorld: Bringing World ... up for play" line instead - by
+# design the panel never appears there, so waiting for its marker could only
+# time out.
 #
 #   pwsh -File run-editor-lowquality.ps1              # 1280x720, 70%, entry level
 #   pwsh -File run-editor-lowquality.ps1 -ResX 1600 -ResY 900 -Screen 50
@@ -128,9 +139,57 @@ $python = $pythonResolved.Value
 # paths the same way run-platform.ps1 does.
 $entryMaps = @(Get-EntryMaps -ProjectRoot (Split-Path -Parent $project))
 
-# No -Map means the project default map, which is the entry level. A short name
+# The value actually put on the engine's command line. A whitelisted short name
+# is expanded to the whitelist's full package path; anything else comes back
+# normalised but still not a package path, and the engine cannot resolve it: it
+# logs "Can't Find URL" and reverts to the Default URL (= GameDefaultMap). The
+# resolved value is what gets forwarded, never the raw -Map token, so
+# "-Map L_TestPlatformEntry" lands on the level it names.
+$resolvedMap = if ($Map -eq '') { '' } else { Resolve-EntryMapPackage -Name $Map -EntryMaps $entryMaps }
+$mapIsPackagePath = $resolvedMap -ne '' -and $resolvedMap.StartsWith('/')
+
+# Where the engine lands when it cannot use -Map: the project default map. It is
+# read rather than assumed, because the panel gate (FTestPlatformModule::
+# IsEntryMap) is decided from the world that loaded, not from the -Map string.
+$defaultMapPackage = ''
+$engineIni = Join-Path (Split-Path -Parent $project) 'Config\DefaultEngine.ini'
+if (Test-Path -LiteralPath $engineIni) {
+    $defaultMapHit = Select-String -Path $engineIni -Pattern '^\s*GameDefaultMap\s*=\s*(\S.*?)\s*$' |
+        Select-Object -First 1
+    if ($defaultMapHit) {
+        $defaultMapPackage = ConvertTo-MapPackageName $defaultMapHit.Matches[0].Groups[1].Value
+    }
+}
+$panelOnDefaultMap = $defaultMapPackage -ne '' -and
+    (Test-EntryMapName -Name $defaultMapPackage -EntryMaps $entryMaps)
+
+# No -Map means the project default map; so does a -Map the engine will discard,
+# because the world that loads is then the same fallback map. A short name
 # (-Map L_TestPlatformEntry) matches the full +EntryMaps package path.
-$panelExpected = $ForceUI -or $Map -eq '' -or (Test-EntryMapName -Name $Map -EntryMaps $entryMaps)
+$panelExpected = if ($ForceUI) {
+    $true
+} elseif ($Map -eq '' -or -not $mapIsPackagePath) {
+    $panelOnDefaultMap
+} else {
+    Test-EntryMapName -Name $resolvedMap -EntryMaps $entryMaps
+}
+
+# The engine cannot resolve a -Map that is not a package path; say so before
+# anything is launched, because the run silently becomes the default map.
+if ($Map -ne '' -and -not $mapIsPackagePath) {
+    $fallbackText = if ($defaultMapPackage -eq '') {
+        'the engine default map (GameDefaultMap is not set in Config\DefaultEngine.ini)'
+    } else {
+        $defaultMapPackage
+    }
+    Write-Host ("WARNING: -Map '{0}' is not a package path (/Game/...) and matches no +EntryMaps entry." -f $Map) `
+        -ForegroundColor Yellow
+    Write-Host ("WARNING: the engine cannot resolve that name - it logs ""Can't Find URL"" and reverts to the project default map ({0}), so this run will NOT be on '{1}'." -f `
+        $fallbackText, $Map) -ForegroundColor Yellow
+    Write-Host ("WARNING: usable names: {0} (or any full /Game/... package path)." -f `
+        ((@($entryMaps) | ForEach-Object { "'$(ConvertTo-MapPackageName $_)'" }) -join ', ')) -ForegroundColor Yellow
+}
+
 $readyPattern = if ($panelExpected) {
     'test platform UI added'
 } else {
@@ -138,14 +197,26 @@ $readyPattern = if ($panelExpected) {
     'LogWorld: Bringing World .* up for play'
 }
 
+# How the panel verdict is spelled in the two report lines below. It is never
+# the bare "off (not an entry map)" when the engine is going to fall back to an
+# entry map, because that is exactly the mismatch this script used to hide.
+$panelText = if ($panelExpected) {
+    if ($Map -ne '' -and -not $mapIsPackagePath) { 'expected (via fallback to the default map)' } else { 'expected' }
+} elseif ($Map -ne '' -and -not $mapIsPackagePath) {
+    'off (fallback map is not an entry map)'
+} else {
+    'off (not an entry map)'
+}
+
 if ($ResolveOnly) {
     # Proof-of-classification line, emitted before any process is touched. The
     # package column is the short name expanded to the whitelist's full path,
-    # so a short -Map and the full package path print the same value.
+    # so a short -Map and the full package path print the same value; engineArg
+    # is the same string on the command line (or "none" when it is omitted).
     $shownMap = if ($Map -eq '') { 'project default (entry level)' } else { $Map }
-    Write-Host ("MAPRESOLVE map='{0}' package='{1}' panel={2} ready='{3}'" -f `
-        $shownMap, (Resolve-EntryMapPackage -Name $Map -EntryMaps $entryMaps), `
-        $(if ($panelExpected) { 'expected' } else { 'off (not an entry map)' }), $readyPattern)
+    $engineArg = if ($resolvedMap -eq '') { 'none' } else { $resolvedMap }
+    Write-Host ("MAPRESOLVE map='{0}' package='{1}' panel={2} ready='{3}' engineArg='{4}'" -f `
+        $shownMap, $resolvedMap, $panelText, $readyPattern, $engineArg)
     exit 0
 }
 
@@ -207,11 +278,25 @@ if ($HighQuality) { $cvars = @("r.ScreenPercentage $Screen") }
 $arguments = @(
     $project, '-game', '-windowed', "-ResX=$ResX", "-ResY=$ResY", '-nosound', '-nologtimes',
     "-TestPlatformBackend=$backendUrl"
-) + @($Map | Where-Object { $_ -ne '' })
+)
+# Forward the resolved package path, not the raw -Map token: the engine resolves
+# /Game/... but not a short name, and used to discard the latter silently.
+if ($resolvedMap -ne '') { $arguments += $resolvedMap }
 if ($ForceUI) { $arguments += '-TestPlatformForceUI' }
 $arguments += @("-ExecCmds=$($cvars -join ',')")
 
-Write-Host "launching CARLA (editor/game path) ${ResX}x${ResY} screen=$Screen map=$(if ($Map -eq '') { 'project default (entry level)' } else { $Map }) panel=$(if ($panelExpected) { 'expected' } else { 'off (not an entry map)' })" -ForegroundColor Cyan
+# The map column names what the engine will actually load; on an unresolvable
+# -Map that is the fallback map, so it is printed here rather than the token.
+$mapText = if ($Map -eq '') {
+    'project default (entry level)'
+} elseif (-not $mapIsPackagePath) {
+    "$Map (unresolvable -> engine reverts to $(if ($defaultMapPackage -eq '') { 'the engine default map' } else { $defaultMapPackage }))"
+} elseif ($resolvedMap -ne $Map) {
+    "$Map -> $resolvedMap"
+} else {
+    $Map
+}
+Write-Host "launching CARLA (editor/game path) ${ResX}x${ResY} screen=$Screen map=$mapText panel=$panelText" -ForegroundColor Cyan
 $editor = Start-Process -FilePath $engine -ArgumentList $arguments -PassThru
 
 $logs = Join-Path (Split-Path $project) 'Saved\Logs'

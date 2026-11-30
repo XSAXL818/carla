@@ -1,0 +1,19 @@
+
+CARLA 测试平台
+  后端 http://127.0.0.1:8765   客户端 editor
+== 检查后端
+   后端配置：C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\TestPlatform\backend.json
+   已在 Windows Terminal 里开分栏（-w -1 new-tab）：CARLA 后端 127.0.0.1:8765
+   后端已在分栏里应答 http://127.0.0.1:8765/health
+== 启动客户端（editor）
+   可执行文件：G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe
+   日志：C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Saved\Logs\platform-launch-20261130-210209.log
+   map=ltestplatformentry -> /Game/TestPlatform/Maps/L_TestPlatformEntry panel=expected (entry map)
+   已启动 pid 33064
+   客户端就绪（日志里出现：LogWorld: Bringing World .* up for play）
+
+客户端运行中。关闭客户端窗口即可结束；本窗口可以关掉，后端不受影响。
+
+客户端已退出。
+后端仍在运行：http://127.0.0.1:8765
+  停止它：pwsh -NoProfile -File "C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\run-platform.ps1" -Stop

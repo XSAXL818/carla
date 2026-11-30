@@ -1,0 +1,6 @@
+WARNING: -Map 'town03' is not a package path (/Game/...) and matches no +EntryMaps entry.
+WARNING: the engine cannot resolve that name - it logs "Can't Find URL" and reverts to the project default map (/Game/TestPlatform/Maps/L_TestPlatformEntry), so this run will NOT be on 'town03'.
+WARNING: usable names: '/Game/TestPlatform/Maps/L_TestPlatformEntry' (or any full /Game/... package path).
+launching CARLA (editor/game path) 1280x720 screen=70 map=town03 (unresolvable -> engine reverts to /Game/TestPlatform/Maps/L_TestPlatformEntry) panel=expected (via fallback to the default map)
+UI is up (pid 6080); session state: preview_loading map: Town10HD
+press Ctrl+C in this window to leave it running, or close the game window to stop.

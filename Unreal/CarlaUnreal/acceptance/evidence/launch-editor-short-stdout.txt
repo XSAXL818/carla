@@ -1,0 +1,4 @@
+### run-editor-lowquality.ps1 -Map ltestplatformentry  started 2026-11-30T20:57:33.7714861+08:00
+launching CARLA (editor/game path) 1280x720 screen=70 map=ltestplatformentry -> /Game/TestPlatform/Maps/L_TestPlatformEntry panel=expected
+UI is up (pid 33456); session state: preview_loading map: Town10HD
+press Ctrl+C in this window to leave it running, or close the game window to stop.
