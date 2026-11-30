@@ -220,6 +220,19 @@ private:
 	FPreviewCameraRig CameraRig;
 	FString LastSessionState = TEXT("none");
 	bool bPollInFlight = false;
+	/**
+	 * HTTP timeout for GET /sessions/current, in seconds.
+	 *
+	 * The answer is built on the game thread and can only be produced while the
+	 * simulator ticks. On a heavy map the panel measures ~0.5 fps, i.e. 2 s per
+	 * tick and several ticks per answer; a fixed 2 s budget expired against a
+	 * perfectly healthy backend and every retry expired the same way, so the
+	 * poll never delivered again. Starts at the floor, doubles when a request
+	 * misses (bounded by the ceiling), resets on a good answer.
+	 */
+	float SessionPollTimeoutSeconds = 20.0f;
+	/** when the current poll went out, for the recovery log line */
+	double PollStartedAt = 0.0;
 	bool bPanelAdded = false;
 	bool bUICaptured = false;
 	/**

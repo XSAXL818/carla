@@ -2035,6 +2035,37 @@ void STestPlatformUI::LoadSelectedMap(TFunction<void(bool)> Done)
 	}
 	Api->PreviewMap(Config, [this, Done](bool bOk, const FSessionStatus& Status, const FString& Error)
 	{
+		// POST /sessions/preview_map answers as soon as the backend has *started*
+		// the world load: preview_async sets state=preview_loading and returns
+		// immediately, because client.load_world blocks the simulator for tens of
+		// seconds. Treating that ack as "loaded" was the whole of the first-click
+		// failure after a stop: the click ran straight on to /start, which pushes
+		// the algorithm parameters, and the backend refuses that while it is
+		// loading ("当前状态 preview_loading 不能改算法参数"). The second click
+		// then worked because by then the load had finished. So the click now
+		// completes on the poll that reports `preview` (see SetSessionStatus /
+		// CompletePendingLoad), never on the ack.
+		const bool bStillLoading = bOk && Status.bValid
+			&& Status.State == TEXT("preview_loading");
+		// A newer map selection supersedes this load entirely; its queued load
+		// starts below and this click honestly reports "not entered".
+		const bool bSuperseded = !QueuedMapId.IsEmpty();
+		if (bStillLoading && !bSuperseded)
+		{
+			PendingLoadSessionId = Status.Id;
+			PendingLoadMapId = Config.MapId;
+			PendingLoadDone = Done;
+			// The 300 s "never stay in loading forever" guard now measures the
+			// load itself, not the round trip of the request that started it.
+			LoadStartedAt = FPlatformTime::Seconds();
+			LastPendingLoadContactAt = LoadStartedAt;
+			SetStatus(FString::Printf(TEXT("正在加载地图 %s …"), *Config.MapId));
+			UE_LOG(LogTestPlatformUI, Log,
+				TEXT("load ack: session %s is preview_loading, waiting for the world before starting (map %s)"),
+				*Status.Id, *Config.MapId);
+			GLog->Flush();
+			return;
+		}
 		bLoadingMap = false;
 		bBusy = false;
 		SyncCarlaProbeWindow();
@@ -2042,7 +2073,7 @@ void STestPlatformUI::LoadSelectedMap(TFunction<void(bool)> Done)
 		{
 			LoadingBox->SetVisibility(EVisibility::Collapsed);
 		}
-		if (!QueuedMapId.IsEmpty())
+		if (bSuperseded)
 		{
 			const FString Next = QueuedMapId;
 			QueuedMapId.Reset();
@@ -2082,6 +2113,69 @@ void STestPlatformUI::LoadSelectedMap(TFunction<void(bool)> Done)
 			Done(bOk);
 		}
 	});
+}
+
+void STestPlatformUI::CompletePendingLoad(
+	const FSessionStatus& Status, bool bOk, const FString& Error)
+{
+	// One completion per load: take the callback out first so a re-entrant poll
+	// (or the timeout guard) cannot run it twice.
+	TFunction<void(bool)> Done = MoveTemp(PendingLoadDone);
+	PendingLoadDone = nullptr;
+	// The map this load asked for, even if the selection moved on meanwhile.
+	const FString LoadedMapId = PendingLoadMapId.IsEmpty() ? Config.MapId : PendingLoadMapId;
+	PendingLoadSessionId.Reset();
+	PendingLoadMapId.Reset();
+	bLoadingMap = false;
+	bBusy = false;
+	LoadStartedAt = 0.0;
+	LastPendingLoadContactAt = 0.0;
+	SyncCarlaProbeWindow();
+	if (LoadingBox.IsValid())
+	{
+		LoadingBox->SetVisibility(EVisibility::Collapsed);
+	}
+	// A map selected while this load was running supersedes it: the load did
+	// happen, but the click that waited must not start a run in a world that is
+	// about to be replaced.
+	const bool bSuperseded = !QueuedMapId.IsEmpty();
+	UE_LOG(LogTestPlatformUI, Log,
+		TEXT("load done: session %s state %s -> %s; completing the waiting click (map %s)"),
+		*Status.Id, *Status.State, bOk ? TEXT("loaded") : TEXT("failed"), *LoadedMapId);
+	GLog->Flush();
+	if (!bOk)
+	{
+		// The world never arrived: drop the expected preview so the module does
+		// not keep the panel armed for a map load it will never see.
+		if (OnPreviewFailed)
+		{
+			OnPreviewFailed();
+		}
+		SetStatus(FString::Printf(TEXT("加载地图失败（%s）：%s"), *LoadedMapId, *Error), true);
+	}
+	else
+	{
+		Session = Status;
+		SessionId = Status.Id;
+		SessionMapId = LoadedMapId;
+		SetStatus(FString::Printf(TEXT("已加载 %s，点“进入 CARLA 世界”开始运行"), *LoadedMapId));
+		RebuildSummary();
+	}
+	if (Done)
+	{
+		Done(bOk && !bSuperseded);
+	}
+	if (bSuperseded)
+	{
+		const FString Next = QueuedMapId;
+		QueuedMapId.Reset();
+		if (Next != this->Config.MapId)
+		{
+			this->Config.MapId = Next;
+			this->RebuildMapRows();
+		}
+		this->LoadSelectedMap(nullptr);
+	}
 }
 
 void STestPlatformUI::OnPrimaryClicked()
@@ -2216,6 +2310,32 @@ void STestPlatformUI::SetSessionStatus(const FSessionStatus& Status)
 	// during it (see UpdateChrome). /sessions/current is where the backend says
 	// it, so read it before the early return.
 	SetSessionLoadInFlight(Status.bValid && Status.State == TEXT("preview_loading"));
+	// A click that asked for the world is waiting on this load (see
+	// LoadSelectedMap). Its completion is the poll that says the world is there,
+	// or one that says the load failed -- never the ack of the request that
+	// started it. Handled before the busy return below, because the busy flags
+	// are exactly what is held open while waiting.
+	if (!PendingLoadSessionId.IsEmpty() && Status.bValid
+		&& Status.Id == PendingLoadSessionId)
+	{
+		if (Status.State == TEXT("preview"))
+		{
+			CompletePendingLoad(Status, true, FString());
+			return;
+		}
+		if (Status.State == TEXT("error") || Status.State == TEXT("stopped")
+			|| Status.State == TEXT("finished"))
+		{
+			CompletePendingLoad(Status, false,
+				Status.Error.IsEmpty()
+					? FString::Printf(TEXT("后端报告状态 %s，地图没有加载"), *Status.State)
+					: Status.Error);
+			return;
+		}
+		// preview_loading: still loading, keep waiting. This answer is the
+		// contact that keeps the TickRefresh deadline pushed out.
+		LastPendingLoadContactAt = FPlatformTime::Seconds();
+	}
 	if (bBusy || bLoadingMap)
 	{
 		return;
@@ -2813,9 +2933,22 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		}
 	}
 	// a blocking LoadMap can outlive its request (engine-side freeze): never
-	// leave the UI stuck in "loading" forever
-	if (bLoadingMap && LoadStartedAt > 0.0 && Now - LoadStartedAt > 300.0)
+	// leave the UI stuck in "loading" forever. Covers the deferred load too --
+	// that is the state a click waiting on preview_loading is in. Deadline is
+	// silence from the backend, not wall clock: a cold Town10HD load here runs
+	// for minutes while the backend keeps saying preview_loading, and failing it
+	// at 300 s would report a failure for a load that is still going.
+	const double PendingDeadline = (PendingLoadSessionId.IsEmpty() ? 0.0 : LastPendingLoadContactAt);
+	if ((bLoadingMap || !PendingLoadSessionId.IsEmpty())
+		&& LoadStartedAt > 0.0 && Now - FMath::Max(LoadStartedAt, PendingDeadline) > 300.0)
 	{
+		const bool bHadPending = !PendingLoadSessionId.IsEmpty();
+		if (bHadPending)
+		{
+			FSessionStatus TimeoutStatus;
+			CompletePendingLoad(TimeoutStatus, false,
+				TEXT("地图加载超过 300 秒没有完成（多发生在 Town10HD 这类高清图），请重试或换一张"));
+		}
 		bLoadingMap = false;
 		bBusy = false;
 		LoadStartedAt = 0.0;
@@ -2823,7 +2956,10 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		{
 			LoadingBox->SetVisibility(EVisibility::Collapsed);
 		}
-		SetStatus(TEXT("地图加载超时（多发生在 Town10HD 这类高清图），请重试或换一张"), true);
+		if (!bHadPending)
+		{
+			SetStatus(TEXT("地图加载超时（多发生在 Town10HD 这类高清图），请重试或换一张"), true);
+		}
 	}
 	// CARLA's connection is live state, not a launch-time fact: /health
 	// re-probes it (the backend caches the answer for 5 s), so keep polling

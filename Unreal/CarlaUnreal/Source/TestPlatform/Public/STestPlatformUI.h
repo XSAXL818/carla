@@ -244,6 +244,13 @@ private:
 	void OnPrimaryClicked();
 	void BeginLoadAndStart();
 	void LoadSelectedMap(TFunction<void(bool)> Done);
+	/**
+	 * Finish a load the click is waiting on. POST /sessions/preview_map answers
+	 * while the world load is still running in the backend (`preview_loading`),
+	 * so the click completes only when a poll reports the world is there --
+	 * see the defer branch in LoadSelectedMap.
+	 */
+	void CompletePendingLoad(const FSessionStatus& Status, bool bOk, const FString& Error);
 	void StartSessionNow();
 	void StopSessionNow();
 	void SetStatus(const FString& Text, bool bWarn = false);
@@ -361,11 +368,30 @@ private:
 	FString BackendStartError;
 	bool bWarnStatus = false;
 	FString QueuedMapId;
+	/**
+	 * The load a click is waiting on. Non-empty means the backend accepted the
+	 * preview request and is loading the world (state preview_loading); the
+	 * click's completion runs when a poll confirms `preview` for this id, or
+	 * fails with the backend's own error. The busy flags stay set meanwhile, so
+	 * no second click can push parameters into a loading session.
+	 */
+	FString PendingLoadSessionId;
+	FString PendingLoadMapId;
+	TFunction<void(bool)> PendingLoadDone;
 	bool IsDraggingView = false;
 	bool bShowRoute = true;
 	/** turntable frames rendered by tools/render_vehicle_turntable.py */
 	static constexpr int32 SpinFrames = 16;
 	double LoadStartedAt = 0.0;
+	/**
+	 * Last time the backend was *heard* saying the pending load is still in
+	 * flight. The waiting click is abandoned 300 s after this goes quiet, not
+	 * 300 s after it started: a cold map load in this project legitimately runs
+	 * for minutes (it competes with DDC/shader work and the backend keeps
+	 * reporting preview_loading the whole time), and a wall-clock deadline would
+	 * report "load failed" for a load that is simply still streaming.
+	 */
+	double LastPendingLoadContactAt = 0.0;
 
 	// ---- run mode (the minimal visible state a running session keeps) ----
 	/** A session is running: config is collapsed (or read-only when re-shown). */

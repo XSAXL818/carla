@@ -2850,8 +2850,14 @@ class Session:
         except Exception:  # noqa: BLE001
             return None
 
-    def follow_camera(self) -> dict | None:
-        ego = self._ego_pose()
+    def follow_camera(self, ego: dict | None = None) -> dict | None:
+        # Called from two places: status() (which already read the pose for its
+        # own "ego" field) and the route camera path. Taking the pose as an
+        # argument keeps the poll at three carla RPCs instead of six -- each one
+        # costs a full simulator tick, which is 2 s at the 0.5 fps the heavy maps
+        # run at, and that is what pushed the panel's poll past its timeout.
+        if ego is None:
+            ego = self._ego_pose()
         if ego is None:
             return None
         # metres -> centimetres, then a chase offset behind and above the ego
@@ -2873,6 +2879,10 @@ class Session:
         delta = None
         if not self.sync_lost and self.state in ("preview", "running"):
             delta = self._fixed_delta
+        # One pose read for the whole answer: the ego block and the follow camera
+        # are the same three RPCs, and asking twice doubled the cost of a poll
+        # exactly when the simulator was too slow to afford it.
+        ego_pose = self._ego_pose()
         return {
             "id": self.id,
             "state": self.state,
@@ -2924,10 +2934,10 @@ class Session:
             "sync_lost": self.sync_lost,
             "sync_lost_detail": self.sync_lost_detail,
             "sync_reasserts": self.sync_reasserts,
-            "ego": self._ego_pose(),
+            "ego": ego_pose,
             "cameras": {
                 "preview": self.preview_camera,
-                "follow": self.follow_camera(),
+                "follow": self.follow_camera(ego_pose),
             },
             "events": len(self.events),
             "output_dir": str(self.output_dir),

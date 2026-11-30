@@ -35,6 +35,16 @@ namespace
 	FTestPlatformModule* GModuleInstance = nullptr;
 
 	/**
+	 * Budget for GET /sessions/current (see FTestPlatformModule::RequestSessionState).
+	 * The backend builds that answer on the game thread; at the ~0.5 fps the heavy
+	 * maps really run at, a single tick is 2 s and one answer spans several. A 2 s
+	 * budget therefore expired on a healthy backend, and because every retry used
+	 * the same 2 s it expired every time -- the poll starved instead of slowing.
+	 */
+	constexpr float kSessionPollTimeoutMinSeconds = 20.0f;
+	constexpr float kSessionPollTimeoutMaxSeconds = 60.0f;
+
+	/**
 	 * Built-in defaults, used only when no other layer (command line, the runtime
 	 * JSON, the environment, UTestPlatformSettings, platform.config.json) says
 	 * anything. They are derived from the project the editor has open, not from a
@@ -2171,6 +2181,25 @@ bool FTestPlatformModule::TickSessionPoll(float DeltaTime)
 			TryStartBackend();
 		}
 	}
+	// The HTTP layer can log "HTTP request timed out" and still never call the
+	// completion (seen while the game thread is blocked by a map load at a low
+	// frame rate). bPollInFlight is the only thing that stops the chain, so
+	// reclaim the slot on a deadline of our own: one lost answer must cost one
+	// budget, never the poll itself.
+	if (bPollInFlight && PollStartedAt > 0.0
+		&& (Now - PollStartedAt) > static_cast<double>(SessionPollTimeoutSeconds) + 5.0)
+	{
+		const float Previous = SessionPollTimeoutSeconds;
+		SessionPollTimeoutSeconds =
+			FMath::Min(Previous * 2.0f, kSessionPollTimeoutMaxSeconds);
+		UE_LOG(LogTestPlatform, Warning,
+			TEXT("session poll slot reclaimed after %.1f s with no completion (the HTTP layer ")
+			TEXT("dropped the answer); next poll waits up to %.0f s -- the panel stays polled"),
+			Now - PollStartedAt, SessionPollTimeoutSeconds);
+		GLog->Flush();
+		bPollInFlight = false;
+		PollStartedAt = 0.0;
+	}
 	RequestSessionState();
 	return true;
 }
@@ -2185,7 +2214,12 @@ void FTestPlatformModule::RequestSessionState()
 	FHttpRequestRef Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(FTestPlatformModule::GetPanelUrl() + TEXT("/sessions/current"));
 	Request->SetVerb(TEXT("GET"));
-	Request->SetTimeout(2.0f);
+	// Intentional: a timeout is a budget, not a liveness check. The backend
+	// answers this from the game thread, and at 0.5 fps one tick alone is 2 s,
+	// so 2 s could never be met by a healthy but slow backend (that fixed value
+	// is what starved the poll). See SessionPollTimeoutSeconds.
+	Request->SetTimeout(SessionPollTimeoutSeconds);
+	PollStartedAt = FPlatformTime::Seconds();
 	Request->OnProcessRequestComplete().BindRaw(
 		this, &FTestPlatformModule::OnSessionStateResponse);
 	PollRequest = Request;
@@ -2199,13 +2233,40 @@ void FTestPlatformModule::OnSessionStateResponse(
 	FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnectedSuccessfully)
 {
 	bPollInFlight = false;
+	const double Elapsed = (PollStartedAt > 0.0) ? (FPlatformTime::Seconds() - PollStartedAt) : 0.0;
+	PollStartedAt = 0.0;
 	if (!bConnectedSuccessfully || !Response.IsValid() || Response->GetResponseCode() != 200)
 	{
 		// Deliberately keep the UI's in-flight flag as it is: a missed poll (the
 		// panel itself is frozen during a map load) is not evidence that the load
 		// ended. It clears on the next real answer, or the chip falls back to
 		// 未知 on its own because /health stops answering as well.
+		//
+		// A miss also raises the budget instead of retrying with the same one: a
+		// slow backend is still a live backend. Self-healing is not lost -- the
+		// in-flight flag is already cleared, so the next tick re-issues the poll
+		// by itself; this only stops it from asking forever for an answer that
+		// structurally cannot fit the old budget.
+		const float Previous = SessionPollTimeoutSeconds;
+		SessionPollTimeoutSeconds =
+			FMath::Min(Previous * 2.0f, kSessionPollTimeoutMaxSeconds);
+		if (SessionPollTimeoutSeconds > Previous)
+		{
+			UE_LOG(LogTestPlatform, Warning,
+				TEXT("session poll gave no answer within %.0f s (%.1f s elapsed); ")
+				TEXT("next poll waits up to %.0f s -- slow backend, not a dead one"),
+				Previous, Elapsed, SessionPollTimeoutSeconds);
+			GLog->Flush();
+		}
 		return;
+	}
+	if (SessionPollTimeoutSeconds > kSessionPollTimeoutMinSeconds)
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("session poll answered again in %.1f s; timeout back to %.0f s"),
+			Elapsed, kSessionPollTimeoutMinSeconds);
+		GLog->Flush();
+		SessionPollTimeoutSeconds = kSessionPollTimeoutMinSeconds;
 	}
 	TSharedPtr<FJsonObject> Root;
 	const TSharedRef<TJsonReader<>> Reader =
