@@ -1,0 +1,11 @@
+INFO:     Started server process [13104]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8765 (Press CTRL+C to quit)
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-2e7637280-dirty 
+WARNING: World::ApplySettings: After 30  attemps, the settings were not correctly set. Please check that everything is consistent. 

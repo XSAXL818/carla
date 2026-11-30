@@ -1,0 +1,91 @@
+backend     http://127.0.0.1:8765
+carla probe 127.0.0.1:2000
+maps        C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Content\Carla\Maps
+carla root  C:\GameProject\CarlaUE5\carla
+tools       C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools
+preflight   CARLA 未运行（跳过版本检查；配置界面仍可用）
+INFO:     127.0.0.1:55499 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64492 - "GET /sessions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64493 - "POST /sessions HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:64494 - "POST /sessions HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:64495 - "POST /sessions HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:64496 - "POST /sessions HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:64497 - "POST /sessions/preview_map HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:64498 - "POST /sessions/preview_map HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:64500 - "POST /sessions/preview_map HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:64502 - "GET /sessions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64503 - "POST /sessions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64504 - "POST /sessions/20261130-113003-90e926/destroy HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64537 - "GET /sessions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57814 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57816 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59473 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59475 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62040 - "POST /sessions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62043 - "GET /current HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:62045 - "POST /sessions/preview_map HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56699 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63806 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55751 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57437 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58619 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54641 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62341 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55293 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55466 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58892 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+[session 20261130-113605-3540b8] 地图就绪检查：通过，等待上限 30 s，实际 0.01 s，尝试 1 次，航点 24/24 可解析，拓扑 200
+[session 20261130-113605-3540b8] 路线计划：23 段（沿车道 12，跨路 11，失败 0），263 点，541.8 m，预设航点 24 个
+INFO:     127.0.0.1:54340 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+[session 20261130-113605-3540b8] 主车出生：road 5 lane -1 （plan_start）yaw -161.7（计划首段 -161.7，偏差 +0.0°），距计划起点 0.03 m
+INFO:     127.0.0.1:53294 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+[session 20261130-113605-3540b8] 背景车：请求 4，生成 4，候选点 155，蓝图 18，间距跳过 10，失败 0
+INFO:     127.0.0.1:62187 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54760 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63865 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64325 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63565 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63667 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53382 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61375 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50716 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50760 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51240 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51390 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52288 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53921 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49702 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49739 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54291 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54342 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54497 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54519 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61034 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61077 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62634 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62671 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65381 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65444 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52048 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52068 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+[session 20261130-113605-461ddf] 地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 24/24 可解析，拓扑 200
+[session 20261130-113605-461ddf] 路线计划：23 段（沿车道 12，跨路 11，失败 0），263 点，541.8 m，预设航点 24 个
+[session 20261130-113605-3540b8] 模拟器不再处于同步模式（fixed_delta_seconds 为空）：仿真继续运行，指标按最后已知步长 0.0333 s 计时
+[session 20261130-113605-461ddf] 背景车：请求 4，生成 4，候选点 155，蓝图 18，间距跳过 4，失败 3（RuntimeError: Spawn failed because of collision at spawn position）
+[session 20261130-113605-461ddf] 模拟器不再处于同步模式（fixed_delta_seconds 为空）：仿真继续运行，指标按最后已知步长 0.0333 s 计时
+[session 20261130-113605-461ddf] 交通管理器：4 辆车已交给 TM 自动驾驶，TM 同步模式开启
+[session 20261130-113605-461ddf] 路线计划已装载：263 个航点，541.8 m，终点 road 5 lane 1
+[session 20261130-113605-461ddf] 主车出生：road 5 lane -1 （map_spawn_point）yaw -161.7（计划首段 -161.7，偏差 -0.0°），距计划起点 4.43 m
+INFO:     127.0.0.1:52069 - "POST /sessions/20261130-113605-461ddf/start HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57084 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57159 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57160 - "POST /sessions/preview_map HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:57161 - "POST /sessions HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:57162 - "POST /sessions/preview_map HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:57163 - "POST /sessions HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:57164 - "POST /sessions/preview_map HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:52116 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52171 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52172 - "GET /current HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:64380 - "GET /sessions/current HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64382 - "GET /sessions/20261130-113605-461ddf HTTP/1.1" 200 OK

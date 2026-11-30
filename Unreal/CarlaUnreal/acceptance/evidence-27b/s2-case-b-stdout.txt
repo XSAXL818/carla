@@ -1,0 +1,5 @@
+backend     http://127.0.0.1:8792
+carla probe 127.0.0.1:2000
+maps        C:\Temp\acc27b\case-b-tools-no-renderer\Content\Carla\Maps
+carla root  C:\Temp\acc27b\case-b-tools-no-renderer
+tools       C:\Temp\acc27b\case-b-tools-no-renderer\tools

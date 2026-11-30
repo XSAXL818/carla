@@ -1,0 +1,10 @@
+backend     http://127.0.0.1:8765
+carla probe 127.0.0.1:2000
+maps        C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Content\Carla\Maps
+carla root  C:\GameProject\CarlaUE5\carla
+tools       C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools
+preflight   CARLA 1.0-2e7637280-dirty  client 1.0  package 1.0
+INFO:     127.0.0.1:56530 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51355 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51357 - "GET /sessions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51358 - "POST /sessions HTTP/1.1" 200 OK

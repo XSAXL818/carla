@@ -1,0 +1,5 @@
+backend     http://127.0.0.1:8793
+carla probe 127.0.0.1:2000
+maps        C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Content\Carla\Maps
+carla root  C:\GameProject\CarlaUE5\carla
+tools       C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools

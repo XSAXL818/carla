@@ -1,0 +1,16 @@
+backend     http://127.0.0.1:8765
+carla probe 127.0.0.1:2000
+maps        C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Content\Carla\Maps
+carla root  C:\GameProject\CarlaUE5\carla
+tools       C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools
+preflight   CARLA 1.0-2e7637280-dirty  client 1.0  package 1.0
+INFO:     127.0.0.1:61283 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61285 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61287 - "GET /sessions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54956 - "POST /sessions HTTP/1.1" 200 OK
+[session 20261130-114158-a37901] 地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 8/10 可解析，拓扑 604
+[session 20261130-114158-a37901] 路线计划：6 段（沿车道 4，跨路 2，失败 3），1681 点，3390.1 m，预设航点 10 个
+[session 20261130-114158-a37901] 主车出生：road 37 lane -1 （plan_start）yaw 179.8（计划首段 179.8，偏差 -0.0°），距计划起点 0.01 m
+[session 20261130-114158-a37901] 背景车：请求 4，生成 4，候选点 302，蓝图 18，间距跳过 4，失败 0
+INFO:     127.0.0.1:54957 - "POST /sessions/20261130-114158-a37901/preview HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56516 - "GET /sessions/20261130-114158-a37901 HTTP/1.1" 200 OK

@@ -1,0 +1,12 @@
+
+后端启动预检失败：CARLA 客户端与模拟器版本不匹配。
+  模拟器版本：1.0-2e7637280-dirty
+  客户端运行时版本：0.9.15
+  carla 安装包版本：1.0
+  原因：CARLA 客户端与模拟器主版本不一致：模拟器 1.0-2e7637280-dirty，client runtime 0.9.15。两边 carla 主版本必须一致，否则连接会被拒绝或在首次调用时静默中断。
+  修复：让后端解释器带上与模拟器同版本的 carla 客户端：
+    cmake --preset Release
+    cmake --build Build/Release --target carla-python-api-install
+    然后运行 tools\setup.ps1 重新绑定 pythonExe/condaEnv。
+  状态：{"connected": true, "host": "127.0.0.1", "port": 2000, "server_version": "1.0-2e7637280-dirty", "client_version": "0.9.15", "client_package_version": "1.0", "version_compatible": false, "version_error": "CARLA 客户端与模拟器主版本不一致：模拟器 1.0-2e7637280-dirty，client runtime 0.9.15。两边 carla 主版本必须一致，否则连接会被拒绝或在首次调用时静默中断。"}
+
