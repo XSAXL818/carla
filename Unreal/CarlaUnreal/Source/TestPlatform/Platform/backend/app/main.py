@@ -50,13 +50,18 @@ def startup_checks_and_unfreeze() -> None:
     broken preview / dead simulator link.
 
     A crashed backend can leave the world in synchronous mode with nobody
-    ticking it, which makes every later client time out. Reset that on boot -
-    in a worker thread, because a dead simulator must never block startup.
-    """
-    import threading  # noqa: PLC0415
+    ticking it, which makes every later client time out. Clearing that is now
+    part of the watchdog's job (``carla_bridge.start_watcher``): it happens the
+    first time a simulator is actually reachable, instead of unconditionally at
+    startup, where the attempt cost its client timeout on every launch -- and a
+    CARLA call holds the GIL, so that timeout was charged to startup itself.
 
+    The watcher also keeps retrying the handshake, so a backend that came up
+    before the simulator did connects on its own once CARLA is ready, without a
+    restart and without any request blocking on the RPC port.
+    """
     preflight.run_preflight(verbose=False)
-    threading.Thread(target=carla_bridge.reset_settings, daemon=True).start()
+    carla_bridge.start_watcher()
 
 _spin_dir = paths.DATA_DIR / "vehicle_spin"
 if _spin_dir.is_dir():
@@ -71,13 +76,16 @@ def root():
         "name": "CARLA test platform backend",
         "version": "0.1.0",
         "docs": "/docs",
-        "carla": carla_bridge.status(),
+        "carla": carla_bridge.health_status(),
     }
 
 
 @app.get("/health")
 def health(force: bool = Query(False, description="re-probe CARLA instead of using the cache")):
-    carla_status = carla_bridge.status(force=force)
+    # Bounded on purpose: the panel asks every couple of seconds and treats a
+    # slow answer as a dead backend. A probe that does not finish in time leaves
+    # the previous status in place and completes in the background.
+    carla_status = carla_bridge.health_status(force=force)
     return {
         "backend": {"ok": True, "host": paths.API_HOST, "port": paths.API_PORT},
         "carla": carla_status,

@@ -7,6 +7,7 @@ result is cached briefly instead of blocking a request.
 from __future__ import annotations
 
 import importlib.metadata as _importlib_metadata
+import socket
 import threading
 import time
 
@@ -21,10 +22,31 @@ else:
     _import_error = None
 
 _lock = threading.Lock()
+# Separate from _lock on purpose: a probe can block for as long as the
+# simulator takes to answer (one second, or much longer when the port is
+# listening but the world is still loading). _lock therefore only ever guards
+# the cached fields, and nobody ever waits behind a probe they did not start.
+_probe_lock = threading.Lock()
 _client = None
 _status: dict | None = None
 _status_at = 0.0
 _TTL = 5.0
+
+# Watchdog that notices a simulator appearing after the backend is already up.
+# The cheap TCP precheck runs on every tick; a full handshake runs at most once
+# per WATCH_PROBE_INTERVAL_S while the port is open, which is what the startup
+# path relies on to stay under "one retry per five seconds".
+WATCH_INTERVAL_S = 1.0
+WATCH_PROBE_INTERVAL_S = 5.0
+_watch_lock = threading.Lock()
+_watch_started = False
+_watch_state: dict = {"last_probe_at": 0.0, "ticks": 0}
+# The boot-time "clear a stale synchronous mode" attempt used to run
+# unconditionally at startup, where it could hold the GIL for its own timeout.
+# It now rides on the watchdog: only once a simulator is actually there, at most
+# a few times, because the first attempt can land while the map is still loading.
+_boot_reset_attempts = 0
+BOOT_RESET_MAX_ATTEMPTS = 3
 
 
 def _major(version: str) -> int | None:
@@ -91,6 +113,20 @@ def _probe() -> dict:
     if carla is None:
         result["error"] = f"carla package unavailable: {_import_error}"
         return result
+    # A CARLA call is not merely slow, it holds the GIL: the pybind11 binding
+    # does not release it, so a client call that waits out its timeout freezes
+    # every other thread in this process -- including uvicorn's startup handler
+    # and /health. On a machine that drops the SYN of a closed port that wait is
+    # the full timeout, which is how a backend with no simulator to talk to used
+    # to spend seconds "starting". Ask the socket first; it is 0.3 s and it is
+    # released while it waits.
+    if not port_open():
+        result["port_open"] = False
+        result["error"] = (
+            f"CARLA 未运行：{paths.CARLA_HOST}:{paths.CARLA_PORT} 上没有监听"
+            "（先启动模拟器）")
+        return result
+    result["port_open"] = True
     try:
         client = carla.Client(paths.CARLA_HOST, paths.CARLA_PORT)
         client.set_timeout(1.0)
@@ -113,14 +149,206 @@ def _probe() -> dict:
         return result
 
 
+def port_open(host: str | None = None, port: int | None = None,
+              timeout: float = 0.3) -> bool:
+    """True when something listens on the RPC port (no CARLA call made).
+
+    A closed port is the common case (backend up, simulator not started yet) and
+    normally costs one refused connection, while a *full* probe against a port
+    that is open but not answering costs the client timeout. Every caller that
+    only needs "is CARLA there at all" should ask this first.
+
+    The timeout is short and explicit because a closed port is not always
+    refused: on a machine where something drops the SYN (firewall, a half-dead
+    listener) the connect itself waits out the timeout, so the default has to be
+    small enough for a poller to use it every second.
+    """
+    try:
+        with socket.create_connection(
+                (host or paths.CARLA_HOST, port or paths.CARLA_PORT),
+                timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _unknown() -> dict:
+    """Status shape for "no answer yet", used where a real result is missing."""
+    return {
+        "connected": False,
+        "host": paths.CARLA_HOST,
+        "port": paths.CARLA_PORT,
+        "client_version": "",
+        "client_package_version": _package_version(),
+        "pending": True,
+        "error": None,
+    }
+
+
+def _fresh() -> dict | None:
+    """Cached status while it is younger than _TTL, else None."""
+    with _lock:
+        if _status is not None and (time.time() - _status_at) < _TTL:
+            return _status
+        return None
+
+
+def _last() -> dict | None:
+    """Cached status whatever its age (None when nothing was probed yet)."""
+    with _lock:
+        return _status
+
+
+def _status_stamp() -> float:
+    """When the cached status was written (0.0 when there is none)."""
+    with _lock:
+        return _status_at
+
+
 def status(force: bool = False) -> dict:
     global _status, _status_at
-    with _lock:
-        if not force and _status is not None and (time.time() - _status_at) < _TTL:
-            return _status
-        _status = _probe()
-        _status_at = time.time()
-        return _status
+    if not force:
+        cached = _fresh()
+        if cached is not None:
+            return cached
+    # Whoever is already probing owns the answer. Queueing behind it would put
+    # the SIMULATOR's latency on /health, which is exactly how a hanging CARLA
+    # turned into a hanging backend.
+    if not _probe_lock.acquire(blocking=False):
+        return _last() or _unknown()
+    try:
+        if not force:
+            cached = _fresh()
+            if cached is not None:
+                return cached
+        result = _probe()
+        with _lock:
+            _status = result
+            _status_at = time.time()
+        return result
+    finally:
+        _probe_lock.release()
+
+
+def status_bounded(budget: float = 2.0) -> dict:
+    """status(force=True), but never blocks longer than `budget` seconds.
+
+    Backend startup needs an answer fast and must not care whether the
+    simulator is there: the probe runs in a daemon thread, and if it has not
+    finished within `budget` the caller gets a ``"pending": True`` status (no
+    connection, no error text) while the thread keeps running and fills the
+    cache for the next request. This is what keeps uvicorn's startup hook under
+    the panel's patience even when CARLA is wedged rather than merely absent.
+    """
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            status(force=True)
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="carla-probe-bounded", daemon=True).start()
+    if done.wait(budget):
+        return _fresh() or _last() or _unknown()
+    # Not answered in time: report what we know and let the thread finish in the
+    # background. A previous "connected" stays visible rather than flapping to
+    # false just because a probe is slow.
+    return _last() or _unknown()
+
+
+# Ceiling for one HTTP request's CARLA probe. Long enough for a healthy
+# handshake (~0.1 s locally) with room for a busy simulator, short enough that a
+# wedged one cannot hold an HTTP response open.
+HEALTH_PROBE_BUDGET_S = 1.5
+
+
+def health_status(force: bool = False) -> dict:
+    """Status for an HTTP request: cached when possible, never unbounded.
+
+    ``force`` keeps its meaning ("re-probe instead of using the cache"); what
+    changed is that the re-probe is bounded, so ``/health`` answers on time even
+    when the simulator does not.
+    """
+    if not force:
+        cached = _fresh()
+        if cached is not None:
+            return cached
+    return status_bounded(HEALTH_PROBE_BUDGET_S)
+
+
+def start_watcher() -> bool:
+    """Start the daemon that retries the handshake while CARLA is down.
+
+    Returns True when this call started the thread (False when it was already
+    running). The watcher is what makes "start the backend first, start CARLA
+    afterwards" recover without restarting anything: the panel keeps asking
+    /health, and this thread turns the connection on within one probe interval
+    of the RPC port opening.
+    """
+    global _watch_started
+    with _watch_lock:
+        if _watch_started:
+            return False
+        _watch_started = True
+    thread = threading.Thread(target=_watch_loop, name="carla-watcher",
+                              daemon=True)
+    thread.start()
+    return True
+
+
+def watcher_running() -> bool:
+    with _watch_lock:
+        return _watch_started
+
+
+def _watch_loop() -> None:
+    while True:
+        time.sleep(WATCH_INTERVAL_S)
+        try:
+            _watch_tick()
+        except Exception:  # noqa: BLE001 - a watchdog must never die
+            pass
+
+
+def _watch_tick() -> None:
+    global _boot_reset_attempts
+    _watch_state["ticks"] += 1
+    if not port_open():
+        return
+    last = _last()
+    if last is not None and last.get("connected"):
+        # Connected: the 5 s cache TTL is enough to notice a simulator going
+        # away, and there is nothing to accelerate.
+        _boot_reset_once()
+        return
+    now = time.time()
+    if now - _watch_state["last_probe_at"] < WATCH_PROBE_INTERVAL_S:
+        return
+    before = _status_stamp()
+    result = status(force=True)
+    # Only a probe that actually ran consumes the interval: when another caller
+    # already held the probe lock this tick was a no-op, and the next one should
+    # try again instead of waiting out a throttle it never used.
+    if _status_stamp() != before:
+        _watch_state["last_probe_at"] = now
+        result["watch_probe_at"] = now
+    if result.get("connected"):
+        _boot_reset_once()
+
+
+def _boot_reset_once() -> None:
+    """Clear a stale synchronous mode the first few times we see a simulator.
+
+    A crashed backend can leave the world synchronous with nobody ticking it.
+    Retries are bounded because the first attempt often lands while the map is
+    still loading and times out.
+    """
+    global _boot_reset_attempts
+    if _boot_reset_attempts >= BOOT_RESET_MAX_ATTEMPTS:
+        return
+    _boot_reset_attempts += 1
+    reset_settings()
 
 
 def client():
@@ -147,6 +375,9 @@ def reset() -> None:
         _status = None
         _status_at = 0.0
         _client = None
+    # "Probe now" must not inherit the watcher's throttle, or a caller that
+    # resets right after a watcher probe would wait out the interval.
+    _watch_state["last_probe_at"] = 0.0
 
 
 # --------------------------------------------------------------------------- #
@@ -437,18 +668,27 @@ def rpc_health(connected: bool | None = None) -> dict:
         "session_state": tick["session_state"],
     }
 
-def reset_settings() -> bool:
+def reset_settings(timeout: float = 1.0) -> bool:
     """Force the simulator back into asynchronous mode.
 
     Used at backend startup: if a previous run crashed while the world was in
     synchronous mode, no one ticks it any more and every client call times out
     until the settings are cleared.
+
+    Gated on the port being open, and on a one-second client timeout, because
+    these calls hold the GIL (see ``_probe``): a five-second wait against a
+    simulator that is still loading the map froze every other thread, startup
+    included, for five seconds -- for a reset the world did not even need yet.
+    A failure is retried, not remembered: the watchdog calls this again once a
+    later probe reports connected.
     """
+    if not port_open():
+        return False
     try:
         import carla  # noqa: PLC0415
 
         client = carla.Client(paths.CARLA_HOST, paths.CARLA_PORT)
-        client.set_timeout(5.0)
+        client.set_timeout(timeout)
         world = client.get_world()
         settings = world.get_settings()
         if settings.synchronous_mode or settings.fixed_delta_seconds:

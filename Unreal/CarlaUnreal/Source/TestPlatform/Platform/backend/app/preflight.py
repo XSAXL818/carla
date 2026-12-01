@@ -19,13 +19,19 @@ Both checks are world-free: a closed simulator is not an error, so only a
 from __future__ import annotations
 
 import json
-import socket
 
 from . import paths
 
 
 class PreflightError(RuntimeError):
     """A startup condition the operator has to fix; run.py exits non-zero."""
+
+
+# Hard ceiling for the process's first CARLA handshake. The panel treats a
+# backend that does not answer within its own window as failed, so startup gets
+# a small, fixed slice of that budget and the rest of the probing happens after
+# the server is already serving.
+STARTUP_PROBE_BUDGET_S = 2.0
 
 
 def preview_tool_path():
@@ -49,12 +55,11 @@ def check_tools() -> None:
     )
 
 
-def _port_open(host: str, port: int, timeout: float = 1.5) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
+def _port_open(host: str, port: int, timeout: float = 0.3) -> bool:
+    """Is anything listening? Cheap by design (see carla_bridge.port_open)."""
+    from . import carla_bridge  # noqa: PLC0415
+
+    return carla_bridge.port_open(host, port, timeout)
 
 
 def _status_echo(status: dict) -> str:
@@ -93,23 +98,43 @@ def _handshake_message(status: dict) -> str:
 
 
 def check_carla_compatibility() -> dict:
-    """Return the probe status; raise only for a reachable, incompatible server."""
+    """Return the probe status; raise only for a reachable, incompatible server.
+
+    The first handshake of a process is bounded by ``STARTUP_PROBE_BUDGET_S``:
+    a simulator that is closed, still loading, or wedged must never hold up
+    uvicorn's startup (the panel gives the whole launch a fixed window, and a
+    probe that eats it makes a healthy backend look dead). When the budget runs
+    out the status comes back ``pending`` with ``connected: false`` and the
+    probe keeps running in the background -- ``/health`` answers immediately and
+    ``carla_bridge.start_watcher()`` turns the connection on once CARLA is up.
+    """
     from . import carla_bridge  # noqa: PLC0415  (keeps this module import-light)
 
-    status = carla_bridge.status(force=True)
+    status = carla_bridge.status_bounded(STARTUP_PROBE_BUDGET_S)
     if status.get("connected"):
         if status.get("version_compatible") is False:
             raise PreflightError(_incompatible_message(status))
         return status
     # Simulator closed is normal (the config UI works without it). Only a port
-    # that answers but cannot negotiate versions is a startup failure.
+    # that answers but cannot negotiate versions is a startup failure. A
+    # `pending` result means the probe did not finish inside the budget, so
+    # there is no error text to judge and the port check would only add its own
+    # timeout to startup; `port_open: false` means the probe already asked.
     error = str(status.get("error") or "")
-    if _port_open(paths.CARLA_HOST, paths.CARLA_PORT) and "version" in error.lower():
+    if (not status.get("pending")
+            and status.get("port_open") is not False
+            and _port_open(paths.CARLA_HOST, paths.CARLA_PORT)
+            and "version" in error.lower()):
         raise PreflightError(_handshake_message(status))
     return status
 
 
 _ran_status: dict | None = None
+_ran_at = 0.0
+# How long an "offline" preflight result may be reused. run.py and the app's
+# startup hook run seconds apart, and paying the probe timeout twice buys
+# nothing: the watchdog is what notices a simulator that came up in between.
+OFFLINE_REUSE_S = 30.0
 
 
 def run_preflight(verbose: bool = True) -> dict:
@@ -119,11 +144,15 @@ def run_preflight(verbose: bool = True) -> dict:
     startup event calls it again for ``uvicorn app.main:app`` users; the second
     call reuses the first result instead of probing the simulator twice.
     """
-    global _ran_status
+    global _ran_status, _ran_at
+    import time  # noqa: PLC0415
+
+    now = time.time()
     # A successful *connected* check is stable; a "simulator closed" result is
-    # re-probed on the next call so a server that came up in between is still
-    # checked before the app starts serving.
-    if _ran_status is not None and _ran_status.get("connected"):
+    # reused for a short while and then re-probed, so a server that came up in
+    # between is still checked before the app starts serving.
+    if _ran_status is not None and (_ran_status.get("connected")
+                                    or now - _ran_at < OFFLINE_REUSE_S):
         return _ran_status
     check_tools()
     status = check_carla_compatibility()
@@ -132,7 +161,12 @@ def run_preflight(verbose: bool = True) -> dict:
             print(f"preflight   CARLA {status.get('server_version')}  "
                   f"client {status.get('client_version') or '?'}  "
                   f"package {status.get('client_package_version') or '?'}")
+        elif status.get("pending"):
+            print("preflight   CARLA 未在 "
+                  f"{STARTUP_PROBE_BUDGET_S:.0f} 秒内应答（后台继续重试；"
+                  "配置界面仍可用）")
         else:
             print("preflight   CARLA 未运行（跳过版本检查；配置界面仍可用）")
     _ran_status = status
+    _ran_at = now
     return status

@@ -20,6 +20,7 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+#include "TestPlatformBackendStartState.h"
 
 #define LOCTEXT_NAMESPACE "TestPlatformUI"
 
@@ -2948,13 +2949,20 @@ void STestPlatformUI::RequestBackendStart()
 	FString Error;
 	if (!OnStartBackend || !OnStartBackend(Error))
 	{
+		// The launch was refused outright (no pwsh, no backend root, the window
+		// could not open): same "failed" state the timeout produces, so a backend
+		// that turns up anyway still clears it.
+		bBackendStartFailed = true;
 		BackendStartError = Error.IsEmpty()
-			? LOCTEXT("BackendStartFailed", "启动后端失败").ToString()
+			? LOCTEXT("BackendStartRefused", "启动后端失败").ToString()
 			: Error;
 		SetStatus(BackendStartError, true);
 		return;
 	}
 	bBackendStartPending = true;
+	// A new attempt replaces the previous verdict; nothing is failed until this
+	// one says so.
+	bBackendStartFailed = false;
 	BackendStartError.Reset();
 	BackendStartRequestedAt = FPlatformTime::Seconds();
 	SetStatus(LOCTEXT("BackendStarting", "正在终端窗口中启动后端…").ToString());
@@ -3418,23 +3426,65 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	// Explicit 启动后端: busy until /health answers. A later answer hands over to
 	// the adoption path above; a timeout puts the reason on the card instead of
 	// spinning forever.
-	if (bBackendStartPending)
+	//
+	// Waiting and failing are two different questions. The window above only
+	// decides when to *stop waiting*; whether the backend is broken is decided
+	// by /health, and it can start answering one poll after the window closed
+	// (the launch was merely slow: Windows Terminal + pwsh + imports + a CARLA
+	// probe). Keeping "failed" in its own flag is what lets the reachable branch
+	// below clear it -- with the single flag, the timeout used to be final and
+	// the card stayed red on a backend that was already serving.
+	//
+	// The decision itself lives in TestPlatformBackendStartState.h so a console
+	// test can drive it (Unreal/CarlaUnreal/Tests/TestPlatform/BackendStartState.test.cpp);
+	// this block only turns the answer into panel side effects.
+	const bool bWasPending = bBackendStartPending;
+	const TestPlatformBackendStart::FTransition StartStep = TestPlatformBackendStart::Advance(
+		bBackendStartPending,
+		bBackendStartFailed,
+		bReachable,
+		Now - BackendStartRequestedAt,
+		BackendStartTimeoutSeconds);
+	bBackendStartPending = StartStep.bPending;
+	bBackendStartFailed = StartStep.bFailed;
+
+	if (StartStep.bRaiseFailure)
 	{
-		if (bReachable)
-		{
-			bBackendStartPending = false;
-			BackendStartError.Reset();
-			LastCatalogAttemptAt = 0.0; // adopt on the next tick
-			SetStatus(LOCTEXT("BackendUp", "后端已启动，正在接管…").ToString());
-		}
-		else if (Now - BackendStartRequestedAt > 20.0)
-		{
-			bBackendStartPending = false;
-			BackendStartError = LOCTEXT("BackendStartTimeout",
-				"启动失败：后端在 20 秒内没有应答。请查看「CARLA TestPlatform Backend」窗口里的错误输出。").ToString();
-			SetStatus(BackendStartError, true);
-		}
+		BackendStartError = FText::Format(
+			LOCTEXT("BackendStartTimeout",
+				"启动失败：后端在 {0} 秒内没有应答。请查看「CARLA TestPlatform Backend」窗口里的错误输出。"),
+			FText::AsNumber(FMath::RoundToInt(BackendStartTimeoutSeconds))).ToString();
+		SetStatus(BackendStartError, true);
+		UE_LOG(LogTestPlatformUI, Warning,
+			TEXT("backend start: no /health answer within %.0f s (%.1f s since the request); showing the failure card until the backend answers"),
+			BackendStartTimeoutSeconds, Now - BackendStartRequestedAt);
+		GLog->Flush();
 	}
+	// The failure text is not sticky: /health is polled every 2 s regardless, so
+	// the first answer after a timeout ends it -- no click, no restart. This is
+	// the branch the single-flag version was missing.
+	else if (StartStep.bClearFailure)
+	{
+		const double Waited = Now - BackendStartRequestedAt;
+		BackendStartError.Reset();
+		LastCatalogAttemptAt = 0.0; // adopt on the next tick
+		// The timeout message replaced the status line, so leaving it there would
+		// contradict the cleared card. Whatever the catalog is doing, the next
+		// tick's neutral status (not warn) is what the operator should see.
+		SetStatus(Api->IsReady()
+			? LOCTEXT("BackendUpLateReady", "后端已启动").ToString()
+			: LOCTEXT("BackendUpLate", "后端已启动，正在接管…").ToString());
+		UE_LOG(LogTestPlatformUI, Log,
+			TEXT("backend start: /health answered %.1f s after the request (timeout was %.0f s); cleared the failure card"),
+			Waited, BackendStartTimeoutSeconds);
+		GLog->Flush();
+	}
+	else if (bWasPending && !StartStep.bPending)
+	{
+		LastCatalogAttemptAt = 0.0; // adopt on the next tick
+		SetStatus(LOCTEXT("BackendUp", "后端已启动，正在接管…").ToString());
+	}
+
 	// a blocking LoadMap can outlive its request (engine-side freeze): never
 	// leave the UI stuck in "loading" forever. Covers the deferred load too --
 	// that is the state a click waiting on preview_loading is in. Deadline is

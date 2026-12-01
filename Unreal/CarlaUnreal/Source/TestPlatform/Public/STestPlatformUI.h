@@ -488,7 +488,22 @@ private:
 	bool bLoggedBackendAnswer = false;
 	/** explicit 启动后端 request in flight; the card shows a disabled busy state */
 	bool bBackendStartPending = false;
+	/**
+	 * The last 启动后端 attempt timed out. Separate from bBackendStartPending
+	 * because the two end at different moments: waiting ends when the window
+	 * closes, but the failure is only real until the backend answers -- a slow
+	 * start that lands one poll after the deadline must still clear the card.
+	 */
+	bool bBackendStartFailed = false;
 	double BackendStartRequestedAt = 0.0;
+	/**
+	 * How long 启动后端 waits for /health before showing the timeout. A cold
+	 * launch is Windows Terminal + pwsh + the interpreter + fastapi imports +
+	 * one CARLA probe, which does not fit in 20 s on a loaded machine; the
+	 * message text reads this constant so the number can never drift from the
+	 * behaviour.
+	 */
+	static constexpr double BackendStartTimeoutSeconds = 45.0;
 	FString BackendStartError;
 	bool bWarnStatus = false;
 	FString QueuedMapId;
