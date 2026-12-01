@@ -1,0 +1,6 @@
+
+CARLA 测试平台
+  后端 http://127.0.0.1:8765   客户端 editor
+   检测到已运行的 UE 客户端 1 个：
+       UnrealEditor pid 3500 启动时间 2026-12-01 13:00:39 路径 G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe
+   已经有一个 UE 客户端在跑（见上）。编辑器是单例，第二个会互相阻塞。先关掉它再运行，或加 -KillExisting 让本脚本强制结束它们（未保存的内容会丢）。

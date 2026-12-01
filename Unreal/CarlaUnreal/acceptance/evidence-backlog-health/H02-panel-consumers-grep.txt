@@ -1,0 +1,9 @@
+COMMAND: cd Unreal/CarlaUnreal; Get-ChildItem Source/TestPlatform -Recurse -Include *.cpp,*.h | Select-String -Pattern 'stalled|tick_state|seconds_since_last_tick|carla_rpc|"healthy"'
+RESULT: only the word "Installed" - no consumer of the stall fields:
+
+Source\TestPlatform\Private\TestPlatformModule.cpp:1298: const FString Installed = FPaths::Combine(ProgramFiles, TEXT("PowerShell/7/pwsh.exe"));
+Source\TestPlatform\Private\TestPlatformModule.cpp:1299: if (FPaths::FileExists(Installed))
+Source\TestPlatform\Private\TestPlatformModule.cpp:1301: return Installed;
+Source\TestPlatform\Private\TestPlatformModule.cpp:1607: // Windows Terminal is installed per user through the Store, so the app
+
+CONCLUSION: the in-editor panel has no code that reads rpc.healthy / rpc.stalled / rpc.tick_state / rpc.seconds_since_last_tick.

@@ -1,0 +1,55 @@
+grep -r "stalled|tick_state|seconds_since_last_tick|carla_rpc|\"healthy\"" Source/TestPlatform -> only TestPlatformModule.cpp:1298,1299,1301,1607 (the word "Installed"); no consumer of the stall fields.
+
+--- Source/TestPlatform/Private/TestPlatformApi.cpp 552-566 (what /health the panel reads) ---
+552: 		// /health carries {"carla": {"connected": bool, "host": ..., "port": ...}}.
+553: 		// Without that block the state stays unknown: a backend that answers with
+554: 		// the simulator closed must not be reported as a live CARLA connection.
+555: 		bool bConnected = false;
+556: 		const TSharedPtr<FJsonObject>* Carla = nullptr;
+557: 		if (bOk && Root.IsValid())
+558: 		{
+559: 			Root->TryGetObjectField(TEXT("carla"), Carla);
+560: 		}
+561: 		This->bCarlaKnown = Carla && (*Carla)->TryGetBoolField(TEXT("connected"), bConnected);
+562: 		This->bCarlaConnected = This->bCarlaKnown && bConnected;
+563: 
+564: 		// The same block names the endpoint the backend really probes
+565: 		// (CARLA_HOST / CARLA_PORT). The top bar prints this, not a constant:
+566: 		// the state is measured there, so the address must be the same one.
+
+--- Source/TestPlatform/Private/STestPlatformUI.cpp 2616-2650 (server chip paint) ---
+2616: void STestPlatformUI::UpdateChrome()
+2617: {
+2618: 	// Is the backend process answering right now? Everything the top bar says
+2619: 	// about the session and its clock is a fact *it* reported, so when it stops
+2620: 	// answering those chips must go neutral instead of repeating the last answer
+2621: 	// forever (a dead backend used to leave "会话 · 预览中 / 同步模式 · 20 Hz" on
+2622: 	// screen while the server chip already said 未知).
+2623: 	const bool bBackendUp = Api.IsValid() && Api->HasBackendAnswer() && Api->IsBackendResponding();
+2624: 	if (StatusText.IsValid())
+2625: 	{
+2626: 		StatusText->SetText(FText::FromString(StatusDetail));
+2627: 		StatusText->SetColorAndOpacity(FSlateColor(bWarnStatus ? ColWarn : ColMuted));
+2628: 	}
+2629: 	if (SessionChipText.IsValid())
+2630: 	{
+2631: 		// 未知 is the only honest word while nothing answers: the last state the
+2632: 		// backend reported is no longer current, and claiming it is exactly the
+2633: 		// stale chip the review flagged.
+2634: 		SessionChipText->SetText(FText::FromString(bBackendUp
+2635: 			? FString::Printf(TEXT("会话 · %s"), *StateText(Session.State))
+2636: 			: FString(TEXT("会话 · 未知"))));
+2637: 		SessionChipText->SetColorAndOpacity(FSlateColor(bBackendUp ? StateColor() : ColDim));
+2638: 	}
+2639: 	if (SyncChipText.IsValid())
+2640: 	{
+2641: 		// The chip follows the backend's report of the clock it is really
+2642: 		// running: 20 Hz (or whatever fixed delta) while synchronous, 已失去 once
+2643: 		// the simulator dropped it, — once there is nothing true to print.
+2644: 		FString SyncText = TEXT("同步模式 · —");
+2645: 		FLinearColor SyncColor = ColDim;
+2646: 		FString SyncTip = TEXT("后端没有报告同步状态");
+2647: 		if (!bBackendUp)
+2648: 		{
+2649: 			SyncTip = TEXT("后端进程没有应答，同步状态未知");
+2650: 		}
