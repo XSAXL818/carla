@@ -1,0 +1,32 @@
+BackendStartState.test.cpp
+case 1: answered at 1.4 s (the measured cold start)
+  [PASS] stops waiting                                                  got=no  expected=no
+  [PASS] no failure raised                                              got=no  expected=no
+  [PASS] failed flag clean                                              got=no  expected=no
+case 2: no answer at 45.5 s
+  [PASS] stops waiting                                                  got=no  expected=no
+  [PASS] failure raised                                                 got=yes expected=yes
+  [PASS] failure flag set                                               got=yes expected=yes
+case 3: failed at 45.5 s, /health answers at 60 s
+  [PASS] failure shown                                                  got=yes expected=yes
+  [PASS] clears the failure card                                        got=yes expected=yes
+  [PASS] failure flag cleared                                           got=no  expected=no
+  [PASS] still not waiting                                              got=no  expected=no
+  [PASS] no repeat clear                                                got=no  expected=no
+  [PASS] no failure re-raised                                           got=no  expected=no
+case 4: still unreachable, ten ticks later
+  [PASS] raised exactly once                                            got=yes expected=yes
+  [PASS] still failed                                                   got=yes expected=yes
+case 5: exactly 45.0 s
+  [PASS] still waiting at the boundary                                  got=yes expected=yes
+  [PASS] no failure at the boundary                                     got=no  expected=no
+  [PASS] window is 45 s, not 20                                         got=yes expected=yes
+case 6: no request in flight, backend down
+  [PASS] nothing raised                                                 got=no  expected=no
+  [PASS] nothing cleared                                                got=no  expected=no
+  [PASS] still not waiting                                              got=no  expected=no
+case 7: failed long ago, an answer arrives much later
+  [PASS] clears the failure card                                        got=yes expected=yes
+  [PASS] failure flag cleared                                           got=no  expected=no
+
+OK (0 failing checks)

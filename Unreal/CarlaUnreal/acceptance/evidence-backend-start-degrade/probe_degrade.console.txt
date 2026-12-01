@@ -1,0 +1,61 @@
+python: 3.10.21 | packaged by Anaconda, Inc. | (main, Aug 27 2026, 14:35:39) [MSC v.1942 64 bit (AMD64)]
+constants: PREVIEW_HZ=30.0 PREVIEW_FALLBACK_HZ=0.5 RUN_FALLBACK_HZ=20.0 DEGRADE_AFTER_OVERRUNS=5 OVERRUN_BUDGET_FACTOR=2.5
+
+===== case=product-preview-then-slow-run posted_run_hz=50.0 watchdog=product preview_slow=True =====
+  preview():   state=preview _target_hz=30.0
+  after slow preview ticks: preview_degraded=True _target_hz=0.5 ticks=5 (degraded)
+  preview_fallback events=['preview_fallback']
+  start():     state=running _target_hz=50.0 (posted 50.0 Hz; slow tick = >0.050s; probe tick = 0.20s) preview_degraded=True run_degraded=False
+  after slow RUN ticks: run_degraded=True _target_hz=20.0 control_run_hits=None ticks=12 (run watchdog acted: 50.0 -> 20.0 Hz)
+  events=['preview_fallback:预览 tick 连续 5 次超出预算，降频到 0.5 Hz', 'run_fallback:运行 tick 连续 5 次超出预算，降频到 20 Hz']
+  1.2s later: _target_hz=20.0 run_degraded=True
+  after fast ticks: _target_hz=20.0 run_degraded=True
+
+===== case=product-fast-preview-slow-run posted_run_hz=50.0 watchdog=product preview_slow=False =====
+  preview():   state=preview _target_hz=30.0
+  fast preview: preview_degraded=False _target_hz=30.0
+  start():     state=running _target_hz=50.0 (posted 50.0 Hz; slow tick = >0.050s; probe tick = 0.20s) preview_degraded=False run_degraded=False
+  after slow RUN ticks: run_degraded=True _target_hz=20.0 control_run_hits=None ticks=15 (run watchdog acted: 50.0 -> 20.0 Hz)
+  events=['run_fallback:运行 tick 连续 5 次超出预算，降频到 20 Hz']
+  1.2s later: _target_hz=20.0 run_degraded=True
+  after fast ticks: _target_hz=20.0 run_degraded=True
+
+===== case=product-slow-run-posted-10hz posted_run_hz=10.0 watchdog=product preview_slow=False =====
+  preview():   state=preview _target_hz=30.0
+  fast preview: preview_degraded=False _target_hz=30.0
+  start():     state=running _target_hz=10.0 (posted 10.0 Hz; slow tick = >0.250s; probe tick = 0.40s) preview_degraded=False run_degraded=False
+  after slow RUN ticks: run_degraded=True _target_hz=10.0 control_run_hits=None ticks=15 (run watchdog acted: 10.0 -> 10.0 Hz)
+  events=['run_fallback:运行 tick 连续 5 次超出预算，降频到 20 Hz']
+  1.2s later: _target_hz=10.0 run_degraded=True
+  after fast ticks: _target_hz=10.0 run_degraded=True
+
+===== case=product-new-session-reset =====
+  new preview(): _target_hz=30.0 preview_degraded=False _preview_overruns=0
+  second slow preview: preview_degraded=True _target_hz=0.5 (degraded again)
+
+===== case=control-preview-then-slow-run posted_run_hz=50.0 watchdog=CONTROL(old: shared flag + direct 20) preview_slow=True =====
+  preview():   state=preview _target_hz=30.0
+  after slow preview ticks: preview_degraded=True _target_hz=0.5 ticks=5 (degraded)
+  preview_fallback events=[]
+  start():     state=running _target_hz=50.0 (posted 50.0 Hz; slow tick = >0.050s; probe tick = 0.20s) preview_degraded=True run_degraded=False
+  after slow RUN ticks: run_degraded=False _target_hz=50.0 control_run_hits=1 ticks=12 (run watchdog acted: 50.0 -> 50.0 Hz)
+  events=[]
+  1.2s later: _target_hz=50.0 run_degraded=False
+  after fast ticks: _target_hz=50.0 run_degraded=False
+
+===== case=control-slow-run-posted-10hz posted_run_hz=10.0 watchdog=CONTROL(old: shared flag + direct 20) preview_slow=False =====
+  preview():   state=preview _target_hz=30.0
+  fast preview: preview_degraded=False _target_hz=30.0
+  start():     state=running _target_hz=10.0 (posted 10.0 Hz; slow tick = >0.250s; probe tick = 0.40s) preview_degraded=False run_degraded=False
+  after slow RUN ticks: run_degraded=False _target_hz=20.0 control_run_hits=1 ticks=15 (run watchdog acted: 10.0 -> 20.0 Hz)
+  events=[]
+  1.2s later: _target_hz=20.0 run_degraded=False
+  after fast ticks: _target_hz=20.0 run_degraded=False
+
+===== verdict data =====
+  product_run_hz_after_degrade = 20.0
+  product_fast_preview_run_hz = 20.0
+  product_run_hz_posted_10 = 10.0
+  control_run_hz_after_preview_degrade = 50.0
+  control_run_hz_posted_10 = 20.0
+  second_preview_degraded_again = True

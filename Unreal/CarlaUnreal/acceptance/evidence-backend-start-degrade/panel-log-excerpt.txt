@@ -1,0 +1,17 @@
+### Saved\Logs\accept-degrade-panel.log — backend start / adoption / health (verbatim)
+1443: LogTestPlatform: panel gate: entry maps [/Game/TestPlatform/Maps/L_TestPlatformEntry], forced on by -TestPlatformForceUI
+1934: LogTestPlatform: panel gate: run started on /Game/TestPlatform/Maps/L_TestPlatformEntry: entry map, the panel is armed for this run
+1936: LogTestPlatform: test platform UI added to the game viewport
+1957: LogTestPlatformUI: backend health answered: reachable 0.5 s after panel construction
+1958: LogTestPlatformUI: backend adopted: catalog ready with 9 maps, 0.5 s after panel construction
+1959: LogTestPlatformUI: load ack: session 20261201-185349-fcc8fb is preview_loading, waiting for the world before starting (map Town10HD)
+2764: LogTestPlatformUI: load done: session 20261201-185349-fcc8fb state preview -> loaded; completing the waiting click (map Town10HD)
+25026: LogTestPlatformUI: Warning: backend start: no /health answer within 45 s (45.0 s since the request); showing the failure card until the backend answers
+25118: LogTestPlatformUI: backend start: /health answered 50.8 s after the request (timeout was 45 s); cleared the failure card
+
+### the same log — LogHttp /health failures during the blocked window (first and last)
+health attempts logged: 331
+3828: LogHttp: Warning: 00000231F9487700 GET http://127.0.0.1:8765/health completed with reason 'ConnectionError' after 2.05s
+3844: LogHttp: Warning: 00000231F9489300 GET http://127.0.0.1:8765/health completed with reason 'ConnectionError' after 2.04s
+25194: LogHttp: Warning: 00000231F948D200 GET http://127.0.0.1:8765/health completed with reason 'ConnectionError' after 2.04s
+25215: LogHttp: Warning: 00000231F948B600 GET http://127.0.0.1:8765/health completed with reason 'ConnectionError' after 2.05s

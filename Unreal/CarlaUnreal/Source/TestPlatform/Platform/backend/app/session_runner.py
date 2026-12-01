@@ -30,6 +30,13 @@ PREVIEW_HZ = 30.0         # preview tick while configuring (was 3 Hz: visibly ch
                           # below still degrades to PREVIEW_FALLBACK_HZ if the host cannot
                           # keep up, so a high default cannot wedge the editor)
 PREVIEW_FALLBACK_HZ = 0.5  # used when the preview tick cannot keep its budget
+RUN_FALLBACK_HZ = 20.0    # used when a *running* tick cannot keep its budget
+# How many consecutive overrun ticks (each slower than OVERRUN_BUDGET_FACTOR
+# times its budget) a phase must show before it is slowed down. Preview and a
+# run are counted separately: they run at different rates, and one being slow is
+# no evidence about the other (see _note_tick_overrun).
+DEGRADE_AFTER_OVERRUNS = 5
+OVERRUN_BUDGET_FACTOR = 2.5
 # Steps the clock with this delta when the simulator will not say what the tick
 # advanced (its fixed delta is gone: synchronous mode was lost). The loop keeps
 # running and the loss is recorded in the session status and events; it is not a
@@ -652,6 +659,16 @@ class Session:
         # back to the assumed view height; surfaced in status for diagnosis.
         self._route_width_assumed = False
         self.preview_degraded = False
+        # Preview and the run it turns into are separate phases with separate
+        # rates, so each gets its own overrun streak and its own "already
+        # degraded" flag. They used to share `preview_degraded`, and that made a
+        # slow preview switch the running-phase watchdog off for the rest of the
+        # session: a run that overran every tick never fell back to
+        # RUN_FALLBACK_HZ, because the branch was gated on a flag the preview had
+        # already set.
+        self.run_degraded = False
+        self._preview_overruns = 0
+        self._run_overruns = 0
         self.last_error: str | None = None
 
         self._thread: threading.Thread | None = None
@@ -1890,6 +1907,10 @@ class Session:
             self._route_clear_pending = False
             self._stop_evt.clear()
             self._target_hz = PREVIEW_HZ
+            # A fresh preview gets a fresh watchdog: this is what makes the
+            # slowdown happen once *per phase* rather than once per process.
+            self.preview_degraded = False
+            self._preview_overruns = 0
             self.state = "preview"
             self._start_loop()
         except Exception as exc:  # noqa: BLE001
@@ -2099,6 +2120,12 @@ class Session:
             run = self.config.get("run", {})
             hz = 1.0 / max(0.01, float(run.get("fixed_delta_seconds", 0.05)))
             self._target_hz = max(1.0, min(hz, 100.0))
+            # A new phase starts with clean watchdog counters: the preview's
+            # streak said nothing about this run, and a run may only be slowed
+            # down once (see _note_tick_overrun).
+            self.run_degraded = False
+            self._run_overruns = 0
+            self._preview_overruns = 0
             self._run_async()
             self._activate_traffic()
             _vehicles, walkers = self._traffic_counts()
@@ -2515,7 +2542,6 @@ class Session:
 
     def _loop(self) -> None:
         budget = 1.0 / self._target_hz
-        overruns = 0
         while not self._stop_evt.is_set():
             t0 = time.perf_counter()
             try:
@@ -2616,19 +2642,10 @@ class Session:
                 break
 
             elapsed = time.perf_counter() - t0
-            if self.state == "preview":
-                # degrade to a near-static world instead of stalling the editor
-                if elapsed > budget * 2.5:
-                    overruns += 1
-                    if overruns >= 5 and not self.preview_degraded:
-                        self.preview_degraded = True
-                        self.events.append({"t": self.sim_time, "kind": "preview_degraded",
-                                            "detail": "预览 tick 超时，降级为慢速"})
-                        self._target_hz = PREVIEW_FALLBACK_HZ
-                else:
-                    overruns = 0
-                budget = 1.0 / self._target_hz
-            elif self._target_hz > 0:
+            # Slow ticks are counted per phase (preview vs run) and each phase is
+            # slowed down on its own streak; see _note_tick_overrun.
+            self._note_tick_overrun(elapsed, budget)
+            if self._target_hz > 0:
                 budget = 1.0 / self._target_hz
 
             sleep_for = budget - elapsed
@@ -2645,6 +2662,45 @@ class Session:
         except (TypeError, ValueError):
             return None
         return (1.0 / hz) if hz > 0 else None
+
+    def _note_tick_overrun(self, elapsed: float, budget: float) -> None:
+        """Count a slow tick and slow the phase down when they keep coming.
+
+        ``preview`` and ``running`` are watched independently, because they are
+        different phases at different rates: preview ticks at PREVIEW_HZ, a run
+        ticks at whatever ``run.fixed_delta_seconds`` the panel posted. One
+        shared flag made a degraded preview (0.5 Hz) silently switch the
+        running-phase watchdog off for the rest of the session -- the run then
+        overran every tick without ever falling back.
+
+        Each phase therefore has its own streak (``_preview_overruns`` /
+        ``_run_overruns``) and its own flag (``preview_degraded`` /
+        ``run_degraded``). A phase degrades once, on
+        DEGRADE_AFTER_OVERRUNS consecutive ticks slower than
+        ``budget * OVERRUN_BUDGET_FACTOR``; a fast tick resets its own streak
+        and nothing else. Other states (stopped / error / created) are ignored:
+        no tick is expected there.
+        """
+        slow = elapsed > budget * OVERRUN_BUDGET_FACTOR
+        if self.state == "preview":
+            self._preview_overruns = self._preview_overruns + 1 if slow else 0
+            if self._preview_overruns >= DEGRADE_AFTER_OVERRUNS and not self.preview_degraded:
+                # degrade to a near-static world instead of stalling the editor
+                self.preview_degraded = True
+                self.events.append({"t": self.sim_time, "kind": "preview_fallback",
+                                    "detail": f"预览 tick 连续 {self._preview_overruns} 次超出预算，"
+                                              f"降频到 {PREVIEW_FALLBACK_HZ:g} Hz"})
+                self._target_hz = PREVIEW_FALLBACK_HZ
+        elif self.state == "running":
+            self._run_overruns = self._run_overruns + 1 if slow else 0
+            if self._run_overruns >= DEGRADE_AFTER_OVERRUNS and not self.run_degraded:
+                self.run_degraded = True
+                self.events.append({"t": self.sim_time, "kind": "run_fallback",
+                                    "detail": f"运行 tick 连续 {self._run_overruns} 次超出预算，"
+                                              f"降频到 {RUN_FALLBACK_HZ:g} Hz"})
+                # Never speed a run up: a run posted below the fallback rate keeps
+                # its own (slower) rate.
+                self._target_hz = min(float(self._target_hz), RUN_FALLBACK_HZ)
 
     def _remaining_plan_points(self) -> int | None:
         """How many plan points the agent still has queued, or None if unknown."""
@@ -2917,6 +2973,9 @@ class Session:
                 "spawn": self.spawn_pose,
             },
             "preview_degraded": self.preview_degraded,
+            # Slowdowns are per phase, so the status has to name which one fell
+            # back; `preview_degraded` alone could not say a run had too.
+            "run_degraded": self.run_degraded,
             # What the backend actually received for the algorithm, echoed back
             # verbatim: the panel posts whatever the schema declared, and this is
             # the one place that shows the round trip instead of the panel's own

@@ -1,0 +1,49 @@
+[0.21s] current before: id=20261201-185349-fcc8fb state=running delta=0.05 preview_degraded=True run_degraded=True
+[1.15s] stopped previous session
+[1.16s] destroyed previous session
+[1.18s] created session 20261201-185956-7b265f state=created
+[2.11s] preview requested
+[4.13s]   preview wait: state=preview tick=5 preview_degraded=True delta=0.03333
+[4.13s] preview ready: state=preview preview_degraded=True run_degraded=False delta(preview)=0.03333
+[5.53s] run requested (run.fixed_delta_seconds=0.03333 -> expect _target_hz 33.33)
+[6.24s]   run: state=running tick=23 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[6.96s]   run: state=running tick=38 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[7.67s]   run: state=running tick=54 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[8.40s]   run: state=running tick=69 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[9.12s]   run: state=running tick=85 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[9.84s]   run: state=running tick=100 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[10.55s]   run: state=running tick=116 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[11.27s]   run: state=running tick=131 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[11.99s]   run: state=running tick=146 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[12.70s]   run: state=running tick=162 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[13.42s]   run: state=running tick=177 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[14.13s]   run: state=running tick=192 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[14.84s]   run: state=running tick=208 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[15.56s]   run: state=running tick=222 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[16.27s]   run: state=running tick=236 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[16.99s]   run: state=running tick=248 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[17.70s]   run: state=running tick=262 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[18.42s]   run: state=running tick=275 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[19.14s]   run: state=running tick=288 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[19.87s]   run: state=running tick=302 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[20.58s]   run: state=running tick=315 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[21.29s]   run: state=running tick=328 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[22.00s]   run: state=running tick=342 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[22.71s]   run: state=running tick=356 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[23.44s]   run: state=running tick=369 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[24.16s]   run: state=running tick=382 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[24.87s]   run: state=running tick=396 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[25.59s]   run: state=running tick=410 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[26.30s]   run: state=running tick=422 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+[27.02s]   run: state=running tick=436 delta=0.03333 preview_degraded=True run_degraded=False sync=True
+---- events ----
+  t=0 map_ready: 地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 24/24 可解析，拓扑 200
+  t=0 route_plan: 路线计划：23 段（沿车道 12，跨路 11，失败 0），263 点，541.8 m，预设航点 24 个
+  t=0 traffic_spawn: 背景车：请求 4，生成 4，候选点 155，蓝图 18，间距跳过 10，失败 0
+  t=0.03 ego_spawn: 主车出生：road 5 lane -1 （plan_start）yaw -161.7（计划首段 -161.7，偏差 +0.0°），距计划起点 0.04 m
+  t=0.17 preview_fallback: 预览 tick 连续 5 次超出预算，降频到 0.5 Hz
+  t=0.17 traffic_manager: 交通管理器：4 辆车已交给 TM 自动驾驶，TM 同步模式开启
+  t=0.17 agent_params: 算法参数：1/1 项已应用 —— target_speed_kmh=50 → BehaviorAgent.set_target_speed()、LocalPlanner._target_speed
+  t=0.17 agent_params_readback: @{target_speed_kmh=System.Object[]}
+  t=0.17 agent_plan: 路线计划已装载：263 个航点，541.8 m，终点 road 5 lane 1
+DONE-30HZ

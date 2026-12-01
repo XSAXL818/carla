@@ -288,6 +288,8 @@ Chip("自定义 road / lane / s", false, nullptr, "自定义路线（下一步�
 
 成本分类：**A = 纯改常量/文案**，**B = 需新增控件类型或调整布局**，**C = 需要新资产（暂缓）**
 
+> **实施状态见 [§十一](#十一实施状态回填2026-12-01)**——2026-12-01 逐条核对源码与 `acceptance/` 回填，`done` 附 commit 或验收报告名，`open` 是仍未做的，`withdrawn` 是评审判断本身错了。
+
 | # | 改进 | 成本 | 收益 | 具体改动 |
 |---|---|---|---|---|
 | 1 | 运行时给面板一个最小可见态（顶部细条：运行中/速度/时长/事件 + 返回配置 + 停止并导出） | B | ★★★★★ | `SetUIVisible(false)` 时不清空整块，只 Collapse 左右栏与中下配置区 |
@@ -339,3 +341,102 @@ Chip("自定义 road / lane / s", false, nullptr, "自定义路线（下一步�
 ## 十、评审方法说明
 
 以上全部基于**截图 + 源码静态阅读**，未启动编辑器或 PIE 验证运行时行为。F1 的两个根因是从代码路径推导的（`stopping` 中间态、`error` 触发 `ClearExpectedPreview`），建议实施前用一次"API 停止"实测确认哪条命中——**但两条都该修**。
+
+---
+
+## 十一、实施状态回填（2026-12-01）
+
+回填方法：逐条对源码（`Source/TestPlatform/Private/STestPlatformUI.cpp`、`Platform/backend/app/*.py`、`Content/Carla/Config/*.json`）、
+`git log -S` 与 `acceptance/` 报告核对，不按印象勾选。状态含义：
+
+- **done** —— 已实现，并给出 commit 或验收报告名作为证据
+- **open** —— 仍未做（给出当前代码位置，便于复核）
+- **withdrawn** —— 评审本条判断本身不成立（写清原因）
+- **unverified** —— 拿不出证据，既不敢标 done 也不敢标 open
+
+### 一、三条「先别改 UI」的功能缺陷
+
+| 条目 | 状态 | 证据 |
+|---|---|---|
+| F1 运行中面板整块 Collapsed，没有停止入口 | **done** | 运行条已存在：`STestPlatformUI.cpp:269-274`（`MakeRunBar()` / `RunBarVisibility()`），`ConfigVisibility()`（`:595`）只收配置屏不收面板；`b256ddb56`「运行期最小可见态、会话结束自动恢复、停止按钮可见性」；验收 `acceptance/20261201T050445Z-backlog-panel-0e8a7b550.md` PASS |
+| F2 车型目录硬编码只显示前 9 个 | **open** | `STestPlatformUI.cpp:1676` `if (!Vehicle.Id.StartsWith(TEXT("vehicle.")) \|\| Vehicle.Cls.IsEmpty() \|\| Shown >= 9)` 仍在；`git log -S "Shown >= 9"` 只命中入库提交 `c9d2b7c42`，此后无人动过 |
+| F3 「停止」在 preview 态就可见 | **done** | 底栏那个第二停止按钮已删（`:2243-2244` 注释说明它按 `Session.IsRunning()` 门控，正是修 F3 的地方）；运行期只有一个破坏性动词「停止并导出」（`:669`、`:822-834`），验收同上报告 |
+| 附带纠正：Tesla Model 3 是 3 种漆色 | **done（评审正确）** | `Content/Carla/Config/VehicleParameters.json`：`Tesla Model3 -> 3 colours` |
+| 附带纠正：「8 个车型只有 1 种颜色」 | **被修正** | 实测 25 条记录：7 条恰好 1 色、7 条 0 色（`RecommendedColors` 为空）、其余 3-7 色。数量与理由都对不上原文，按实测为准 |
+
+### 二、信息架构 / 按钮与状态机
+
+| 条目 | 状态 | 证据 |
+|---|---|---|
+| 编号打结（左1、中上3、中下2…） | **open** | 仍是 `地图=1`(`:963`)、`主车路线=3`(`:1027`)、`主车类型=2`(`:1063`)、`天气=4`(`:1079`)、`智驾算法=5`(`:2003`)、`运行设置=6`(`:2096`)——2/3 仍反着 |
+| 摘要卡位置和职责（搬成右栏固定底块、6 行全量、xodr 警告移出） | **open** | 摘要仍是 `NumberedTitle(TEXT("="), "本次配置", …)`（`:2197`），xodr 说明仍在正文 |
+| 顶栏与底栏两个重复主按钮 | **open** | 顶栏 `:578-590`（`PrimaryTopLabel`）与底栏 `:2255-2267`（`PrimaryBottomLabel`）都还在，同一 `OnPrimaryClicked()` |
+| 「载入预设」名字与行为不符 | **open** | `:558` `Text(LOCTEXT("Preset", "载入预设"))` |
+| 最危险的语义错误（文案说「返回」动作是销毁） | **done** | `OnPrimaryClicked()` 现在是视图动词：`STestPlatformUI.cpp:2515-2531`（`if (Session.IsRunning() \|\| bRunMode) { SetRunExpanded(!bRunExpanded); return; }`，注释写明它以前调 `StopSessionNow()`）；配置锁定提示在 `:681`；`66ecea202`「运行态只保留一套动词与一套状态文字」 |
+| F1 根因①：`stopping` 空档导致不恢复 | **done** | `:2692` `if (Status.IsRunning() \|\| Status.State == TEXT("stopping"))`；`b256ddb56` |
+| F1 根因②：`error` 调 `ClearExpectedPreview()` 拆掉门禁 | **unverified** | 评审点名的符号 `ClearExpectedPreview`、`bEntryMapArmed`、`bEntryFlowLeft`、`bAllowed`、`RemovePanelFromViewport` 在**当前源码**与 `git log -S` 的**全部历史提交**里都搜不到；无法证明该路径存在过，也无法证明它被修过。`b256ddb56` 确实修了「会话结束自动恢复」，但那是根因① |
+| 运行不会自己结束（`run.max_duration_s` 从不被读） | **done** | `Platform/backend/app/session_runner.py:683-695`（`self.max_duration_s = _positive_float(run_cfg.get("max_duration_s"))`、`_arrived_reported`、`_auto_stop_started`、`_request_auto_stop`），`b256ddb56` |
+
+### 三、车型选择区
+
+| 条目 | 状态 | 证据 |
+|---|---|---|
+| 网格密度 9 → 18、卡 208×117 → 160×90、5 列 2 行 + 类别筛选 chips | **open** | 缩略图仍是 `208.f × 117.f`（`:1118`、`:1267`、`:1287`），类别筛选 chips 无（无 `全部/轿车/SUV` 字符串） |
+| 悬停 1.30 倍缩放溢出 | **open** | `:1190` `ScaleBox->SetUserSpecifiedScale(1.30f)` 仍在，附近 `:1175`/`:1192` 仍是 hover 即 `PrefetchAll()` |
+| `PrefetchAll()` 每次 hover 都跑 | **open** | `:1175`、`:1192` 直接调用，`:1233` 定义；无 150 ms 延迟、无「只取 4 帧」 |
+| 选中态几乎不存在 | **open** | `:35` `ColCardSel(0.065f, 0.180f, 0.155f, 1.f)`，`:1303` `.BorderImage(&Brush(bSelected ? ColCardSel : ColCard))` —— 仍只有一重边框，无 `✓`、无填底、无未选中降透明 |
+| 类别徽标化 / 不用图标用色 | **open** | 同上，无类别徽标实现 |
+| 车卡内联色点（只 >1 色时） | **open** | 全文件搜不到 `RecommendedColors` / `colors` 的消费点；后端 `/vehicles` 也未输出该字段 |
+
+### 四、地图选择区 / 路线选择区
+
+| 条目 | 状态 | 证据 |
+|---|---|---|
+| 地图卡第三行「4 条预设 · 122」重复数字 | **open** | `:906` `FString::Printf(TEXT("%d 条预设 · %d"), …)` 仍在（第二个 `%d` 仍是道路数）|
+| 地图类型标签（城镇/高速/乡村） | **open** | `Platform/backend/app/catalog.py` 无 `tag`/`note` 字段 |
+| 缩略图对比度不足、路线改洋红 | **open** | `Platform/backend/app/thumbs.py:16-18` `BG=(10,16,21)`、`ROAD=(47,68,83)`、`ROUTE=(255,180,84)` 全是评审当时的原值 |
+| 地图卡缩略图写死第一条预设 | **open** | `:911` `Map.Presets.Num() > 0 ? *Map.Presets[0].Id : TEXT("loop")` |
+| 搜索框 hint 骗人 | **open** | hint 仍含「标签」，过滤仍只有名称（未随类型标签一起改，因为标签本身没做） |
+| 「隐藏路线」与路线 chip 同时青绿选中 | **open** | `:1636` `Chip(bShowRoute ? 「隐藏路线」 : 「显示路线」, bShowRoute, …)` 仍用选中态样式 |
+| 自定义路线死按钮 | **open** | `:1651-1653` `Chip(…, false, nullptr, "自定义路线（下一步接入）")` 仍在 |
+| 路线起终点标记 + 方向箭头 | **open** | 后端只画线：`session_runner.py:2579-2580` 注释记录本引擎 `DebugHelper` 只有 `draw_line`（无 `draw_polyline`），全后端无 `draw_point`/`draw_arrow`/`draw_string` |
+| 路线 `note` 接进 chip tooltip | **open** | `FMapPreset` 无 `Note` 字段；chip 标签只用长度（`:1659` `Preset.LengthKm`），tooltip 仍是「在 3D 画面里叠加显示规划路线」 |
+| `SetRoute` 失败回滚选中态 | **open** | `:1627`、`:1643` 回调仍是 `nullptr` |
+
+### 五、参数区（右栏）
+
+| 条目 | 状态 | 证据 |
+|---|---|---|
+| 删 schema 说明（4 行 → 0）/ 压成一行 | **open** | `:2033` `WrappedText(LOCTEXT("AlgoNote", …))` 仍在 |
+| aside 换人话 | **open** | `:1063` `vehicle.*`、`:2003` `carla.agents`、`:2097` `world settings`（还有 `CARLA 预设`）|
+| schema 分组分隔线 | **open** | `ColLine` 只在 `:36` 定义，全文再无使用（无分隔线） |
+| bool 复选框 → 双态 chip（遵守/忽略） | **open** | 全文搜不到「遵守」「忽略」字样，仍是 `SCheckBox` |
+| ranged number 加 −/+ | **done** | `NumberParamRow()` 的 `:1514`/`:1524` `SetParamNumber(Param, ResolvedParam(Param).Number ∓ Param.Step)` 已覆盖 ranged 分支 |
+| 滑块两端 min/max 小字 | **unverified** | 未逐帧核对渲染结果，只确认了 stepper 存在；min/max 小字的位置无法从源码单独判定 |
+| 时间步长改成真实值 | **done** | `:3006`、`:3203` `else if (Session.IsActive() \|\| … Session.FixedDelta > 0.f)`；验收 `20261201T050445Z-backlog-panel-0e8a7b550.md` 的 P3「面板上时间步长一直写着 0.05 s · 20 Hz」判 PASS |
+| 录制/导出降级为只读 KV | **open** | `:2152` `RecordWrap->AddSlot()[Chip(TEXT("recorder"), true, nullptr)]` 仍是 chip 且硬编码选中 |
+
+### 六、清单里第 28-30 条
+
+| 条目 | 状态 | 证据 |
+|---|---|---|
+| #28 自定义天气编辑器（评审写「**不建议**」） | **withdrawn** | 判断错误：该功能已实现并被独立验收通过——`f579a74be`「Add custom weather: a 7th chip with nine sliders, committing on release」，面板 `:1746`、`:1864`（`CustomWeatherTitle`「自定义天气」+ 9 个滑块），验收 `acceptance/20261201T0926Z-weather-custom.md` **PASS**。理由是「右栏会翻倍长」，实际做成了独立第 7 个 chip，右栏长度未翻倍 |
+| #29 图标资产 | **open（按原评审「暂缓」）** | 仍未做，无图标资产；评审自己也标注为 C 类 |
+| #30 车型按颜色重渲染缩略图 | **open（按原评审「暂缓」）** | 仍未做；`Content/Carla/Config/VehicleParameters.json` 里 7 个车型的 `RecommendedColors` 本就是空数组，重渲染收益更低 |
+
+### 七、关于「我判断错的」——特别说明
+
+- 本文**没有**「相机没跟随」这一条（全文搜 `没跟`/`不跟`/`跟丢`/`镜头不动`/`视角不动` 均 0 命中），所以不存在需要标的 `withdrawn`。
+  用户所说「其实是过曝看不清」的那次误判，落在**车辆卡片图**上，而它在本文件里已被记为 `B9 ✅ 车辆卡片图过曝…（已修复）`
+  （`Docs/BUGS-PENDING.md:156`，修复提交 `484a4a037`「车辆卡片图重新采集，修复过曝、取景过小与遮罩裁车」）。
+- 本节唯一确认的评审判断错误是 #28（自定义天气「不建议」），已按 `withdrawn` 处理；另有两条数据性修正（Tesla 3 色成立、
+  「8 个车型只有 1 色」不成立）与一条无法证实的根因（`ClearExpectedPreview`），都按 `unverified` / `被修正` 标注，不并入 done。
+
+### 八、回填后的计数
+
+| 状态 | 条数 | 备注 |
+|---|---|---|
+| done | 8 | F1、F3、语义错误、根因①、自动停止、ranged −/+、时间步长、Tesla 3 色核对 |
+| open | 26 | 视觉/信息架构/参数区的主体，均附当前代码位置（含 #29/#30 两条原评审「暂缓」，共 28 条未做） |
+| withdrawn | 1 | #28 自定义天气「不建议」 |
+| 被修正 / unverified | 3 | 「8 个车型只有 1 色」、F1 根因②、滑块 min/max 小字 |
