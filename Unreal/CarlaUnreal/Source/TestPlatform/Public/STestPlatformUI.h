@@ -282,6 +282,14 @@ private:
 	/** 同步模式 chip: the clock the backend reports, never a constant */
 	TSharedPtr<STextBlock> SyncChipText;
 	/**
+	 * Tick-liveness chip (health), distinct from 服务器 (is the RPC endpoint
+	 * reachable?) and from the fps chip (how fast does this process render?).
+	 * The button exists only so the retained interruption trace can be cleared
+	 * by clicking it; see FTestPlatformApi::RecordTickInterruption().
+	 */
+	TSharedPtr<STextBlock> HealthChipText;
+	TSharedPtr<SButton> HealthChipButton;
+	/**
 	 * 运行设置 -> 时间步长 的读数 ("0.10 s · 10 Hz"). It is a live value the
 	 * backend reports, so it is assigned once in RebuildRunSettings and then
 	 * kept in step by UpdateTimestepText: assigning a constant here (0.05 s ·
@@ -354,6 +362,86 @@ private:
 	bool bProbeBlocked = false;
 	/** seconds since the last GET /health poll (see TickRefresh) */
 	double LastHealthPollAt = 0.0;
+	/**
+	 * FPlatformTime::Seconds() of the previous TickRefresh. TickRefresh runs on
+	 * the game thread, so the gap between two calls is the one freeze this panel
+	 * can witness from inside (it cannot paint during the freeze itself). Any gap
+	 * >= TickInterruptionMinSeconds is a candidate, session or not; a gap inside
+	 * a map-load window is the load, and a gap followed by a backend that no
+	 * longer answers is an outage -- see TickRefresh.
+	 */
+	double LastTickRefreshAt = 0.0;
+	/**
+	 * The window a game-thread freeze belongs to a map load, not to a stall:
+	 * [LoadBlockFrom, LoadBlockTo]. A load_world blocks this very game thread by
+	 * design (30-90 s on the HD maps), so without this every entry into the
+	 * world would leave a "tick 中断" trace behind. LoadBlockTo == 0 means the
+	 * load is still in flight. This window only covers loads a panel click
+	 * started; SessionLoadInFlight is the backend's own answer (below).
+	 */
+	double LoadBlockFrom = 0.0;
+	double LoadBlockTo = 0.0;
+	/**
+	 * The backend-declared load window: [SessionLoadInFlightFrom,
+	 * SessionLoadInFlightTo]. A preview_map issued by anything else (a script,
+	 * another screen) blocks this same thread, and bSessionLoadInFlight is
+	 * where the polled session says so; SessionLoadInFlightTo == 0 means the
+	 * load is still in flight.
+	 */
+	double SessionLoadInFlightFrom = 0.0;
+	double SessionLoadInFlightTo = 0.0;
+	/**
+	 * A real game-thread gap whose cause is not decidable yet. The gap is
+	 * measured at its end, but whether the backend was up *across* it can only
+	 * be told by a /health answer produced after the gap -- a dead backend
+	 * blocks this same thread through CARLA's sync-cue grace, and the last
+	 * answer predates the freeze. TickRefresh forces a probe at gap end, then
+	 * decides once a fresh answer arrives (or after the timeout).
+	 */
+	bool bPendingGap = false;
+	double PendingGapSeconds = 0.0;
+	double PendingGapEndedAt = 0.0;
+	uint64 PendingGapAnswerSerial = 0;
+	FString PendingGapContext;
+	/** The carla session id the gap started with; a different one means a load. */
+	FString PendingGapSessionId;
+	/**
+	 * Earliest time a "freeze" verdict may be taken. A load started outside the
+	 * panel shows up as a *new session id*, and that id only becomes visible once
+	 * a poll answers -- the session poll is not gated by the load window, but it
+	 * still takes seconds. Deciding on the first post-gap /health answer would
+	 * therefore verdict a load as a freeze; the settle window lets the session
+	 * identity land first.
+	 */
+	double PendingGapSettleUntil = 0.0;
+	static constexpr double PendingGapSettleSeconds = 8.0;
+	/**
+	 * The carla session the panel last saw *before* the gap, captured at the end
+	 * of every ordinary tick. A backend-initiated map load (a script posting
+	 * preview_map) cannot be observed by a poll, because the load holds the game
+	 * thread; but it creates a new session, so the first answer after the gap
+	 * names a different id -- that is how the load is recognised. The baseline is
+	 * kept from before the freeze rather than read at gap end, because a request
+	 * that was already in flight when the load started can be delivered after it.
+	 */
+	FString GapSessionIdBaseline;
+	/** GetJson uses a 12 s request timeout; 20 s is enough to hear back. */
+	static constexpr double PendingGapAnswerTimeoutSeconds = 20.0;
+	/** repaint gate inputs for the health chip (see TickRefresh) */
+	bool bLastBackendAnswerKnown = false;
+	bool bLastTickStalled = false;
+	bool bLastHasTickTrace = false;
+	uint64 LastTickTraceRevision = 0;
+	/**
+	 * Whether a session was running at the previous TickRefresh. It is context
+	 * for the freeze decision, not a precondition: after a long suspension the
+	 * backend may already have moved the session to error/stopped, and the
+	 * first poll after resume can land before the gap is measured -- the value
+	 * from *before* the freeze is what the log reports.
+	 */
+	bool bLastSessionWasRunning = false;
+	/** no gap shorter than this is called an interruption (matches the backend's STALL_MIN_S) */
+	static constexpr double TickInterruptionMinSeconds = 5.0;
 	/**
 	 * Panel lifetime and backend-adoption bookkeeping. A backend that appears
 	 * after Construct is adopted by re-issuing LoadCatalog() while /health

@@ -250,6 +250,65 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 
 ---
 
+## B11 🟡 「tick 中断」判定：哪些卡顿算、哪些不算（已按此规则修，规则本身易回退）
+
+**现象**（修前，独立验收 `2026-12-01T060921Z-health-chip`）：
+1. 面板停在配置页、**没有会话**时把编辑器挂起 25.5 s，恢复后顶栏仍是 `健康 · 正常`，日志写
+   `tick liveness: 25.5 s game-thread gap with no running session; not a tick interruption`——
+   用户要的正是"卡过就得说"，而这恰恰是最常发生的一类卡顿。
+2. 杀掉后端进程后，`GET /sessions/current` 的连接失败让游戏线程按 CARLA 的
+   `SyncCueGrace` 卡满 60 s；恢复后顶栏留下**永久**的 `健康 · tick 中断 60.1 s`。那是后端没了，
+   不是 tick 中断，而且点击清除后会因下一次同样的卡顿再回来。
+
+**根因**：
+1. 判定把"有会话在跑"当成了前置条件。挂起发生在空闲/配置页是常态，条件不成立就把证据丢了。
+2. `tick 中断` 只用游戏线程两次 `TickRefresh` 的间隔判定，而这个间隔**无法区分**「本地真的卡了」
+   与「后端死了，游戏线程卡在等它」（后者是 CARLA 同步模式的 `SyncCueGrace` 等待，属于预期行为）。
+
+**现在的判定规则**（`STestPlatformUI::TickRefresh`，改动前请先读这段）：
+- 间隔 ≥ `TickInterruptionMinSeconds`（5 s，与后端 `tick_stall_threshold` 默认值一致）才算候选，**与会话无关**。
+- 落在**点名**的加载窗口内 → 不算，日志写明是哪个窗口：
+  `a panel map-load window`（面板自己发起的 `load_world`）、`a backend map-load window`
+  （后端回调声明 `preview_loading`）、两者重叠时 `panel and backend map-load windows`。
+  两个窗口都是**时间区间**，`To == 0` 表示"仍在加载"。**不要**用"引擎忙/启动宽限"这类笼统豁免——
+  那会把要报的卡顿一起吞掉。
+- 还有一类加载**两个窗口都盖不住**：面板外发起的加载（脚本 `POST /sessions/preview_map`、外壳的
+  「进入 CARLA 世界」）。它在游戏线程上 `load_world`，线程在**任何轮询**看到 `preview_loading`
+  之前就已经卡住了，窗口来不及打开。它的证据是**会话换了**：间隔前记下会话 id
+  （`GapSessionIdBaseline`，在每个普通 tick 结束时取，不依赖请求回来的时机），间隔后比对轮询到的
+  `Session.Id` 与 `/health` 的 `carla_rpc.session_id`（任一不同即算，两个来源都可能滞后），
+  命中则日志写 `lies inside a backend map-load window (carla session A -> B); not recorded`。
+- 其余候选**先挂起、再判定**（`bPendingGap`）：间隔结束时强制打一次 `/health`，用**间隔之后**
+  产生的那个答案决定。后端答得出 → 本地卡顿，留 `tick 中断` 痕迹；答不出 → 后端停机，
+  不留痕迹（日志 `this is a backend outage, not a tick interruption`）。20 s 内没有新答案时
+  按最后一次已知状态兜底并写明 `fallback: no fresh backend answer within 20 s`。
+  连接失败（`ConnectionError`）**也算一个答案**——它就是"后端不在了"这份证据。
+- 下结论还要**等一个 settle 窗口**（`PendingGapSettleSeconds` = 8 s，只推迟判定、不推迟检测）：
+  加载留下的新会话 id 要等下一次会话轮询才回来（ticker 0.2 s，但可能有请求在间隔**之前**就发出去了），
+  拿间隔后的第一份 `/health` 答案就判会把加载误判成冻结。代价是痕迹比恢复晚几秒出现——痕迹本来就要留到点击清除，可接受。
+- 为什么要挂起而不是当场判定：后端死掉时游戏线程正是被它卡住的，间隔**之前**的最后一个
+  答案（`bBackendResponding == true`）不能用来解释间隔**之后**才发生的事。
+- 会话的 `seconds_since_last_tick` 走 `RecordTickInterruptionFromBackend()`，**只准更大值覆盖**：
+  它是会随恢复缩小的活计数器，用它盖掉面板测到的 25 s 会把真正的冻结抹掉。
+- 顶栏显示**最近一次**中断（面板测量会同时更新秒数与时间戳）；最大值另存 `MaxTickInterruptionSeconds()`
+  供 tooltip 的 `最大 x.x s（自上次清除）`，`ClearTickInterruption()` 两者都清。
+
+**已修相关项**：`TestPlatformModule.cpp` 的会话轮询超时只在**真的用满预算**（`Elapsed ≥ 0.9 × 预算`）
+时才加倍（20 → 40 → 60 s）；提前失败（后端已死、连接被拒）直接回落到 20 s 下限，否则下一次轮询
+会白等 60 s，而这段等待本身就会变成上面那个要解释的"卡顿"。
+
+**影响面**：漏报 = 用户看不到真实卡顿（拒绝验收的原始问题）；误报 = 每次杀后端都留一条假的
+`tick 中断`，且点击清除后会重现。两者都只在 `-game`／打包运行里有意义，编辑器内无此面板路径。
+
+**改这块时必须做的五个场景**：① 无会话挂起 20 s+ 要报；② 仅预览会话（`POST /sessions/preview_map`）
+挂起要报；③ 同步会话下杀后端，60 s `SyncCueGrace` 要显示 `后端未运行` 且**不留**痕迹，后端重启后仍不留；
+④ 正常跑 3 min+ 零痕迹，Map 加载日志写 `lies inside a ... map-load window; not recorded`；
+⑤ 面板外发起 `POST /sessions/preview_map` 的加载**不挂起**，也要写
+`lies inside a backend map-load window (carla session A -> B); not recorded` 且不留痕迹——这一条是
+时间窗口盖不住的那种加载，只能靠会话换人认出来。
+
+---
+
 ## 结构重构决定（2026-11-29，暂缓）
 
 **问题**：后端（FastAPI + 工具 + 数据）放在 `Unreal/CarlaUnreal/Source/TestPlatform/Platform/`，与上游 CARLA fork 混在同一个 git 仓库。
@@ -279,9 +338,9 @@ CarlaUE5/
 
 **状态**：已查明，**不影响功能**，暂不修（修需改 LibCarla，要重编）。
 
-**触发条件**：请求的 `fixed_delta_seconds` 慢于 2.5 Hz（即 delta > 0.4 s）。10/5/3 Hz 不触发，2/1/0.5 Hz 各触发 1 条。
+**触发条件**：请求的 `fixed_delta_seconds` 明显偏慢时触发。**实测覆盖范围（独立验收探测，仅此四档）**：`0.0333 / 0.05 / 0.1 s`（30/20/10 Hz）**不触发**；`1.0 s`（1 Hz）**触发 1 条 WARNING**。**边界落在 0.1 s 与 1.0 s 之间，尚未定位。** 本文档早先写的「慢于 2.5 Hz（delta > 0.4 s）」「2/1/0.5 Hz 各触发 1 条」**没有对应的实测记录**，其中的 0.4 与 2.5 Hz 不是已验证的阈值，不要当作已知值引用。
 
-**根因**：引擎每帧报出的 `Timestamp.delta_seconds` 被夹在 0.4 s（2.5 fps 上限，具体代码位置 unverified，`Plugins/Carla/Source/**` 里 grep 不到 0.4 常量），而 `LibCarla/source/carla/client/World.cpp:73-74` 的判据是**绝对相等**（`error < FLT_EPSILON` ≈ 1.19e-7），且 `tics_correct` 要求连续 2 帧命中。1 Hz 的请求值永远不会等于夹后的 0.4，于是重试满 30 帧后报 warning。
+**根因（含未验证部分）**：引擎每帧报出的 `Timestamp.delta_seconds` 与请求值不一致——1 Hz 那次实测每帧报 **0.4 s**（见下表），疑似被引擎夹在某个上限，但**这个上限是否就是 0.4 s、对应代码在哪，均未确认**（`Plugins/Carla/Source/**` 里 grep 不到 0.4 常量；0.4 只是 1 Hz 那一次观测到的值，不能反推边界）。而 `LibCarla/source/carla/client/World.cpp:73-74` 的判据是**绝对相等**（`error < FLT_EPSILON` ≈ 1.19e-7），且 `tics_correct` 要求连续 2 帧命中。1 Hz 的请求值不等于引擎报回的值，于是重试满 30 帧后报 warning。
 
 **设置其实生效了**（实测 1 Hz）：
 
@@ -291,13 +350,13 @@ CarlaUE5/
 | `get_settings().fixed_delta_seconds` | `1.0` |
 | 引擎 `elapsed_seconds` 推进 | 4 帧 4.0 s → **1.0 s/帧** |
 | 面板 `sim_time` / wall | `0.996` |
-| 每帧报出的 `Timestamp.delta_seconds` | 0.4（被夹） |
+| 每帧报出的 `Timestamp.delta_seconds` | 0.4（1 Hz 实测值；是否为夹取上限未验证） |
 
 **代价**：`/start` 白等 30 帧（1 Hz 实测 15.77 s、2 Hz 24.78 s，正常 3 Hz 只要 3.98 s）+ 一条刺眼的 WARNING。
 
 **修法（三选一）**：
 1. 上游：`LibCarla/source/carla/client/World.cpp:73-74` 改相对容差，或先 `GetSettings()` 回读确认 `fixed_delta_seconds == requested` 就直接返回（因为设置确实生效）。需重编 LibCarla + Python 包。
-2. 后端收口：把 `run.fixed_delta_seconds` 下限补成 0.4 s（拒绝或夹取低于 2.5 Hz 的请求）。最省事、不碰上游，但用户就不能设 1 Hz 慢放了。
+2. 后端收口：把 `run.fixed_delta_seconds` 下限补成 0.4 s（拒绝或夹取低于 2.5 Hz 的请求）。最省事、不碰上游，但用户就不能设 1 Hz 慢放了。**注意：0.4 s / 2.5 Hz 这个下限目前是假设，尚未定位真实阈值；采用前先按上面的方法把边界测出来。**
 3. 只在文档/校验层说明引擎报值被夹，不改行为。
 
 **建议**：暂不修。用户只要求 Town10 功能完备，而设置本身正确；如果以后有人真要 1 Hz 慢放，选 1。

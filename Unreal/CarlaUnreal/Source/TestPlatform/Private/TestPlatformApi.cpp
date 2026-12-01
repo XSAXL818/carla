@@ -545,6 +545,12 @@ void FTestPlatformApi::LoadHealth(bool bForce)
 		// (even one whose carla.connected must be discarded) proves run.py is up.
 		This->bBackendAnswerKnown = true;
 		This->bBackendResponding = bOk;
+		// Every completed request is evidence about the backend process, including
+		// a failed one (a ConnectionError is how a killed backend shows up).
+		// Bumped before the epoch check so an answer discarded for the blocked
+		// probe window still counts: the pending freeze verdict in TickRefresh
+		// only needs to know that a fresh answer arrived and whether it was ok.
+		++This->BackendAnswerSerialValue;
 		if (Epoch != This->HealthEpoch)
 		{
 			return;
@@ -577,7 +583,122 @@ void FTestPlatformApi::LoadHealth(bool bForce)
 				This->bCarlaEndpointKnown = true;
 			}
 		}
+
+		// Tick liveness lives in its own block, /health -> carla_rpc (see the
+		// backend's carla_bridge.rpc_health). It is not under `carla` because
+		// `carla.connected` describes the RPC endpoint, and a session can hold a
+		// perfectly good connection while its world stops ticking -- that gap is
+		// the whole point. `stalled` / `seconds_since_last_tick` are what the
+		// operator needs after the fact; the live value alone is useless to a
+		// panel that cannot paint during the stall (see RecordTickInterruption).
+		const TSharedPtr<FJsonObject>* Rpc = nullptr;
+		if (bOk && Root.IsValid())
+		{
+			Root->TryGetObjectField(TEXT("carla_rpc"), Rpc);
+		}
+		if (Rpc && Rpc->IsValid())
+		{
+			FString State;
+			bool bStalled = false;
+			// Both fields are required: a partial block must not read as healthy.
+			This->bCarlaTickStateKnown =
+				(*Rpc)->TryGetStringField(TEXT("tick_state"), State) &&
+				(*Rpc)->TryGetBoolField(TEXT("stalled"), bStalled);
+			This->CarlaTickState = State;
+			This->bCarlaTickStalled = bStalled;
+
+			double Seconds = 0.0;
+			This->bHasSecondsSinceLastTick =
+				(*Rpc)->TryGetNumberField(TEXT("seconds_since_last_tick"), Seconds);
+			This->LastSecondsSinceLastTick = Seconds;
+
+			double Period = 0.0;
+			This->bHasExpectedTickPeriod =
+				(*Rpc)->TryGetNumberField(TEXT("expected_tick_period"), Period);
+			This->ExpectedTickPeriodSeconds = Period;
+
+			double Threshold = 0.0;
+			This->bHasTickStallThreshold =
+				(*Rpc)->TryGetNumberField(TEXT("tick_stall_threshold"), Threshold);
+			This->TickStallThresholdSeconds = Threshold;
+
+			FString Reason;
+			(*Rpc)->TryGetStringField(TEXT("reason"), Reason);
+			This->TickStallReasonText = Reason;
+
+			// Which carla session this block describes. Kept even when the tick
+			// state itself is unreadable, so a load that swapped the session is
+			// still visible to TickRefresh's freeze decision.
+			FString SessionId;
+			FString SessionState;
+			This->bCarlaTickSessionKnown =
+				(*Rpc)->TryGetStringField(TEXT("session_id"), SessionId) && !SessionId.IsEmpty();
+			if (This->bCarlaTickSessionKnown)
+			{
+				This->CarlaTickSessionIdValue = SessionId;
+				(*Rpc)->TryGetStringField(TEXT("session_state"), SessionState);
+				This->CarlaTickSessionStateValue = SessionState;
+			}
+
+			// A stall seen by the backend is also a trace worth keeping: it covers
+			// a hang that did not block this thread long enough to be measured
+			// locally, and it is the only source while the panel is in a layout
+			// where a session runs but no TickRefresh fired. It goes through the
+			// backend entry point, which only raises the trace: the seconds are a
+			// live counter that shrinks on recovery, so a later sample of the same
+			// stall must never replace the freeze the panel measured end-to-end.
+			if (This->bCarlaTickStalled && This->bHasSecondsSinceLastTick)
+			{
+				This->RecordTickInterruptionFromBackend(This->LastSecondsSinceLastTick);
+			}
+		}
 	});
+}
+
+void FTestPlatformApi::RecordTickInterruption(double Seconds)
+{
+	// Zero (or negative) would paint a chip that claims a break without one.
+	if (Seconds <= 0.0)
+	{
+		return;
+	}
+	// The chip shows the most recent break: a panel-measured gap is a complete
+	// measurement of one freeze (it has a start and an end), so it replaces the
+	// number and the timestamp even when an earlier break was longer. D4 keeps
+	// the largest since the last clear separately, for the tooltip.
+	TickInterruptionSecondsValue = Seconds;
+	bTickInterruptionKnown = true;
+	TickInterruptionAtValue = FDateTime::Now();
+	MaxTickInterruptionSecondsValue = FMath::Max(MaxTickInterruptionSecondsValue, Seconds);
+	++TickTraceRevisionCounter;
+}
+
+void FTestPlatformApi::RecordTickInterruptionFromBackend(double Seconds)
+{
+	if (Seconds <= 0.0)
+	{
+		return;
+	}
+	// Only a larger sample may replace the trace. The value comes from a live
+	// counter that shrinks on recovery, so the same stall is sampled many times
+	// while it grows; replacing a 25 s panel measurement with a 6 s leftover
+	// sample would erase the very freeze the operator needs to see.
+	if (!bTickInterruptionKnown || Seconds > TickInterruptionSecondsValue)
+	{
+		RecordTickInterruption(Seconds);
+	}
+}
+
+void FTestPlatformApi::ClearTickInterruption()
+{
+	if (!bTickInterruptionKnown)
+	{
+		return;
+	}
+	bTickInterruptionKnown = false;
+	TickInterruptionSecondsValue = 0.0;
+	MaxTickInterruptionSecondsValue = 0.0;
+	++TickTraceRevisionCounter;
 }
 
 void FTestPlatformApi::InvalidateCarlaState()

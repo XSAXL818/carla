@@ -2247,15 +2247,33 @@ void FTestPlatformModule::OnSessionStateResponse(
 		// in-flight flag is already cleared, so the next tick re-issues the poll
 		// by itself; this only stops it from asking forever for an answer that
 		// structurally cannot fit the old budget.
+		//
+		// But only a miss that actually ran out of its budget is evidence of
+		// slowness. A request that fails long before its budget expires did not
+		// get a slow answer, it got no connection: the backend was killed. Raising
+		// the budget there would make the next polls wait 60 s for a connection
+		// that cannot arrive, and those 60 s are exactly the game-thread block the
+		// health chip would then have to explain. A fast failure therefore resets
+		// the budget instead of growing it.
 		const float Previous = SessionPollTimeoutSeconds;
-		SessionPollTimeoutSeconds =
-			FMath::Min(Previous * 2.0f, kSessionPollTimeoutMaxSeconds);
+		const bool bRanOutOfBudget = static_cast<float>(Elapsed) >= Previous * 0.9f;
+		SessionPollTimeoutSeconds = bRanOutOfBudget
+			? FMath::Min(Previous * 2.0f, kSessionPollTimeoutMaxSeconds)
+			: kSessionPollTimeoutMinSeconds;
 		if (SessionPollTimeoutSeconds > Previous)
 		{
 			UE_LOG(LogTestPlatform, Warning,
 				TEXT("session poll gave no answer within %.0f s (%.1f s elapsed); ")
 				TEXT("next poll waits up to %.0f s -- slow backend, not a dead one"),
 				Previous, Elapsed, SessionPollTimeoutSeconds);
+			GLog->Flush();
+		}
+		else if (SessionPollTimeoutSeconds < Previous && Elapsed > 0.0)
+		{
+			UE_LOG(LogTestPlatform, Warning,
+				TEXT("session poll failed after %.1f s of its %.0f s budget -- the backend is gone, ")
+				TEXT("not slow; timeout back to %.0f s so a dead backend is not waited out"),
+				Elapsed, Previous, SessionPollTimeoutSeconds);
 			GLog->Flush();
 		}
 		return;

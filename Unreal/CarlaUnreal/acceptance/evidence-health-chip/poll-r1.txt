@@ -1,0 +1,26 @@
+13:50:59.955 | tick_state=running stalled=False since_tick=0.08 exp=0.05 thr=5 to=0 reason= | state=running tick=701
+13:51:02.235 | tick_state=running stalled=False since_tick=0.11 exp=0.05 thr=5 to=0 reason= | state=running tick=716
+13:51:04.318 | tick_state=running stalled=False since_tick=0.09 exp=0.05 thr=5 to=0 reason= | state=running tick=731
+13:51:06.383 | tick_state=running stalled=False since_tick=0.38 exp=0.05 thr=5 to=0 reason= | state=running tick=744
+13:51:08.440 | tick_state=running stalled=False since_tick=2.42 exp=0.05 thr=5 to=0 reason= | state=running tick=744
+13:51:10.493 | tick_state=stalled stalled=True since_tick=5.53 exp=0.05 thr=5 to=0 reason=tick thread stalled for 5.5 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:13.605 | tick_state=stalled stalled=True since_tick=7.58 exp=0.05 thr=5 to=0 reason=tick thread stalled for 7.6 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:15.655 | tick_state=stalled stalled=True since_tick=9.64 exp=0.05 thr=5 to=0 reason=tick thread stalled for 9.6 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:17.720 | tick_state=stalled stalled=True since_tick=12.7 exp=0.05 thr=5 to=0 reason=tick thread stalled for 12.7 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:20.796 | tick_state=stalled stalled=True since_tick=14.77 exp=0.05 thr=5 to=0 reason=tick thread stalled for 14.8 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:22.851 | tick_state=stalled stalled=True since_tick=16.83 exp=0.05 thr=5 to=0 reason=tick thread stalled for 16.8 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:24.902 | tick_state=stalled stalled=True since_tick=19.89 exp=0.05 thr=5 to=0 reason=tick thread stalled for 19.9 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:27.972 | tick_state=stalled stalled=True since_tick=21.95 exp=0.05 thr=5 to=0 reason=tick thread stalled for 22.0 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:30.034 | tick_state=stalled stalled=True since_tick=24.02 exp=0.05 thr=5 to=0 reason=tick thread stalled for 24.0 s (expected every 0.05 s); not connected to the simulator: time-out of 1000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000 | state=running tick=744
+13:51:32.088 | tick_state=running stalled=False since_tick=0.08 exp=0.05 thr=5 to=0 reason= | state=running tick=751
+13:51:34.153 | tick_state=running stalled=False since_tick=0.12 exp=0.05 thr=5 to=0 reason= | state=running tick=767
+13:51:36.223 | tick_state=running stalled=False since_tick=0.12 exp=0.05 thr=5 to=0 reason= | state=running tick=781
+13:51:38.287 | tick_state=running stalled=False since_tick=0.05 exp=0.05 thr=5 to=0 reason= | state=running tick=795
+13:51:40.357 | tick_state=running stalled=False since_tick=0.14 exp=0.05 thr=5 to=0 reason= | state=running tick=809
+13:51:42.441 | tick_state=running stalled=False since_tick=0.06 exp=0.05 thr=5 to=0 reason= | state=running tick=822
+13:51:44.504 | tick_state=running stalled=False since_tick=0.06 exp=0.05 thr=5 to=0 reason= | state=running tick=836
+13:51:46.566 | tick_state=running stalled=False since_tick=0.06 exp=0.05 thr=5 to=0 reason= | state=running tick=850
+13:51:48.632 | tick_state=running stalled=False since_tick=0.06 exp=0.05 thr=5 to=0 reason= | state=running tick=864
+13:51:50.699 | tick_state=running stalled=False since_tick=0.08 exp=0.05 thr=5 to=0 reason= | state=running tick=878
+13:51:52.764 | tick_state=running stalled=False since_tick=0.09 exp=0.05 thr=5 to=0 reason= | state=running tick=892
+13:51:54.822 | tick_state=running stalled=False since_tick=0.09 exp=0.05 thr=5 to=0 reason= | state=running tick=906

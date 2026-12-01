@@ -245,6 +245,7 @@ void STestPlatformUI::Construct(const FArguments& InArgs)
 {
 	Api = MakeShared<FTestPlatformApi>();
 	ConstructedAt = FPlatformTime::Seconds();
+	LastTickRefreshAt = ConstructedAt;
 	LastCatalogAttemptAt = ConstructedAt;
 	// First attempt: usually fails when the backend is not up yet. TickRefresh
 	// retries it as soon as /health starts answering, so the panel adopts a
@@ -476,6 +477,38 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 						SAssignNew(ServerChipText, STextBlock).Text(FText::FromString(TEXT("服务器 — · 未知")))
 						.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
 					]
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+			[
+				// Tick liveness. Three questions live in this bar and they are not
+				// the same one: 服务器 is "does the RPC endpoint answer", 健康 is
+				// "is the world that should tick still ticking", fps is "is this
+				// process drawing". A suspended editor keeps its RPC connection
+				// and stops ticking, which is exactly the state the old bar called
+				// healthy. The chip cannot repaint during the freeze -- it is
+				// Slate on the game thread -- so its real product is the trace it
+				// keeps afterwards; clicking it clears that trace.
+				SAssignNew(HealthChipButton, SButton)
+				.ButtonStyle(&BtnCard())
+				.ContentPadding(FMargin(8.f, 4.f))
+				.OnClicked_Lambda([this]()
+				{
+					// Clearing is an explicit act: the operator saw the number.
+					// A timeout would delete the evidence while nobody looks, and
+					// clearing on session end would delete it exactly when the run
+					// ends and the bar is read again (see RecordTickInterruption).
+					if (Api.IsValid() && Api->HasTickInterruption())
+					{
+						Api->ClearTickInterruption();
+						UpdateChrome();
+					}
+					return FReply::Handled();
+				})
+				[
+					SAssignNew(HealthChipText, STextBlock)
+					.Text(FText::FromString(TEXT("健康 · 检测中")))
+					.Font(F(10)).ColorAndOpacity(FSlateColor(ColDim))
 				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
@@ -2014,6 +2047,10 @@ void STestPlatformUI::LoadSelectedMap(TFunction<void(bool)> Done)
 	}
 	bLoadingMap = true;
 	LoadStartedAt = FPlatformTime::Seconds();
+	// The freeze this request causes is the load itself, not a tick stall: open
+	// the window TickRefresh checks before it keeps an interruption trace.
+	LoadBlockFrom = LoadStartedAt;
+	LoadBlockTo = 0.0;
 	bBusy = true;
 	SyncCarlaProbeWindow();
 	if (LoadingBox.IsValid())
@@ -2068,6 +2105,7 @@ void STestPlatformUI::LoadSelectedMap(TFunction<void(bool)> Done)
 		}
 		bLoadingMap = false;
 		bBusy = false;
+		LoadBlockTo = FPlatformTime::Seconds();
 		SyncCarlaProbeWindow();
 		if (LoadingBox.IsValid())
 		{
@@ -2129,6 +2167,7 @@ void STestPlatformUI::CompletePendingLoad(
 	bLoadingMap = false;
 	bBusy = false;
 	LoadStartedAt = 0.0;
+	LoadBlockTo = FPlatformTime::Seconds();
 	LastPendingLoadContactAt = 0.0;
 	SyncCarlaProbeWindow();
 	if (LoadingBox.IsValid())
@@ -2445,6 +2484,18 @@ void STestPlatformUI::SetSessionLoadInFlight(bool bInFlight)
 	bSessionLoadInFlight = bInFlight;
 	if (bChanged)
 	{
+		// The backend's own load window (see TickRefresh): a world load blocks
+		// this thread whether or not a panel click started it.
+		const double At = FPlatformTime::Seconds();
+		if (bInFlight)
+		{
+			SessionLoadInFlightFrom = At;
+			SessionLoadInFlightTo = 0.0;
+		}
+		else
+		{
+			SessionLoadInFlightTo = At;
+		}
 		SyncCarlaProbeWindow();
 	}
 }
@@ -2711,6 +2762,81 @@ void STestPlatformUI::UpdateChrome()
 			ServerDot->SetBorderImage(&Brush(DotColor));
 		}
 	}
+	if (HealthChipText.IsValid() && Api.IsValid())
+	{
+		// The chip answers one question per state, never a mixture: backend not
+		// answering is not "tick 中断" (nothing is expected to tick), and a head
+		// that is stalled right now is not "正常". The retained trace is the
+		// third case: the stall is over, but the bar refuses to look clean.
+		const bool bAnswered = Api->HasBackendAnswer();
+		const bool bUp = bAnswered && Api->IsBackendResponding();
+		FString Label;
+		FLinearColor Color = ColDim;
+		FString Tip;
+		const FString TickState = Api->HasTickState() ? Api->TickState() : TEXT("—");
+		const FString Period = Api->HasExpectedTickPeriod()
+			? FString::Printf(TEXT("%.0f ms"), Api->ExpectedTickPeriod() * 1000.0)
+			: TEXT("—");
+		const FString Threshold = Api->HasTickStallThreshold()
+			? FString::Printf(TEXT("%.1f s"), Api->TickStallThreshold())
+			: TEXT("—");
+		if (!bAnswered)
+		{
+			Label = TEXT("健康 · 检测中");
+			Color = ColDim;
+			Tip = TEXT("还没有收到后端 /health 的应答，tick 活性未知。");
+		}
+		else if (!bUp)
+		{
+			Label = TEXT("健康 · 后端未运行");
+			Color = ColWarn;
+			Tip = TEXT("后端 /health 没有应答：这是后端进程不在，不是 tick 中断。用工具条上的「启动后端」拉起它。");
+		}
+		else if (Api->IsTickStalledNow())
+		{
+			const double Seconds = Api->HasSecondsSinceLastTick() ? Api->SecondsSinceLastTick() : 0.0;
+			Label = FString::Printf(TEXT("健康 · tick 中断中 %.1f s"), Seconds);
+			Color = ColWarn;
+			Tip = FString::Printf(
+				TEXT("后端 /health 报告 stalled：tick_state=%s，已 %.1f s 没有 tick，阈值 %s，预期周期 %s。\n%s"),
+				*TickState, Seconds, *Threshold, *Period, *Api->TickStallReason());
+		}
+		else if (Api->HasTickInterruption())
+		{
+			// The trace the whole change exists for: the editor was frozen, the
+			// panel could not paint, and after recovery it still says how long.
+			const FDateTime At = Api->TickInterruptionAt();
+			Label = FString::Printf(TEXT("健康 · tick 中断 %.1f s · %s"),
+				Api->TickInterruptionSeconds(), *At.ToString(TEXT("%H:%M")));
+			Color = ColWarn;
+			// Clickability is advertised without widening the chip: the cursor
+			// changes on hover and the tooltip says what a click does, first line.
+			Tip = FString::Printf(
+				TEXT("点击清除这条痕迹。\n上一次 tick 中断：%.1f s（%s 观察到，tick_state 现为 %s，阈值 %s）。\n这是事后痕迹，不会自己消失。\n最大 %.1f s（自上次清除）"),
+				Api->TickInterruptionSeconds(), *At.ToString(TEXT("%Y-%m-%d %H:%M:%S")),
+				*TickState, *Threshold, Api->MaxTickInterruptionSeconds());
+		}
+		else
+		{
+			Label = TEXT("健康 · 正常");
+			Color = ColAccent;
+			Tip = FString::Printf(
+				TEXT("tick 正常：tick_state=%s，预期周期 %s，中断阈值 %s。\n（编辑器卡死期间这块面板自己也画不出来；恢复后会在这里留下「tick 中断 N s」的痕迹。）"),
+				*TickState, *Period, *Threshold);
+		}
+		HealthChipText->SetText(FText::FromString(Label));
+		HealthChipText->SetColorAndOpacity(FSlateColor(Color));
+		if (HealthChipButton.IsValid())
+		{
+			HealthChipButton->SetToolTipText(FText::FromString(Tip));
+			// The chip's width is tight, so the clickable state is shown by the
+			// cursor rather than by extra text: hand only while there is a trace
+			// a click would clear.
+			HealthChipButton->SetCursor(Api->HasTickInterruption()
+				? EMouseCursor::Hand
+				: EMouseCursor::Default);
+		}
+	}
 	if (MapChipText.IsValid())
 	{
 		MapChipText->SetText(FText::FromString(
@@ -2872,6 +2998,85 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		return EActiveTimerReturnType::Continue;
 	}
 	const double Now = FPlatformTime::Seconds();
+	// ---- the freeze witness -------------------------------------------------
+	// This timer is the only thing in the panel that runs on the game thread
+	// often enough to notice that the game thread stopped running. A suspended
+	// editor cannot paint, so live stall reporting from inside the panel is
+	// impossible; what is possible -- and what the operator actually needs -- is
+	// the trace after the fact. The gap is measured with the platform clock,
+	// which keeps advancing while the process is suspended.
+	//
+	// A map load blocks this same thread by design (30-90 s on the HD maps), so
+	// a gap that lies inside a load window is the load, not a stall; without
+	// that distinction every entry into the world would leave a trace. There
+	// are two windows, both time intervals: the one a panel click opens, and
+	// the one the polled session declares (preview_loading). Everything else
+	// >= 5 s is a real freeze -- with or without a session.
+	{
+		const double Gap = (LastTickRefreshAt > 0.0) ? (Now - LastTickRefreshAt) : 0.0;
+		if (Gap >= TickInterruptionMinSeconds)
+		{
+			const double GapStart = Now - Gap;
+			// The gap overlaps a window when the window had begun before now and
+			// the gap began before the window ended (end == 0 means "still open").
+			auto WindowCovers = [](double From, double To, double InGapStart, double InNow) -> bool
+			{
+				if (From <= 0.0 || InNow <= From)
+				{
+					return false;
+				}
+				const double End = (To > 0.0) ? To : InNow;
+				return InGapStart < End;
+			};
+			const bool bPanelLoad = WindowCovers(LoadBlockFrom, LoadBlockTo, GapStart, Now);
+			const bool bBackendLoad =
+				WindowCovers(SessionLoadInFlightFrom, SessionLoadInFlightTo, GapStart, Now);
+			FString Window;
+			if (bPanelLoad && bBackendLoad)
+			{
+				Window = TEXT("panel and backend map-load windows");
+			}
+			else if (bPanelLoad)
+			{
+				Window = TEXT("a panel map-load window");
+			}
+			else if (bBackendLoad)
+			{
+				Window = TEXT("a backend map-load window");
+			}
+			if (!Window.IsEmpty())
+			{
+				UE_LOG(LogTestPlatformUI, Log,
+					TEXT("tick liveness: %.1f s game-thread gap lies inside %s; not recorded"),
+					Gap, *Window);
+			}
+			else
+			{
+				// The gap is real, but its cause is not decidable yet. A backend that
+				// died blocks this same thread through CARLA's sync-cue grace (60 s),
+				// and the last /health answer predates the freeze. Defer the verdict
+				// to an answer produced *after* the gap: force the probe on this very
+				// tick (LastHealthPollAt = 0 makes the poll below fire now).
+				bPendingGap = true;
+				PendingGapSeconds = (PendingGapSeconds > 0.0)
+					? FMath::Max(PendingGapSeconds, Gap) : Gap;
+				PendingGapEndedAt = Now;
+				PendingGapAnswerSerial = Api->BackendAnswerSerial();
+				PendingGapSessionId = GapSessionIdBaseline;
+				PendingGapSettleUntil = Now + PendingGapSettleSeconds;
+				const bool bSessionThen = Session.IsRunning() || bLastSessionWasRunning;
+				PendingGapContext = FString::Printf(TEXT("state %s, %s"),
+					Session.State.IsEmpty() ? TEXT("none") : *Session.State,
+					bSessionThen ? TEXT("a session was running") : TEXT("no session was running"));
+				LastHealthPollAt = 0.0;
+				UE_LOG(LogTestPlatformUI, Log,
+					TEXT("tick liveness: %.1f s game-thread gap ended (%s); asking the backend whether it was up across the gap before keeping a trace"),
+					Gap, *PendingGapContext);
+				GLog->Flush();
+			}
+		}
+		LastTickRefreshAt = Now;
+	}
 	const bool bReady = Api->IsReady();
 	const bool bReachable = IsBackendReachable();
 	// The stop confirmation is a timed window, not a modal: it expires on its own
@@ -2952,6 +3157,7 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		bLoadingMap = false;
 		bBusy = false;
 		LoadStartedAt = 0.0;
+		LoadBlockTo = FPlatformTime::Seconds();
 		if (LoadingBox.IsValid())
 		{
 			LoadingBox->SetVisibility(EVisibility::Collapsed);
@@ -2974,6 +3180,96 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		LastHealthPollAt = Now;
 		Api->LoadHealth();
 	}
+	// ---- decide a pending freeze ------------------------------------------
+	// The probe forced at gap end has had time to answer by now. One fresh
+	// answer decides it: a reachable backend means the game thread stopped on
+	// its own (a local freeze, keep the trace); an unreachable one means the
+	// backend process was gone and the block was CARLA's sync-cue grace, not a
+	// tick interruption. This runs *before* the repaint gate below, so the
+	// decision reaches the chip on the same tick it is taken.
+	if (bPendingGap)
+	{
+		const bool bFreshAnswer = Api->BackendAnswerSerial() > PendingGapAnswerSerial;
+		const bool bNoAnswerTimeout = !bFreshAnswer
+			&& (Now - PendingGapEndedAt) >= PendingGapAnswerTimeoutSeconds;
+		// A map load started outside the panel (a script posting preview_map, the
+		// shell's 进入 CARLA 世界 button) holds this very thread, so no poll can
+		// observe `preview_loading` before the gap. What it leaves behind is a new
+		// carla session, which is what tells a load apart from a freeze. Both
+		// sources are read because either can lag: the polled session is not gated
+		// by the load window, /health's tick block is gated but epoch-checked.
+		// A freeze verdict also waits out a settle window -- the load's new session
+		// id only arrives with the next session poll, seconds later, and deciding
+		// on the first post-gap /health answer would call a load a freeze.
+		const FString PolledSessionId = Session.Id;
+		const FString TickSessionId =
+			Api->HasCarlaTickSession() ? Api->CarlaTickSessionId() : FString();
+		const bool bPolledSwap = !PendingGapSessionId.IsEmpty()
+			&& !PolledSessionId.IsEmpty() && PolledSessionId != PendingGapSessionId;
+		const bool bTickSwap = !PendingGapSessionId.IsEmpty()
+			&& !TickSessionId.IsEmpty() && TickSessionId != PendingGapSessionId;
+		const bool bSessionSwapped = bPolledSwap || bTickSwap;
+		const FString NowSessionId = bPolledSwap ? PolledSessionId : TickSessionId;
+		const bool bLoadStillDeclared = Api->HasCarlaTickSession()
+			&& Api->CarlaTickSessionState() == TEXT("preview_loading");
+		const bool bSettled = Now >= PendingGapSettleUntil;
+		if (bSessionSwapped || bLoadStillDeclared)
+		{
+			UE_LOG(LogTestPlatformUI, Log,
+				TEXT("tick liveness: %.1f s game-thread gap lies inside a backend map-load window (%s); not recorded"),
+				PendingGapSeconds,
+				bSessionSwapped
+					? *FString::Printf(TEXT("carla session %s -> %s"),
+						*PendingGapSessionId, *NowSessionId)
+					: TEXT("carla session still preview_loading"));
+			bPendingGap = false;
+			PendingGapSeconds = 0.0;
+			PendingGapSessionId.Reset();
+			PendingGapContext.Reset();
+			GLog->Flush();
+		}
+		// The backend's own answer decides a freeze, one answer after the gap:
+		// a reachable backend means the game thread, not CARLA, was gone.
+		else if ((bFreshAnswer && bSettled) || bNoAnswerTimeout)
+		{
+			const bool bBackendUp = IsBackendReachable();
+			FString BackendEvidence;
+			if (bFreshAnswer)
+			{
+				// A ConnectionError is still an answer: the request completed and
+				// told us the backend is not there. Saying "answered right after the
+				// gap" for an outage would misread the evidence in the log.
+				BackendEvidence = bBackendUp
+					? FString(TEXT("the backend answered right after the gap"))
+					: FString(TEXT("the backend's next answer said it is not reachable"));
+			}
+			else
+			{
+				BackendEvidence = FString::Printf(
+					TEXT("fallback: no fresh backend answer within %.0f s; the last answer said %s"),
+					PendingGapAnswerTimeoutSeconds,
+					bBackendUp ? TEXT("reachable") : TEXT("not reachable"));
+			}
+			if (bBackendUp)
+			{
+				Api->RecordTickInterruption(PendingGapSeconds);
+				UE_LOG(LogTestPlatformUI, Warning,
+					TEXT("tick liveness: game thread did not run for %.1f s (%s); %s, so this was a local freeze -- keeping a 'tick 中断' trace in the top bar"),
+					PendingGapSeconds, *PendingGapContext, *BackendEvidence);
+			}
+			else
+			{
+				UE_LOG(LogTestPlatformUI, Log,
+					TEXT("tick liveness: %.1f s game-thread gap was followed by a backend that does not answer (%s; %s); this is a backend outage, not a tick interruption"),
+					PendingGapSeconds, *PendingGapContext, *BackendEvidence);
+			}
+			bPendingGap = false;
+			PendingGapSeconds = 0.0;
+			PendingGapSessionId.Reset();
+			PendingGapContext.Reset();
+			GLog->Flush();
+		}
+	}
 	const bool bEndpointKnown = Api->HasCarlaEndpoint();
 	const int32 Port = bEndpointKnown ? Api->CarlaPort() : 0;
 	// The 时间步长 row is built from the polled session, and the session can
@@ -2986,8 +3282,37 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	const bool bSyncMode = Session.bSyncMode;
 	const float FixedDelta = Session.FixedDelta;
 	const bool bSessionActive = Session.IsActive();
+	// Tick-liveness changes do not move any flag above: the retained trace is
+	// recorded and cleared without touching the backend/CARLA state, and the
+	// chip also has to go from 检测中 to 后端未运行 on the first failed answer.
+	const bool bAnswerKnown = Api->HasBackendAnswer();
+	const bool bTickStalled = Api->IsTickStalledNow();
+	const bool bHasTickTrace = Api->HasTickInterruption();
+	const uint64 TraceRevision = Api->TickTraceRevision();
+	const bool bTraceChanged = TraceRevision != LastTickTraceRevision;
+	if (bTraceChanged)
+	{
+		LastTickTraceRevision = TraceRevision;
+		if (bHasTickTrace)
+		{
+			UE_LOG(LogTestPlatformUI, Warning,
+				TEXT("tick liveness: top bar now shows a retained interruption of %.1f s, observed %s"),
+				Api->TickInterruptionSeconds(),
+				*Api->TickInterruptionAt().ToString(TEXT("%Y-%m-%d %H:%M:%S")));
+			GLog->Flush();
+		}
+		else
+		{
+			UE_LOG(LogTestPlatformUI, Log, TEXT("tick liveness: retained interruption cleared"));
+			GLog->Flush();
+		}
+	}
 	if (bReady != bLastBackendReady ||
 		bReachable != bLastBackendReachable ||
+		bAnswerKnown != bLastBackendAnswerKnown ||
+		bTickStalled != bLastTickStalled ||
+		bHasTickTrace != bLastHasTickTrace ||
+		bTraceChanged ||
 		Api->IsCarlaConnected() != bLastCarlaConnected ||
 		Api->HasCarlaState() != bLastCarlaKnown ||
 		bEndpointKnown != bLastCarlaEndpointKnown ||
@@ -2998,6 +3323,9 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	{
 		bLastBackendReady = bReady;
 		bLastBackendReachable = bReachable;
+		bLastBackendAnswerKnown = bAnswerKnown;
+		bLastTickStalled = bTickStalled;
+		bLastHasTickTrace = bHasTickTrace;
 		bLastCarlaConnected = Api->IsCarlaConnected();
 		bLastCarlaKnown = Api->HasCarlaState();
 		bLastCarlaEndpointKnown = bEndpointKnown;
@@ -3006,6 +3334,19 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		LastFixedDelta = FixedDelta;
 		bLastSessionActive = bSessionActive;
 		UpdateChrome();
+	}
+	bLastSessionWasRunning = Session.IsRunning();
+	// Baseline for the next gap's load test (see GapSessionIdBaseline). Only
+	// advanced when no gap is awaiting a verdict: while one is pending, the
+	// answer that resolves it is exactly the one that must not overwrite the
+	// pre-gap session.
+	if (!bPendingGap)
+	{
+		// Prefer the polled session (it is not gated by the load window, so it is
+		// the source that survives a load) and fall back to /health's tick block.
+		GapSessionIdBaseline = !Session.Id.IsEmpty()
+			? Session.Id
+			: (Api->HasCarlaTickSession() ? Api->CarlaTickSessionId() : FString());
 	}
 	return EActiveTimerReturnType::Continue;
 }

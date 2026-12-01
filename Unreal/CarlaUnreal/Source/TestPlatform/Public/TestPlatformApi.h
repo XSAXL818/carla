@@ -212,6 +212,87 @@ public:
 	void InvalidateCarlaState();
 
 	/**
+	 * Tick liveness, as last reported by /health -> carla_rpc (see the backend's
+	 * carla_bridge.py). A different question from IsCarlaConnected(): that one
+	 * says "the RPC endpoint answered", this one says "the world the session
+	 * asked to tick is still ticking". A suspended editor cannot answer on its
+	 * game thread, so the backend flags `stalled` long before this panel can
+	 * repaint -- the panel's own game-thread gap is the witness it has.
+	 */
+	bool HasTickState() const { return bCarlaTickStateKnown; }
+	const FString& TickState() const { return CarlaTickState; }
+	bool IsTickStalledNow() const { return bCarlaTickStateKnown && bCarlaTickStalled; }
+	/**
+	 * The carla session the backend's tick block describes. It is the only
+	 * evidence a map load left behind while the game thread was blocked: a
+	 * backend-initiated load (a script posting preview_map) cannot be observed by
+	 * a poll, because the poll cannot run while the load holds the thread -- but
+	 * the *next* answer names a different session, and that is what tells a load
+	 * apart from a freeze. Empty when the backend did not report one.
+	 */
+	bool HasCarlaTickSession() const { return bCarlaTickSessionKnown; }
+	const FString& CarlaTickSessionId() const { return CarlaTickSessionIdValue; }
+	const FString& CarlaTickSessionState() const { return CarlaTickSessionStateValue; }
+	bool HasSecondsSinceLastTick() const { return bHasSecondsSinceLastTick; }
+	double SecondsSinceLastTick() const { return LastSecondsSinceLastTick; }
+	bool HasExpectedTickPeriod() const { return bHasExpectedTickPeriod; }
+	double ExpectedTickPeriod() const { return ExpectedTickPeriodSeconds; }
+	bool HasTickStallThreshold() const { return bHasTickStallThreshold; }
+	double TickStallThreshold() const { return TickStallThresholdSeconds; }
+	const FString& TickStallReason() const { return TickStallReasonText; }
+
+	/**
+	 * The retained "it broke" trace: how long the last tick interruption lasted
+	 * and when it ended.
+	 *
+	 * Why the panel keeps it instead of only showing the live state: this panel
+	 * is Slate on the game thread, so during the freeze it cannot paint at all.
+	 * When the editor comes back, `stalled` is false again and the bar would
+	 * look healthy -- exactly the "it looked fine while it was dead" complaint
+	 * this exists for. The trace therefore outlives the stall, and
+	 * ClearTickInterruption() is the only thing that removes it (a click on the
+	 * chip): a timer would erase it while the operator is not looking, and
+	 * "clear when the session ends" would erase it at the very moment the run
+	 * ends, which is when someone looks at the panel again.
+	 *
+	 * TickTraceRevision() lets the top bar repaint on change without comparing
+	 * the numbers on every tick.
+	 */
+	bool HasTickInterruption() const { return bTickInterruptionKnown; }
+	double TickInterruptionSeconds() const { return TickInterruptionSecondsValue; }
+	const FDateTime& TickInterruptionAt() const { return TickInterruptionAtValue; }
+	uint64 TickTraceRevision() const { return TickTraceRevisionCounter; }
+	/**
+	 * A freeze this panel measured end-to-end with FPlatformTime: a complete
+	 * measurement of one interruption, so it always replaces the number and
+	 * the timestamp the chip shows (the chip reads the most recent break; the
+	 * largest since the last clear is kept separately for the tooltip).
+	 */
+	void RecordTickInterruption(double Seconds);
+	/**
+	 * A tick-interruption sample reported by the backend (/health ->
+	 * carla_rpc.seconds_since_last_tick). That number is a live counter: it
+	 * grows during a stall and shrinks on recovery, and the same stall is
+	 * sampled repeatedly. It may therefore only *raise* the trace -- a 6 s
+	 * sample must never replace a 25 s freeze the panel measured itself.
+	 */
+	void RecordTickInterruptionFromBackend(double Seconds);
+	/** Largest interruption since the last clear (see the chip tooltip). */
+	double MaxTickInterruptionSeconds() const { return MaxTickInterruptionSecondsValue; }
+	void ClearTickInterruption();
+
+	/**
+	 * Monotonic count of completed GET /health requests, successful or not.
+	 *
+	 * A freeze verdict has to be based on an answer from *after* the gap: the
+	 * last answer is stale by definition (it was produced before the freeze),
+	 * and only a completed request can say whether run.py is still there once
+	 * the game thread runs again. A ConnectionError completing in ~2 s is
+	 * exactly the evidence that the backend is gone.
+	 */
+	uint64 BackendAnswerSerial() const { return BackendAnswerSerialValue; }
+
+	/**
 	 * Liveness of the backend process itself, as last reported by GET /health.
 	 * IsReady() only means "the catalog was loaded once" and stays true after
 	 * the backend dies; this is the signal that follows the process.
@@ -308,6 +389,35 @@ private:
 	bool bCarlaEndpointKnown = false;
 	FString CarlaProbeHost;
 	int32 CarlaProbePort = 0;
+	/**
+	 * /health -> carla_rpc. bCarlaTickStateKnown requires both tick_state and
+	 * stalled: the block itself is absent while the backend has no CARLA
+	 * endpoint to report on, and a partial block must not read as "not
+	 * stalled". The individual number fields stay optional.
+	 */
+	bool bCarlaTickStateKnown = false;
+	FString CarlaTickState;
+	bool bCarlaTickStalled = false;
+	/** carla_rpc.session_id / .session_state, see HasCarlaTickSession(). */
+	bool bCarlaTickSessionKnown = false;
+	FString CarlaTickSessionIdValue;
+	FString CarlaTickSessionStateValue;
+	bool bHasSecondsSinceLastTick = false;
+	double LastSecondsSinceLastTick = 0.0;
+	bool bHasExpectedTickPeriod = false;
+	double ExpectedTickPeriodSeconds = 0.0;
+	bool bHasTickStallThreshold = false;
+	double TickStallThresholdSeconds = 0.0;
+	FString TickStallReasonText;
+	/** last interruption the top bar still shows; see RecordTickInterruption() */
+	bool bTickInterruptionKnown = false;
+	double TickInterruptionSecondsValue = 0.0;
+	/** largest interruption since the last clear; the chip shows the most recent */
+	double MaxTickInterruptionSecondsValue = 0.0;
+	FDateTime TickInterruptionAtValue;
+	uint64 TickTraceRevisionCounter = 0;
+	/** bumped by every completed GET /health; see BackendAnswerSerial() */
+	uint64 BackendAnswerSerialValue = 0;
 	/**
 	 * Bumped by InvalidateCarlaState(). A /health answer captures it when the
 	 * request is issued and is dropped on arrival if it no longer matches, so a
