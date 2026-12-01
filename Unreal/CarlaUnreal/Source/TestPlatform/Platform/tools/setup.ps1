@@ -497,7 +497,26 @@ if ($warned -gt 0) {
 } else {
     Write-Host 'all checks passed.' -ForegroundColor Green
 }
+# The delivery gate is the only part of this project's review discipline that
+# does not depend on anyone remembering it: it refuses a commit that ships
+# product code without a PASS acceptance report. It lives in .githooks/ because
+# git does not version .git/hooks, so each clone has to arm it once.
+$hooksScript = Join-Path $PSScriptRoot 'install-git-hooks.ps1'
+function Invoke-GitHooksStep {
+    param([switch]$ReadOnly)
+    if (-not (Test-Path -LiteralPath $hooksScript)) {
+        Write-Host 'WARN  git-hooks   install-git-hooks.ps1 missing from tools/' -ForegroundColor Yellow
+        return
+    }
+    if ($ReadOnly) {
+        & $hooksScript -Check
+    } else {
+        & $hooksScript
+    }
+}
+
 if ($Check) {
+    Invoke-GitHooksStep -ReadOnly
     Write-Host 'read-only (-Check): platform.config.json was not written.' -ForegroundColor DarkGray
     exit 0
 }
@@ -512,6 +531,7 @@ if ([string]::IsNullOrWhiteSpace($target)) {
 if ((Test-Path -LiteralPath $target -PathType Leaf) -and -not $Force) {
     Write-Host "platform.config.json already exists: $target" -ForegroundColor DarkGray
     Write-Host 'not rewritten (pass -Force to overwrite it with the values detected now).' -ForegroundColor DarkGray
+    Invoke-GitHooksStep
     exit 0
 }
 
@@ -548,4 +568,10 @@ try {
     Write-Host ("FAIL  could not write {0}: {1}" -f $target, $_.Exception.Message) -ForegroundColor Red
     exit 1
 }
+
+# --------------------------------------------------------------------------- #
+# git hooks
+# --------------------------------------------------------------------------- #
+Write-Host ''
+Invoke-GitHooksStep
 exit 0

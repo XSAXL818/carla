@@ -1,0 +1,41 @@
+#!/bin/sh
+# Delivery gate: refuse a commit that ships product code without an acceptance
+# report. The rules live in delivery_gate.py; this wrapper only locates a Python
+# interpreter, because git on Windows runs hooks under MSYS bash with whatever
+# PATH the GUI happened to inherit -- and that PATH frequently has no python.
+#
+# Bypass everything with: git commit --no-verify
+
+set -u
+
+# `command -v python3` finds the Microsoft Store stub on Windows, which exists,
+# is executable, and does nothing but print an install prompt. Every candidate
+# therefore has to be *run* before it is trusted.
+works() {
+    [ -n "$1" ] && [ -x "$1" ] || command -v "$1" >/dev/null 2>&1 || return 1
+    "$1" -c "pass" >/dev/null 2>&1
+}
+
+PY=""
+for candidate in python3 python py \
+    "/c/SoftWare/MiniConda/envs/chat_carla/python.exe" \
+    "/c/Users/$USERNAME/AppData/Local/Programs/Python/Python312/python.exe" \
+    "/c/Users/$USERNAME/AppData/Local/Programs/Python/Python311/python.exe" \
+    "/c/Users/$USERNAME/AppData/Local/Programs/Python/Python310/python.exe"
+do
+    if works "$candidate"; then
+        PY="$candidate"
+        break
+    fi
+done
+
+if [ -z "$PY" ]; then
+    echo "delivery gate: no working python interpreter found -- gate skipped." >&2
+    echo "  Install python, or commit with --no-verify and say so in the message." >&2
+    # Exit 0 rather than 1: a missing interpreter is an environment problem, and
+    # blocking every commit until it is fixed would get the hook deleted rather
+    # than fixed.
+    exit 0
+fi
+
+exec "$PY" "Unreal/CarlaUnreal/Source/TestPlatform/Platform/tools/delivery_gate.py"
