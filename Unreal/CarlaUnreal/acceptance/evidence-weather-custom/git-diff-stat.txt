@@ -1,0 +1,5 @@
+ .../TestPlatform/Private/STestPlatformUI.cpp       | 308 ++++++++++++++++++++-
+ .../TestPlatform/Private/TestPlatformApi.cpp       | 116 +++++++-
+ .../Source/TestPlatform/Public/STestPlatformUI.h   |  36 +++
+ .../Source/TestPlatform/Public/TestPlatformApi.h   |  52 ++++
+ 4 files changed, 504 insertions(+), 8 deletions(-)

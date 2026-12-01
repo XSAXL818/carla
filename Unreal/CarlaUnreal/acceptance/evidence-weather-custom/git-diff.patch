@@ -1,0 +1,658 @@
+diff --git a/Unreal/CarlaUnreal/Source/TestPlatform/Private/STestPlatformUI.cpp b/Unreal/CarlaUnreal/Source/TestPlatform/Private/STestPlatformUI.cpp
+index 274d6439e..f4f232525 100644
+--- a/Unreal/CarlaUnreal/Source/TestPlatform/Private/STestPlatformUI.cpp
++++ b/Unreal/CarlaUnreal/Source/TestPlatform/Private/STestPlatformUI.cpp
+@@ -135,9 +135,9 @@ namespace
+ 	 *  (Plugins/Carla/Source/Carla/Weather/WeatherParameters.h:16-47). Panel
+ 	 *  percent therefore goes to CARLA unchanged -- there is no /100 step.
+ 	 *
+-	 *  The panel renders no custom-weather sliders at all (only the six CARLA
+-	 *  presets, see RebuildWeather), so this hint hangs on the card title
+-	 *  instead of on a per-slider tooltip. */
++	 *  The panel's own slider block (see MakeWeatherCustomCard) renders one row per
++	 *  schema entry, so this card-title hint stays a summary of the unit mapping
++	 *  rather than the only description of the knobs. */
+ 	FString WeatherUnitTooltip()
+ 	{
+ 		TArray<FString> Lines;
+@@ -1089,6 +1089,22 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
+ 			TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }))
+ 	];
+ 
++	// row 6: the 自定义 chips' slider block. It sits in its own full-width row
++	// instead of inside the 天气 card: that card is AutoWidth next to 主车类型, so
++	// nine sliders in it would squeeze the vehicle grid, and the six preset chips
++	// would move. The row collapses to nothing unless 自定义 is the selected
++	// preset, so the six presets keep the layout they always had.
++	Column->AddSlot().AutoHeight().Padding(FMargin(12.f, 0.f, 12.f, 10.f))
++	[
++		Lockable(
++			SAssignNew(WeatherCustomBox, SVerticalBox)
++			.Visibility_Lambda([this]()
++			{
++				return IsCustomWeatherSelected() ? EVisibility::Visible : EVisibility::Collapsed;
++			}),
++			TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }))
++	];
++
+ 	return Column;
+ }
+ 
+@@ -1690,6 +1706,11 @@ void STestPlatformUI::RebuildWeather()
+ 			Chip(Weather.Name, Id == Config.WeatherId, [this, Id]()
+ 			{
+ 				Config.WeatherId = Id;
++				// Back to a named preset: the custom block leaves the selection
++				// with it. Keeping the dialled-in values would let a later
++				// CreateSession -- or the next look at the panel -- show "晴 · 正午"
++				// while a custom block is still what the backend stored.
++				Config.WeatherCustomParams.Reset();
+ 				if (Api.IsValid() && !SessionId.IsEmpty())
+ 				{
+ 					Api->SetWeather(SessionId, Id, nullptr); // live: preview repaints
+@@ -1699,6 +1720,274 @@ void STestPlatformUI::RebuildWeather()
+ 			}, Weather.Desc)
+ 		];
+ 	}
++
++	// The 7th chip: a synthetic preset the backend already supports
++	// (POST /sessions/{id}/weather {"preset":"custom","custom":{...}}). It is
++	// appended after the six presets, which stay in place and unchanged.
++	const FString CustomId = CustomWeatherId();
++	WeatherGrid->AddSlot()
++	[
++		Chip(CustomWeatherName(), IsCustomWeatherSelected(), [this]()
++		{
++			Config.WeatherId = CustomWeatherId();
++			// Re-entering custom starts from the schema's ClearNoon defaults when
++			// nothing is stored (the preset switch above cleared them), so the
++			// sliders always match what the backend will apply. Keeping the old
++			// dial-in across a preset round trip was the alternative; dropping it
++			// is the honest one: no preview ever showed those values again.
++			EnsureCustomWeatherDefaults();
++			if (Api.IsValid() && !SessionId.IsEmpty())
++			{
++				Api->SetWeather(SessionId, Config.WeatherId, Config.WeatherCustomParams, nullptr);
++			}
++			RebuildWeather();
++			RebuildSummary();
++		}, LOCTEXT("CustomWeatherChipTip",
++			"自定义天气：9 项参数由后端 /weather 的 custom 段提供，拖动松手后下发").ToString())
++	];
++
++	// The slider block follows the selection: rebuilt here because the schema
++	// arrives asynchronously with the catalog, so it cannot be built once in
++	// Construct.
++	if (WeatherCustomBox.IsValid())
++	{
++		WeatherCustomBox->ClearChildren();
++		WeatherCustomBox->AddSlot().AutoHeight()
++		[
++			MakeWeatherCustomCard()
++		];
++	}
++}
++
++FString STestPlatformUI::CustomWeatherId() const
++{
++	if (Api.IsValid() && !Api->WeatherCustom().Id.IsEmpty())
++	{
++		return Api->WeatherCustom().Id;
++	}
++	// Before /weather answers: the id the backend documents, so a click on the
++	// chip still posts something truthful.
++	return TEXT("custom");
++}
++
++FString STestPlatformUI::CustomWeatherName() const
++{
++	if (Api.IsValid() && !Api->WeatherCustom().Name.IsEmpty())
++	{
++		return Api->WeatherCustom().Name;
++	}
++	return LOCTEXT("CustomWeatherName", "自定义").ToString();
++}
++
++bool STestPlatformUI::IsCustomWeatherSelected() const
++{
++	if (!Api.IsValid())
++	{
++		return false;
++	}
++	return !Config.WeatherId.IsEmpty() && Config.WeatherId == CustomWeatherId();
++}
++
++void STestPlatformUI::EnsureCustomWeatherDefaults()
++{
++	if (!Api.IsValid())
++	{
++		return;
++	}
++	for (const FWeatherParam& Param : Api->WeatherCustom().Params)
++	{
++		if (!Config.WeatherCustomParams.Contains(Param.Key))
++		{
++			Config.WeatherCustomParams.Add(Param.Key, Param.Default);
++		}
++	}
++}
++
++float STestPlatformUI::CustomWeatherValue(const FWeatherParam& Param) const
++{
++	if (const float* Stored = Config.WeatherCustomParams.Find(Param.Key))
++	{
++		return *Stored;
++	}
++	return Param.Default;
++}
++
++void STestPlatformUI::SetCustomWeatherValue(const FWeatherParam& Param, float Value)
++{
++	// A drag step: store and let the readout follow. Nothing is posted here --
++	// every request costs a CARLA RPC round trip, and a slider can emit dozens
++	// per drag (see CommitCustomWeather for the release-time send).
++	Config.WeatherCustomParams.Add(Param.Key, FMath::Clamp(Value, Param.Min, Param.Max));
++}
++
++void STestPlatformUI::CommitCustomWeather()
++{
++	// Only a live session has something to apply the values to. Without one the
++	// values live in Config and travel with the next CreateSession's weather
++	// block, which is exactly what a config screen should do.
++	if (!Api.IsValid() || SessionId.IsEmpty() || !IsCustomWeatherSelected())
++	{
++		return;
++	}
++	EnsureCustomWeatherDefaults();
++	Api->SetWeather(SessionId, Config.WeatherId, Config.WeatherCustomParams, nullptr);
++}
++
++void STestPlatformUI::ResetCustomWeatherParams()
++{
++	if (!Api.IsValid())
++	{
++		return;
++	}
++	// 恢复默认: every knob back to the backend's ClearNoon baseline. The whole
++	// map is replaced rather than patched so a key the schema no longer declares
++	// cannot survive here.
++	Config.WeatherCustomParams.Reset();
++	EnsureCustomWeatherDefaults();
++	RebuildWeather();
++	RebuildSummary();
++	// A discrete click, not a drag: post once, right away, when a session exists.
++	CommitCustomWeather();
++}
++
++TSharedRef<SWidget> STestPlatformUI::MakeWeatherCustomCard()
++{
++	TSharedRef<SVerticalBox> Body = SNew(SVerticalBox);
++
++	const int32 ParamCount = Api.IsValid() ? Api->WeatherCustom().Params.Num() : 0;
++
++	Body->AddSlot().AutoHeight()
++	[
++		SNew(SHorizontalBox)
++		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
++		[
++			NumberedTitle(TEXT("4"), LOCTEXT("CustomWeatherTitle", "自定义天气").ToString(),
++				FString::Printf(TEXT("%d 项参数 · 松开鼠标后下发"), ParamCount))
++		]
++		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
++		[
++			SNew(SButton)
++			.ButtonStyle(&BtnGhost())
++			.ContentPadding(FMargin(10.f, 3.f))
++			.ToolTipText(FText::FromString(LOCTEXT("CustomWeatherResetTip",
++				"把 9 项参数恢复到 ClearNoon 基线（后端 catalog 的 default），已进入世界时立即下发").ToString()))
++			.OnClicked_Lambda([this]()
++			{
++				ResetCustomWeatherParams();
++				return FReply::Handled();
++			})
++			[
++				Text(LOCTEXT("CustomWeatherReset", "恢复默认").ToString(), 10, false, ColMuted)
++			]
++		]
++	];
++
++	if (!Api.IsValid() || !Api->HasWeatherCustom())
++	{
++		Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
++		[
++			WrappedText(LOCTEXT("CustomWeatherUnavailable",
++				"后端 /weather 没有返回 custom 参数段：无法显示自定义滑块。").ToString(),
++				RightCardContentWidth * 2.f, 9, false, ColWarn)
++		];
++		return Card(Body);
++	}
++
++	// Three columns of three: nine sliders laid out horizontally keeps the block
++	// ~110 px tall, so it costs the world view far less than a single column of
++	// nine would. FillWidth columns follow the window, unlike fixed widths.
++	const TArray<FWeatherParam>& Params = Api->WeatherCustom().Params;
++	const int32 Columns = 3;
++	TSharedRef<SHorizontalBox> Grid = SNew(SHorizontalBox);
++	for (int32 ColumnIndex = 0; ColumnIndex < Columns; ++ColumnIndex)
++	{
++		TSharedRef<SVerticalBox> ColumnBox = SNew(SVerticalBox);
++		for (int32 Index = ColumnIndex; Index < Params.Num(); Index += Columns)
++		{
++			ColumnBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 5.f))
++			[
++				CustomWeatherParamRow(Params[Index])
++			];
++		}
++		Grid->AddSlot().FillWidth(1.f)
++		.Padding(FMargin(0.f, 0.f, ColumnIndex == Columns - 1 ? 0.f : 12.f, 0.f))
++		[
++			ColumnBox
++		];
++	}
++	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
++	[
++		Grid
++	];
++
++	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
++	[
++		WrappedText(LOCTEXT("CustomWeatherHint",
++			"拖动时只改数值显示；松手才下发一次。未进入世界时值只记在「本次配置」里，随下次进入世界一起生效。").ToString(),
++			RightCardContentWidth * 2.f, 9, false, ColDim)
++	];
++
++	return Card(Body);
++}
++
++TSharedRef<SWidget> STestPlatformUI::CustomWeatherParamRow(const FWeatherParam& Param)
++{
++	// Value + unit in the schema's own terms: a percentage knob reads "60 %", a
++	// sun angle reads "45 °". FormatParamNumber respects the schema's step, so a
++	// 0.5-step knob shows one decimal instead of pretending to be integral.
++	const FString Label = Param.Label.IsEmpty() ? Param.Key : Param.Label;
++	TSharedRef<STextBlock> ValueText = SNew(STextBlock)
++		.Text(FText::FromString(FormatParamNumber(CustomWeatherValue(Param), Param.Step, Param.Unit)))
++		.Font(F(10, true))
++		.ColorAndOpacity(FSlateColor(ColAccent));
++
++	return SNew(SVerticalBox)
++		+ SVerticalBox::Slot().AutoHeight()
++		[
++			SNew(SHorizontalBox)
++			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
++			[
++				Text(Label, 10, false, ColMuted)
++			]
++			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
++			[
++				ValueText
++			]
++		]
++		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 1.f, 0.f, 0.f))
++		[
++			SNew(SSlider)
++			.MinValue(Param.Min)
++			.MaxValue(Param.Max)
++			.StepSize(Param.Step)
++			.ToolTipText(FText::FromString(FString::Printf(
++				TEXT("%s（%s）：%s ～ %s，ClearNoon 默认 %s"),
++				*Label, *Param.Key,
++				*FormatParamNumber(Param.Min, Param.Step, Param.Unit),
++				*FormatParamNumber(Param.Max, Param.Step, Param.Unit),
++				*FormatParamNumber(Param.Default, Param.Step, Param.Unit))))
++			.Value_Lambda([this, Param]()
++			{
++				return CustomWeatherValue(Param);
++			})
++			.OnValueChanged_Lambda([this, Param, ValueText](float NewValue)
++			{
++				// Local only: the readout follows the thumb, nothing is posted.
++				SetCustomWeatherValue(Param, NewValue);
++				ValueText->SetText(FText::FromString(
++					FormatParamNumber(CustomWeatherValue(Param), Param.Step, Param.Unit)));
++			})
++			// Release, not every step: one request per drag instead of dozens.
++			// Keyboard/controller commits are covered by the capture-end pair.
++			.OnMouseCaptureEnd_Lambda([this]()
++			{
++				CommitCustomWeather();
++			})
++			.OnControllerCaptureEnd_Lambda([this]()
++			{
++				CommitCustomWeather();
++			})
++		];
+ }
+ 
+ void STestPlatformUI::RebuildAgent()
+@@ -1915,7 +2204,14 @@ void STestPlatformUI::RebuildSummary()
+ 			+ SVerticalBox::Slot().AutoHeight()
+ 			[KV(LOCTEXT("SumRoute", "路线").ToString(), Preset ? PresetLabel(*Preset) : TEXT("—"))]
+ 			+ SVerticalBox::Slot().AutoHeight()
+-			[KV(LOCTEXT("SumWeather", "天气").ToString(), Weather ? Weather->Name : TEXT("—"))]
++			[
++				// 自定义 is a preset of its own: /weather lists no FWeatherInfo for
++				// it, so without this the summary would print "—" (or, worse, a
++				// named preset the user already left).
++				KV(LOCTEXT("SumWeather", "天气").ToString(),
++					IsCustomWeatherSelected() ? CustomWeatherName()
++						: (Weather ? Weather->Name : TEXT("—")))
++			]
+ 			+ SVerticalBox::Slot().AutoHeight()
+ 			[KV(LOCTEXT("SumAgent", "算法").ToString(), Config.AlgoId)]
+ 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+@@ -2848,7 +3144,9 @@ void STestPlatformUI::UpdateChrome()
+ 			? Api->Weather().FindByPredicate(
+ 				[this](const FWeatherInfo& Info) { return Info.Id == Config.WeatherId; })
+ 			: nullptr;
+-		WeatherChipText->SetText(FText::FromString(Found ? Found->Name : TEXT("天气")));
++		WeatherChipText->SetText(FText::FromString(IsCustomWeatherSelected()
++			? CustomWeatherName()
++			: (Found ? Found->Name : TEXT("天气"))));
+ 	}
+ 	if (CaptionText.IsValid())
+ 	{
+diff --git a/Unreal/CarlaUnreal/Source/TestPlatform/Private/TestPlatformApi.cpp b/Unreal/CarlaUnreal/Source/TestPlatform/Private/TestPlatformApi.cpp
+index 85bb10f24..f1e0141dd 100644
+--- a/Unreal/CarlaUnreal/Source/TestPlatform/Private/TestPlatformApi.cpp
++++ b/Unreal/CarlaUnreal/Source/TestPlatform/Private/TestPlatformApi.cpp
+@@ -72,6 +72,37 @@ namespace
+ 		Out.ReplaceInline(TEXT("\""), TEXT("\\\""));
+ 		return FString::Printf(TEXT("\"%s\""), *Out);
+ 	}
++
++	/** An object field, or null when it is absent / not an object. */
++	TSharedPtr<FJsonObject> ObjectField(const TSharedPtr<FJsonObject>& Obj, const TCHAR* Key)
++	{
++		const TSharedPtr<FJsonObject>* Found = nullptr;
++		if (Obj.IsValid() && Obj->TryGetObjectField(Key, Found) && Found && Found->IsValid())
++		{
++			return *Found;
++		}
++		return nullptr;
++	}
++
++	/**
++	 * The custom weather block's body: `{"cloudiness":60,...}`, straight from the
++	 * panel's knob map. Used by both the session config and the live
++	 * /sessions/{id}/weather call, so the two can never disagree about the
++	 * payload shape.
++	 */
++	FString CustomWeatherJson(const TMap<FString, float>& Custom)
++	{
++		FString Out = TEXT("{");
++		bool bFirst = true;
++		for (const TPair<FString, float>& Pair : Custom)
++		{
++			Out += FString::Printf(TEXT("%s%s:%s"), bFirst ? TEXT("") : TEXT(","),
++				*JsonString(Pair.Key), *JsonNumber(Pair.Value));
++			bFirst = false;
++		}
++		Out += TEXT("}");
++		return Out;
++	}
+ }
+ 
+ // ---------------------------------------------------------------------- //
+@@ -374,6 +405,60 @@ void FTestPlatformApi::LoadCatalog()
+ 				This->WeatherCache.Add(Info);
+ 			}
+ 		}
++
++		// The synthetic "custom" preset and its knob schema. Everything the
++		// slider panel shows (labels, units, ranges, ClearNoon defaults) comes
++		// from here, so the numbers exist in exactly one place: the backend
++		// catalogue. A knob the schema gives no range cannot be dragged, so it is
++		// not offered -- it then simply stays at the backend's ClearNoon baseline.
++		This->WeatherCustomCache = FWeatherCustomInfo();
++		if (const TSharedPtr<FJsonObject> CustomObj = ObjectField(Root, TEXT("custom")))
++		{
++			This->WeatherCustomCache.Id = StringField(CustomObj, TEXT("id"));
++			This->WeatherCustomCache.Name = StringField(CustomObj, TEXT("name"));
++			if (This->WeatherCustomCache.Id.IsEmpty())
++			{
++				This->WeatherCustomCache.Id = TEXT("custom");
++			}
++			if (This->WeatherCustomCache.Name.IsEmpty())
++			{
++				This->WeatherCustomCache.Name = TEXT("自定义");
++			}
++			if (const TArray<TSharedPtr<FJsonValue>>* Params = ArrayField(CustomObj, TEXT("params")))
++			{
++				for (const TSharedPtr<FJsonValue>& Entry : *Params)
++				{
++					const TSharedPtr<FJsonObject> Obj = AsObject(Entry);
++					if (!Obj.IsValid())
++					{
++						continue;
++					}
++					FWeatherParam Param;
++					Param.Key = StringField(Obj, TEXT("key"));
++					if (Param.Key.IsEmpty())
++					{
++						continue;
++					}
++					Param.Label = StringField(Obj, TEXT("label"));
++					Param.Unit = StringField(Obj, TEXT("unit"));
++					Param.Min = static_cast<float>(NumberField(Obj, TEXT("min"), 0.0));
++					Param.Max = static_cast<float>(NumberField(Obj, TEXT("max"), 100.0));
++					Param.Step = static_cast<float>(NumberField(Obj, TEXT("step"), 1.0));
++					if (Param.Step <= 0.f)
++					{
++						Param.Step = 1.f;
++					}
++					Param.Default = static_cast<float>(NumberField(Obj, TEXT("default"), Param.Min));
++					Param.bHasRange = HasField(Obj, TEXT("min")) && HasField(Obj, TEXT("max"))
++						&& Param.Max > Param.Min;
++					if (!Param.bHasRange)
++					{
++						continue;
++					}
++					This->WeatherCustomCache.Params.Add(Param);
++				}
++			}
++		}
+ 	});
+ 
+ 	GetJson(TEXT("/traffic"), [Weak, CatalogReply](bool bOk, const TSharedPtr<FJsonObject>& Root)
+@@ -837,11 +922,23 @@ FString FTestPlatformApi::BuildConfigJson(const FPlatformSelection& Selection) c
+ 	const FString Traffic = Selection.TrafficId.IsEmpty()
+ 		? TEXT("light") : Selection.TrafficId;
+ 
++	// The custom block travels with the weather preset and nowhere else: after a
++	// switch back to a named preset the selection's knob map is empty (see
++	// FPlatformSelection::WeatherCustomParams), so this can only carry the values
++	// the user is actually looking at.
++	FString WeatherJson = FString::Printf(TEXT("{\"preset\":%s"), *JsonString(Weather));
++	if (Selection.WeatherCustomParams.Num() > 0)
++	{
++		WeatherJson += FString::Printf(TEXT(",\"custom\":%s"),
++			*CustomWeatherJson(Selection.WeatherCustomParams));
++	}
++	WeatherJson += TEXT("}");
++
+ 	return FString::Printf(
+ 		TEXT("{\"schema_version\":1,\"map\":%s,")
+ 		TEXT("\"ego\":{\"blueprint\":%s,\"spawn\":{\"mode\":\"route_start\"}},")
+ 		TEXT("\"route\":%s,")
+-		TEXT("\"weather\":{\"preset\":%s},")
++		TEXT("\"weather\":%s,")
+ 		TEXT("\"traffic\":{\"preset\":%s,\"autopilot\":true,\"seed\":20261126},")
+ 		TEXT("\"algorithm\":%s,")
+ 		TEXT("\"run\":{\"sync_mode\":true,\"fixed_delta_seconds\":0.05,\"record\":true,")
+@@ -850,7 +947,7 @@ FString FTestPlatformApi::BuildConfigJson(const FPlatformSelection& Selection) c
+ 		*JsonString(Selection.MapId),
+ 		*JsonString(Ego),
+ 		*RouteJson,
+-		*JsonString(Weather),
++		*WeatherJson,
+ 		*JsonString(Traffic),
+ 		*BuildAlgorithmJson(Selection));
+ }
+@@ -1026,7 +1123,20 @@ void FTestPlatformApi::FetchBytes(const FString& Path,
+ void FTestPlatformApi::SetWeather(const FString& SessionId, const FString& Preset,
+ 	FSimpleCallback Done)
+ {
+-	const FString Body = FString::Printf(TEXT("{\"preset\":\"%s\"}"), *Preset);
++	// No custom block: the backend keeps whatever custom block it already
++	// stored and simply applies the named preset on top of it.
++	SetWeather(SessionId, Preset, TMap<FString, float>(), Done);
++}
++
++void FTestPlatformApi::SetWeather(const FString& SessionId, const FString& Preset,
++	const TMap<FString, float>& Custom, FSimpleCallback Done)
++{
++	FString Body = FString::Printf(TEXT("{\"preset\":%s"), *JsonString(Preset));
++	if (Custom.Num() > 0)
++	{
++		Body += FString::Printf(TEXT(",\"custom\":%s"), *CustomWeatherJson(Custom));
++	}
++	Body += TEXT("}");
+ 	PostJson(FString::Printf(TEXT("/sessions/%s/weather"), *SessionId), Body,
+ 		[Done](bool bOk, const TSharedPtr<FJsonObject>&, const FString& Error)
+ 		{
+diff --git a/Unreal/CarlaUnreal/Source/TestPlatform/Public/STestPlatformUI.h b/Unreal/CarlaUnreal/Source/TestPlatform/Public/STestPlatformUI.h
+index 61a40c058..4c7b9f72d 100644
+--- a/Unreal/CarlaUnreal/Source/TestPlatform/Public/STestPlatformUI.h
++++ b/Unreal/CarlaUnreal/Source/TestPlatform/Public/STestPlatformUI.h
+@@ -209,6 +209,36 @@ private:
+ 	void RebuildAgent();
+ 	void RebuildRunSettings();
+ 	void RebuildSummary();
++
++	// ---- custom weather (schema-driven, see FWeatherParam) ------------------
++	/**
++	 * The synthetic "custom" preset: a 7th chip after the six named presets and,
++	 * while it is selected, a block of sliders -- one per knob the backend's
++	 * /weather answer declares. Nothing here names a knob or a range, so the
++	 * panel follows `catalog.WEATHER_CUSTOM_KEYS` on the next catalog load.
++	 */
++	/** The catalog's id for it, or "custom" before /weather has answered. */
++	FString CustomWeatherId() const;
++	/** Its display name ("自定义"), never a named preset while it is selected. */
++	FString CustomWeatherName() const;
++	bool IsCustomWeatherSelected() const;
++	/** Seed every declared knob with its ClearNoon default when none is stored. */
++	void EnsureCustomWeatherDefaults();
++	/** The value a slider shows: the stored one, or the schema's default. */
++	float CustomWeatherValue(const FWeatherParam& Param) const;
++	/** Store a dragged value. Only the readout moves; nothing is posted here. */
++	void SetCustomWeatherValue(const FWeatherParam& Param, float Value);
++	/**
++	 * Post the block the sliders currently describe. Called on mouse release
++	 * (SSlider::OnMouseCaptureEnd) and by 恢复默认 -- never per drag step, because
++	 * every request costs a CARLA RPC round trip. Without a session the values
++	 * stay in Config and travel with the next CreateSession instead.
++	 */
++	void CommitCustomWeather();
++	void ResetCustomWeatherParams();
++	/** The card under the ego/weather row; empty unless custom is selected. */
++	TSharedRef<SWidget> MakeWeatherCustomCard();
++	TSharedRef<SWidget> CustomWeatherParamRow(const FWeatherParam& Param);
+ 	void UpdateChrome();
+ 	/**
+ 	 * Write 运行设置 -> 时间步长 from the clock the backend reports
+@@ -271,6 +301,12 @@ private:
+ 	TSharedPtr<SVerticalBox> RouteChipsBox;
+ 	TSharedPtr<SWrapBox> VehicleGrid;
+ 	TSharedPtr<SWrapBox> WeatherGrid;
++	/**
++	 * The custom-weather slider block, built by RebuildWeather from the catalog's
++	 * custom schema. Its slot is always present and collapses itself unless the
++	 * custom chip is the selected one, so the six presets keep their exact layout.
++	 */
++	TSharedPtr<SVerticalBox> WeatherCustomBox;
+ 	TSharedPtr<SVerticalBox> AgentBox;
+ 	TSharedPtr<SVerticalBox> RunBox;
+ 	TSharedPtr<SVerticalBox> SummaryBox;
+diff --git a/Unreal/CarlaUnreal/Source/TestPlatform/Public/TestPlatformApi.h b/Unreal/CarlaUnreal/Source/TestPlatform/Public/TestPlatformApi.h
+index a140588b7..19d92cf46 100644
+--- a/Unreal/CarlaUnreal/Source/TestPlatform/Public/TestPlatformApi.h
++++ b/Unreal/CarlaUnreal/Source/TestPlatform/Public/TestPlatformApi.h
+@@ -37,6 +37,36 @@ struct FWeatherInfo
+ 	FString Desc;
+ };
+ 
++/**
++ * One knob of the backend's custom weather block, exactly as GET /weather
++ * describes it (`custom.params`). The panel renders whatever the schema
++ * declares, so the ranges and labels never live in the UI: a parameter added
++ * or re-ranged in `catalog.WEATHER_CUSTOM_KEYS` reaches the sliders on the next
++ * catalog load without touching C++.
++ */
++struct FWeatherParam
++{
++	FString Key;
++	FString Label;
++	FString Unit;
++	float Min = 0.f;
++	float Max = 100.f;
++	float Step = 1.f;
++	/** True when the schema carried both min and max, i.e. a slider is possible. */
++	bool bHasRange = false;
++	/** The backend's ClearNoon baseline for this key (0 when it declared none). */
++	float Default = 0.f;
++};
++
++/** The `custom` half of GET /weather: the synthetic preset and its knobs. */
++struct FWeatherCustomInfo
++{
++	/** The id to post as `preset` when the sliders are in use ("custom"). */
++	FString Id;
++	FString Name;
++	TArray<FWeatherParam> Params;
++};
++
+ struct FTrafficInfo
+ {
+ 	FString Id;
+@@ -136,6 +166,13 @@ struct FPlatformSelection
+ 	 * backend-only change (see FAlgoParam).
+ 	 */
+ 	TMap<FString, FAlgoParamValue> AlgoParams;
++	/**
++	 * The custom-weather knobs the user has dialled in, keyed by the schema key
++	 * (see FWeatherParam). Only meaningful while WeatherId is the custom preset
++	 * id; selecting a named preset clears it so no stale custom block can be
++	 * posted or shown after the user went back to "晴·正午".
++	 */
++	TMap<FString, float> WeatherCustomParams;
+ };
+ 
+ /** Live session state polled from the backend. */
+@@ -319,6 +356,10 @@ public:
+ 	const TArray<FMapInfo>& Maps() const { return MapsCache; }
+ 	const TArray<FVehicleInfo>& Vehicles() const { return VehiclesCache; }
+ 	const TArray<FWeatherInfo>& Weather() const { return WeatherCache; }
++	/** GET /weather -> custom: the preset id, its name and its knob schema. */
++	const FWeatherCustomInfo& WeatherCustom() const { return WeatherCustomCache; }
++	/** True once /weather has described at least one custom knob. */
++	bool HasWeatherCustom() const { return WeatherCustomCache.Params.Num() > 0; }
+ 	const TArray<FTrafficInfo>& Traffic() const { return TrafficCache; }
+ 	const TArray<FAlgoInfo>& Algorithms() const { return AlgoCache; }
+ 
+@@ -342,6 +383,16 @@ public:
+ 	void FetchBytes(const FString& Path, TFunction<void(bool, const TArray<uint8>&)> Done);
+ 	/** Live control of the running preview: weather and route overlay. */
+ 	void SetWeather(const FString& SessionId, const FString& Preset, FSimpleCallback Done);
++	/**
++	 * The same call with the custom block: `{"preset":..., "custom":{...}}`.
++	 *
++	 * Keys/values come straight from the panel's schema-driven sliders, so a new
++	 * knob needs no change here either. An empty map posts the preset alone --
++	 * the backend then keeps whatever block it already stored, which is what a
++	 * named preset wants.
++	 */
++	void SetWeather(const FString& SessionId, const FString& Preset,
++		const TMap<FString, float>& Custom, FSimpleCallback Done);
+ 	/**
+ 	 * Replace the live session's algorithm + parameter block without reloading
+ 	 * anything. The panel's controls can be changed after the map preview has
+@@ -372,6 +423,7 @@ private:
+ 	TArray<FMapInfo> MapsCache;
+ 	TArray<FVehicleInfo> VehiclesCache;
+ 	TArray<FWeatherInfo> WeatherCache;
++	FWeatherCustomInfo WeatherCustomCache;
+ 	TArray<FTrafficInfo> TrafficCache;
+ 	TArray<FAlgoInfo> AlgoCache;
+ 	/** Advanced by every parsed /algorithms answer; see CatalogRevision(). */

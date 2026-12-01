@@ -1,0 +1,96 @@
+{
+  "id": "custom",
+  "name": "自定义",
+  "params": [
+    {
+      "key": "sun_altitude_angle",
+      "label": "太阳高度角",
+      "type": "number",
+      "min": -90,
+      "max": 90,
+      "step": 1,
+      "unit": "°",
+      "default": 45
+    },
+    {
+      "key": "sun_azimuth_angle",
+      "label": "太阳方位角",
+      "type": "number",
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "unit": "°",
+      "default": 0
+    },
+    {
+      "key": "cloudiness",
+      "label": "云量",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 10
+    },
+    {
+      "key": "precipitation",
+      "label": "降水",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 0
+    },
+    {
+      "key": "precipitation_deposits",
+      "label": "路面积水",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 0
+    },
+    {
+      "key": "wetness",
+      "label": "湿滑",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 0
+    },
+    {
+      "key": "fog_density",
+      "label": "雾浓度",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 0
+    },
+    {
+      "key": "wind_intensity",
+      "label": "风速",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 10
+    },
+    {
+      "key": "dust_storm",
+      "label": "沙尘",
+      "type": "number",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "default": 0
+    }
+  ]
+}

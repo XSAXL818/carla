@@ -1,0 +1,13 @@
+
+static preset resolution: Eixample/loop 22/22, Eixample/turns 32/32, Mine_01/arterial 8/8, Town01/loop 18/18, Town01/arterial 36/36, Town01/cross 38/38, Town01/turns 48/48, Town02/loop 26/26, Town02/arterial 32/32, Town02/cross 34/34, Town02/turns 48/48, Town03/loop 18/18, Town03/turns 48/48, Town04/loop 18/18, Town04/arterial 26/26, Town04/cross 42/42, Town04/turns 48/48, Town05/loop 20/20, Town05/arterial 36/36, Town05/cross 48/48, Town05/turns 48/48, Town06/loop 26/26, Town06/arterial 40/42, Town06/cross 72/74, Town06/turns 48/48, Town07/loop 22/22, Town07/arterial 52/52, Town07/cross 48/48, Town07/turns 48/48, Town10HD/loop 24/24, Town10HD/arterial 32/32, Town10HD/cross 48/48, Town10HD/turns 48/48, Town11/loop 20/20, Town11/arterial 10/10, Town11/cross 8/8, Town11/turns 14/14, Town12/loop 14/14, Town12/arterial 6/6, Town12/cross 36/38, Town12/turns 48/48, Town13/loop 14/14, Town13/arterial 8/8, Town13/cross 56/56, Town13/turns 26/26, Town15/loop 14/14, Town15/arterial 44/48, Town15/cross 120/138, Town_C/loop 14/14, Town_C/arterial 38/38, Town_C/cross 72/72, Town_C/turns 48/48
+[session test] 地图就绪检查：超时，等待上限 0 s，实际 0.00 s，尝试 1 次，航点 0/18 可解析，拓扑 1
+[session test] 地图就绪检查：超时，等待上限 0 s，实际 0.00 s，尝试 1 次，航点 0/2 可解析，拓扑 不可用
+[session test] 地图就绪检查：超时，等待上限 0 s，实际 0.00 s，尝试 1 次，航点 0/2 可解析，拓扑 1
+[session test] 地图就绪检查：通过，等待上限 0 s，实际 0.00 s，尝试 1 次，航点 1/2 可解析，拓扑 1
+[session test] 地图就绪检查：通过，等待上限 0 s，实际 0.00 s，尝试 1 次，航点 2/2 可解析，拓扑 1
+[session test] 地图就绪检查：通过，等待上限 0 s，实际 0.00 s，尝试 1 次，航点 2/2 可解析，拓扑 1
+.........................................
+----------------------------------------------------------------------
+Ran 41 tests in 5.788s
+
+OK

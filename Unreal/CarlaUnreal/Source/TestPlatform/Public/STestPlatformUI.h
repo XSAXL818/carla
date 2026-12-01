@@ -209,6 +209,36 @@ private:
 	void RebuildAgent();
 	void RebuildRunSettings();
 	void RebuildSummary();
+
+	// ---- custom weather (schema-driven, see FWeatherParam) ------------------
+	/**
+	 * The synthetic "custom" preset: a 7th chip after the six named presets and,
+	 * while it is selected, a block of sliders -- one per knob the backend's
+	 * /weather answer declares. Nothing here names a knob or a range, so the
+	 * panel follows `catalog.WEATHER_CUSTOM_KEYS` on the next catalog load.
+	 */
+	/** The catalog's id for it, or "custom" before /weather has answered. */
+	FString CustomWeatherId() const;
+	/** Its display name ("自定义"), never a named preset while it is selected. */
+	FString CustomWeatherName() const;
+	bool IsCustomWeatherSelected() const;
+	/** Seed every declared knob with its ClearNoon default when none is stored. */
+	void EnsureCustomWeatherDefaults();
+	/** The value a slider shows: the stored one, or the schema's default. */
+	float CustomWeatherValue(const FWeatherParam& Param) const;
+	/** Store a dragged value. Only the readout moves; nothing is posted here. */
+	void SetCustomWeatherValue(const FWeatherParam& Param, float Value);
+	/**
+	 * Post the block the sliders currently describe. Called on mouse release
+	 * (SSlider::OnMouseCaptureEnd) and by 恢复默认 -- never per drag step, because
+	 * every request costs a CARLA RPC round trip. Without a session the values
+	 * stay in Config and travel with the next CreateSession instead.
+	 */
+	void CommitCustomWeather();
+	void ResetCustomWeatherParams();
+	/** The card under the ego/weather row; empty unless custom is selected. */
+	TSharedRef<SWidget> MakeWeatherCustomCard();
+	TSharedRef<SWidget> CustomWeatherParamRow(const FWeatherParam& Param);
 	void UpdateChrome();
 	/**
 	 * Write 运行设置 -> 时间步长 from the clock the backend reports
@@ -271,6 +301,12 @@ private:
 	TSharedPtr<SVerticalBox> RouteChipsBox;
 	TSharedPtr<SWrapBox> VehicleGrid;
 	TSharedPtr<SWrapBox> WeatherGrid;
+	/**
+	 * The custom-weather slider block, built by RebuildWeather from the catalog's
+	 * custom schema. Its slot is always present and collapses itself unless the
+	 * custom chip is the selected one, so the six presets keep their exact layout.
+	 */
+	TSharedPtr<SVerticalBox> WeatherCustomBox;
 	TSharedPtr<SVerticalBox> AgentBox;
 	TSharedPtr<SVerticalBox> RunBox;
 	TSharedPtr<SVerticalBox> SummaryBox;

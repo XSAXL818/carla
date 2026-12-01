@@ -37,6 +37,36 @@ struct FWeatherInfo
 	FString Desc;
 };
 
+/**
+ * One knob of the backend's custom weather block, exactly as GET /weather
+ * describes it (`custom.params`). The panel renders whatever the schema
+ * declares, so the ranges and labels never live in the UI: a parameter added
+ * or re-ranged in `catalog.WEATHER_CUSTOM_KEYS` reaches the sliders on the next
+ * catalog load without touching C++.
+ */
+struct FWeatherParam
+{
+	FString Key;
+	FString Label;
+	FString Unit;
+	float Min = 0.f;
+	float Max = 100.f;
+	float Step = 1.f;
+	/** True when the schema carried both min and max, i.e. a slider is possible. */
+	bool bHasRange = false;
+	/** The backend's ClearNoon baseline for this key (0 when it declared none). */
+	float Default = 0.f;
+};
+
+/** The `custom` half of GET /weather: the synthetic preset and its knobs. */
+struct FWeatherCustomInfo
+{
+	/** The id to post as `preset` when the sliders are in use ("custom"). */
+	FString Id;
+	FString Name;
+	TArray<FWeatherParam> Params;
+};
+
 struct FTrafficInfo
 {
 	FString Id;
@@ -136,6 +166,13 @@ struct FPlatformSelection
 	 * backend-only change (see FAlgoParam).
 	 */
 	TMap<FString, FAlgoParamValue> AlgoParams;
+	/**
+	 * The custom-weather knobs the user has dialled in, keyed by the schema key
+	 * (see FWeatherParam). Only meaningful while WeatherId is the custom preset
+	 * id; selecting a named preset clears it so no stale custom block can be
+	 * posted or shown after the user went back to "晴·正午".
+	 */
+	TMap<FString, float> WeatherCustomParams;
 };
 
 /** Live session state polled from the backend. */
@@ -319,6 +356,10 @@ public:
 	const TArray<FMapInfo>& Maps() const { return MapsCache; }
 	const TArray<FVehicleInfo>& Vehicles() const { return VehiclesCache; }
 	const TArray<FWeatherInfo>& Weather() const { return WeatherCache; }
+	/** GET /weather -> custom: the preset id, its name and its knob schema. */
+	const FWeatherCustomInfo& WeatherCustom() const { return WeatherCustomCache; }
+	/** True once /weather has described at least one custom knob. */
+	bool HasWeatherCustom() const { return WeatherCustomCache.Params.Num() > 0; }
 	const TArray<FTrafficInfo>& Traffic() const { return TrafficCache; }
 	const TArray<FAlgoInfo>& Algorithms() const { return AlgoCache; }
 
@@ -342,6 +383,16 @@ public:
 	void FetchBytes(const FString& Path, TFunction<void(bool, const TArray<uint8>&)> Done);
 	/** Live control of the running preview: weather and route overlay. */
 	void SetWeather(const FString& SessionId, const FString& Preset, FSimpleCallback Done);
+	/**
+	 * The same call with the custom block: `{"preset":..., "custom":{...}}`.
+	 *
+	 * Keys/values come straight from the panel's schema-driven sliders, so a new
+	 * knob needs no change here either. An empty map posts the preset alone --
+	 * the backend then keeps whatever block it already stored, which is what a
+	 * named preset wants.
+	 */
+	void SetWeather(const FString& SessionId, const FString& Preset,
+		const TMap<FString, float>& Custom, FSimpleCallback Done);
 	/**
 	 * Replace the live session's algorithm + parameter block without reloading
 	 * anything. The panel's controls can be changed after the map preview has
@@ -372,6 +423,7 @@ private:
 	TArray<FMapInfo> MapsCache;
 	TArray<FVehicleInfo> VehiclesCache;
 	TArray<FWeatherInfo> WeatherCache;
+	FWeatherCustomInfo WeatherCustomCache;
 	TArray<FTrafficInfo> TrafficCache;
 	TArray<FAlgoInfo> AlgoCache;
 	/** Advanced by every parsed /algorithms answer; see CatalogRevision(). */

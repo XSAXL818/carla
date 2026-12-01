@@ -1,0 +1,5 @@
+ M Unreal/CarlaUnreal/Source/TestPlatform/Private/STestPlatformUI.cpp
+ M Unreal/CarlaUnreal/Source/TestPlatform/Private/TestPlatformApi.cpp
+ M Unreal/CarlaUnreal/Source/TestPlatform/Public/STestPlatformUI.h
+ M Unreal/CarlaUnreal/Source/TestPlatform/Public/TestPlatformApi.h
+?? Unreal/CarlaUnreal/acceptance/evidence-weather-custom/

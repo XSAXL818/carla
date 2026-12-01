@@ -1,0 +1,42 @@
+Captured by the reviewer against the live backend (port 8765) with the UE editor running.
+Backend: Unreal\CarlaUnreal\Source\TestPlatform\Platform\backend  (unmodified at HEAD ecc977d9c)
+
+$ body = @{ map='Town10HD'; weather=@{ preset='custom'; custom=@{ precipitation=150 } } } | ConvertTo-Json -Depth 5
+$ Invoke-RestMethod -Uri "http://127.0.0.1:8765/sessions/preview_map" -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 30
+
+HTTP ERROR: 响应状态代码未指示成功: 400 (Bad Request)。
+body:
+{
+  "detail": "weather.custom.precipitation \u5E94\u5728 0\u2013100 \u4E4B\u95F4\uFF0C\u6536\u5230 150"
+}
+(unescaped: "weather.custom.precipitation 应在 0–100 之间，收到 150")
+
+--- control: a value inside the band is accepted ---
+$ body2 = @{ map='Town10HD'; weather=@{ preset='custom'; custom=@{ cloudiness=0.5 } } } | ConvertTo-Json -Depth 5
+$ Invoke-RestMethod ... -Body $body2
+OK session: 20261201-172508-d8d9c4 state preview_loading
+
+--- and the percentages land in the world verbatim ---
+$ body3 = @{ map='Town10HD'; weather=@{ preset='custom'; custom=@{ cloudiness=60; precipitation=40; sun_altitude_angle=-10 } } }
+(20 s later, probe_weather.py against carla.Client('127.0.0.1',2000).get_world().get_weather())
+{
+  "sun_altitude_angle": -10.0,
+  "sun_azimuth_angle": -1.0,
+  "cloudiness": 60.0,
+  "precipitation": 40.0,
+  "precipitation_deposits": 0.0,
+  "wetness": 0.0,
+  "fog_density": 2.0,
+  "wind_intensity": 10.0,
+  "dust_storm": 0.0,
+  "fog_distance": 0.75,
+  "fog_falloff": 0.10000000149011612,
+  "scattering_intensity": 1.0,
+  "mie_scattering_scale": 0.029999999329447746,
+  "rayleigh_scattering_scale": 0.03310000151395798
+}
+
+Note: keys that were NOT sent (precipitation_deposits, wetness, wind_intensity, fog_density, dust_storm,
+sun_azimuth_angle) come from the ClearNoon baseline that _custom_weather_params() starts from
+(app/session_runner.py:517-579), not from the catalog defaults — that is why fog_density reads 2.0
+(ClearNoon) rather than the custom default 0.

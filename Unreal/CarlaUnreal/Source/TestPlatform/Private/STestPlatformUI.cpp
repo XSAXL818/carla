@@ -135,9 +135,9 @@ namespace
 	 *  (Plugins/Carla/Source/Carla/Weather/WeatherParameters.h:16-47). Panel
 	 *  percent therefore goes to CARLA unchanged -- there is no /100 step.
 	 *
-	 *  The panel renders no custom-weather sliders at all (only the six CARLA
-	 *  presets, see RebuildWeather), so this hint hangs on the card title
-	 *  instead of on a per-slider tooltip. */
+	 *  The panel's own slider block (see MakeWeatherCustomCard) renders one row per
+	 *  schema entry, so this card-title hint stays a summary of the unit mapping
+	 *  rather than the only description of the knobs. */
 	FString WeatherUnitTooltip()
 	{
 		TArray<FString> Lines;
@@ -1089,6 +1089,22 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
 			TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }))
 	];
 
+	// row 6: the 自定义 chips' slider block. It sits in its own full-width row
+	// instead of inside the 天气 card: that card is AutoWidth next to 主车类型, so
+	// nine sliders in it would squeeze the vehicle grid, and the six preset chips
+	// would move. The row collapses to nothing unless 自定义 is the selected
+	// preset, so the six presets keep the layout they always had.
+	Column->AddSlot().AutoHeight().Padding(FMargin(12.f, 0.f, 12.f, 10.f))
+	[
+		Lockable(
+			SAssignNew(WeatherCustomBox, SVerticalBox)
+			.Visibility_Lambda([this]()
+			{
+				return IsCustomWeatherSelected() ? EVisibility::Visible : EVisibility::Collapsed;
+			}),
+			TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }))
+	];
+
 	return Column;
 }
 
@@ -1690,6 +1706,11 @@ void STestPlatformUI::RebuildWeather()
 			Chip(Weather.Name, Id == Config.WeatherId, [this, Id]()
 			{
 				Config.WeatherId = Id;
+				// Back to a named preset: the custom block leaves the selection
+				// with it. Keeping the dialled-in values would let a later
+				// CreateSession -- or the next look at the panel -- show "晴 · 正午"
+				// while a custom block is still what the backend stored.
+				Config.WeatherCustomParams.Reset();
 				if (Api.IsValid() && !SessionId.IsEmpty())
 				{
 					Api->SetWeather(SessionId, Id, nullptr); // live: preview repaints
@@ -1699,6 +1720,274 @@ void STestPlatformUI::RebuildWeather()
 			}, Weather.Desc)
 		];
 	}
+
+	// The 7th chip: a synthetic preset the backend already supports
+	// (POST /sessions/{id}/weather {"preset":"custom","custom":{...}}). It is
+	// appended after the six presets, which stay in place and unchanged.
+	const FString CustomId = CustomWeatherId();
+	WeatherGrid->AddSlot()
+	[
+		Chip(CustomWeatherName(), IsCustomWeatherSelected(), [this]()
+		{
+			Config.WeatherId = CustomWeatherId();
+			// Re-entering custom starts from the schema's ClearNoon defaults when
+			// nothing is stored (the preset switch above cleared them), so the
+			// sliders always match what the backend will apply. Keeping the old
+			// dial-in across a preset round trip was the alternative; dropping it
+			// is the honest one: no preview ever showed those values again.
+			EnsureCustomWeatherDefaults();
+			if (Api.IsValid() && !SessionId.IsEmpty())
+			{
+				Api->SetWeather(SessionId, Config.WeatherId, Config.WeatherCustomParams, nullptr);
+			}
+			RebuildWeather();
+			RebuildSummary();
+		}, LOCTEXT("CustomWeatherChipTip",
+			"自定义天气：9 项参数由后端 /weather 的 custom 段提供，拖动松手后下发").ToString())
+	];
+
+	// The slider block follows the selection: rebuilt here because the schema
+	// arrives asynchronously with the catalog, so it cannot be built once in
+	// Construct.
+	if (WeatherCustomBox.IsValid())
+	{
+		WeatherCustomBox->ClearChildren();
+		WeatherCustomBox->AddSlot().AutoHeight()
+		[
+			MakeWeatherCustomCard()
+		];
+	}
+}
+
+FString STestPlatformUI::CustomWeatherId() const
+{
+	if (Api.IsValid() && !Api->WeatherCustom().Id.IsEmpty())
+	{
+		return Api->WeatherCustom().Id;
+	}
+	// Before /weather answers: the id the backend documents, so a click on the
+	// chip still posts something truthful.
+	return TEXT("custom");
+}
+
+FString STestPlatformUI::CustomWeatherName() const
+{
+	if (Api.IsValid() && !Api->WeatherCustom().Name.IsEmpty())
+	{
+		return Api->WeatherCustom().Name;
+	}
+	return LOCTEXT("CustomWeatherName", "自定义").ToString();
+}
+
+bool STestPlatformUI::IsCustomWeatherSelected() const
+{
+	if (!Api.IsValid())
+	{
+		return false;
+	}
+	return !Config.WeatherId.IsEmpty() && Config.WeatherId == CustomWeatherId();
+}
+
+void STestPlatformUI::EnsureCustomWeatherDefaults()
+{
+	if (!Api.IsValid())
+	{
+		return;
+	}
+	for (const FWeatherParam& Param : Api->WeatherCustom().Params)
+	{
+		if (!Config.WeatherCustomParams.Contains(Param.Key))
+		{
+			Config.WeatherCustomParams.Add(Param.Key, Param.Default);
+		}
+	}
+}
+
+float STestPlatformUI::CustomWeatherValue(const FWeatherParam& Param) const
+{
+	if (const float* Stored = Config.WeatherCustomParams.Find(Param.Key))
+	{
+		return *Stored;
+	}
+	return Param.Default;
+}
+
+void STestPlatformUI::SetCustomWeatherValue(const FWeatherParam& Param, float Value)
+{
+	// A drag step: store and let the readout follow. Nothing is posted here --
+	// every request costs a CARLA RPC round trip, and a slider can emit dozens
+	// per drag (see CommitCustomWeather for the release-time send).
+	Config.WeatherCustomParams.Add(Param.Key, FMath::Clamp(Value, Param.Min, Param.Max));
+}
+
+void STestPlatformUI::CommitCustomWeather()
+{
+	// Only a live session has something to apply the values to. Without one the
+	// values live in Config and travel with the next CreateSession's weather
+	// block, which is exactly what a config screen should do.
+	if (!Api.IsValid() || SessionId.IsEmpty() || !IsCustomWeatherSelected())
+	{
+		return;
+	}
+	EnsureCustomWeatherDefaults();
+	Api->SetWeather(SessionId, Config.WeatherId, Config.WeatherCustomParams, nullptr);
+}
+
+void STestPlatformUI::ResetCustomWeatherParams()
+{
+	if (!Api.IsValid())
+	{
+		return;
+	}
+	// 恢复默认: every knob back to the backend's ClearNoon baseline. The whole
+	// map is replaced rather than patched so a key the schema no longer declares
+	// cannot survive here.
+	Config.WeatherCustomParams.Reset();
+	EnsureCustomWeatherDefaults();
+	RebuildWeather();
+	RebuildSummary();
+	// A discrete click, not a drag: post once, right away, when a session exists.
+	CommitCustomWeather();
+}
+
+TSharedRef<SWidget> STestPlatformUI::MakeWeatherCustomCard()
+{
+	TSharedRef<SVerticalBox> Body = SNew(SVerticalBox);
+
+	const int32 ParamCount = Api.IsValid() ? Api->WeatherCustom().Params.Num() : 0;
+
+	Body->AddSlot().AutoHeight()
+	[
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+		[
+			NumberedTitle(TEXT("4"), LOCTEXT("CustomWeatherTitle", "自定义天气").ToString(),
+				FString::Printf(TEXT("%d 项参数 · 松开鼠标后下发"), ParamCount))
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			SNew(SButton)
+			.ButtonStyle(&BtnGhost())
+			.ContentPadding(FMargin(10.f, 3.f))
+			.ToolTipText(FText::FromString(LOCTEXT("CustomWeatherResetTip",
+				"把 9 项参数恢复到 ClearNoon 基线（后端 catalog 的 default），已进入世界时立即下发").ToString()))
+			.OnClicked_Lambda([this]()
+			{
+				ResetCustomWeatherParams();
+				return FReply::Handled();
+			})
+			[
+				Text(LOCTEXT("CustomWeatherReset", "恢复默认").ToString(), 10, false, ColMuted)
+			]
+		]
+	];
+
+	if (!Api.IsValid() || !Api->HasWeatherCustom())
+	{
+		Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
+		[
+			WrappedText(LOCTEXT("CustomWeatherUnavailable",
+				"后端 /weather 没有返回 custom 参数段：无法显示自定义滑块。").ToString(),
+				RightCardContentWidth * 2.f, 9, false, ColWarn)
+		];
+		return Card(Body);
+	}
+
+	// Three columns of three: nine sliders laid out horizontally keeps the block
+	// ~110 px tall, so it costs the world view far less than a single column of
+	// nine would. FillWidth columns follow the window, unlike fixed widths.
+	const TArray<FWeatherParam>& Params = Api->WeatherCustom().Params;
+	const int32 Columns = 3;
+	TSharedRef<SHorizontalBox> Grid = SNew(SHorizontalBox);
+	for (int32 ColumnIndex = 0; ColumnIndex < Columns; ++ColumnIndex)
+	{
+		TSharedRef<SVerticalBox> ColumnBox = SNew(SVerticalBox);
+		for (int32 Index = ColumnIndex; Index < Params.Num(); Index += Columns)
+		{
+			ColumnBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 5.f))
+			[
+				CustomWeatherParamRow(Params[Index])
+			];
+		}
+		Grid->AddSlot().FillWidth(1.f)
+		.Padding(FMargin(0.f, 0.f, ColumnIndex == Columns - 1 ? 0.f : 12.f, 0.f))
+		[
+			ColumnBox
+		];
+	}
+	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+	[
+		Grid
+	];
+
+	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+	[
+		WrappedText(LOCTEXT("CustomWeatherHint",
+			"拖动时只改数值显示；松手才下发一次。未进入世界时值只记在「本次配置」里，随下次进入世界一起生效。").ToString(),
+			RightCardContentWidth * 2.f, 9, false, ColDim)
+	];
+
+	return Card(Body);
+}
+
+TSharedRef<SWidget> STestPlatformUI::CustomWeatherParamRow(const FWeatherParam& Param)
+{
+	// Value + unit in the schema's own terms: a percentage knob reads "60 %", a
+	// sun angle reads "45 °". FormatParamNumber respects the schema's step, so a
+	// 0.5-step knob shows one decimal instead of pretending to be integral.
+	const FString Label = Param.Label.IsEmpty() ? Param.Key : Param.Label;
+	TSharedRef<STextBlock> ValueText = SNew(STextBlock)
+		.Text(FText::FromString(FormatParamNumber(CustomWeatherValue(Param), Param.Step, Param.Unit)))
+		.Font(F(10, true))
+		.ColorAndOpacity(FSlateColor(ColAccent));
+
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+			[
+				Text(Label, 10, false, ColMuted)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				ValueText
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 1.f, 0.f, 0.f))
+		[
+			SNew(SSlider)
+			.MinValue(Param.Min)
+			.MaxValue(Param.Max)
+			.StepSize(Param.Step)
+			.ToolTipText(FText::FromString(FString::Printf(
+				TEXT("%s（%s）：%s ～ %s，ClearNoon 默认 %s"),
+				*Label, *Param.Key,
+				*FormatParamNumber(Param.Min, Param.Step, Param.Unit),
+				*FormatParamNumber(Param.Max, Param.Step, Param.Unit),
+				*FormatParamNumber(Param.Default, Param.Step, Param.Unit))))
+			.Value_Lambda([this, Param]()
+			{
+				return CustomWeatherValue(Param);
+			})
+			.OnValueChanged_Lambda([this, Param, ValueText](float NewValue)
+			{
+				// Local only: the readout follows the thumb, nothing is posted.
+				SetCustomWeatherValue(Param, NewValue);
+				ValueText->SetText(FText::FromString(
+					FormatParamNumber(CustomWeatherValue(Param), Param.Step, Param.Unit)));
+			})
+			// Release, not every step: one request per drag instead of dozens.
+			// Keyboard/controller commits are covered by the capture-end pair.
+			.OnMouseCaptureEnd_Lambda([this]()
+			{
+				CommitCustomWeather();
+			})
+			.OnControllerCaptureEnd_Lambda([this]()
+			{
+				CommitCustomWeather();
+			})
+		];
 }
 
 void STestPlatformUI::RebuildAgent()
@@ -1915,7 +2204,14 @@ void STestPlatformUI::RebuildSummary()
 			+ SVerticalBox::Slot().AutoHeight()
 			[KV(LOCTEXT("SumRoute", "路线").ToString(), Preset ? PresetLabel(*Preset) : TEXT("—"))]
 			+ SVerticalBox::Slot().AutoHeight()
-			[KV(LOCTEXT("SumWeather", "天气").ToString(), Weather ? Weather->Name : TEXT("—"))]
+			[
+				// 自定义 is a preset of its own: /weather lists no FWeatherInfo for
+				// it, so without this the summary would print "—" (or, worse, a
+				// named preset the user already left).
+				KV(LOCTEXT("SumWeather", "天气").ToString(),
+					IsCustomWeatherSelected() ? CustomWeatherName()
+						: (Weather ? Weather->Name : TEXT("—")))
+			]
 			+ SVerticalBox::Slot().AutoHeight()
 			[KV(LOCTEXT("SumAgent", "算法").ToString(), Config.AlgoId)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
@@ -2848,7 +3144,9 @@ void STestPlatformUI::UpdateChrome()
 			? Api->Weather().FindByPredicate(
 				[this](const FWeatherInfo& Info) { return Info.Id == Config.WeatherId; })
 			: nullptr;
-		WeatherChipText->SetText(FText::FromString(Found ? Found->Name : TEXT("天气")));
+		WeatherChipText->SetText(FText::FromString(IsCustomWeatherSelected()
+			? CustomWeatherName()
+			: (Found ? Found->Name : TEXT("天气"))));
 	}
 	if (CaptionText.IsValid())
 	{

@@ -72,6 +72,37 @@ namespace
 		Out.ReplaceInline(TEXT("\""), TEXT("\\\""));
 		return FString::Printf(TEXT("\"%s\""), *Out);
 	}
+
+	/** An object field, or null when it is absent / not an object. */
+	TSharedPtr<FJsonObject> ObjectField(const TSharedPtr<FJsonObject>& Obj, const TCHAR* Key)
+	{
+		const TSharedPtr<FJsonObject>* Found = nullptr;
+		if (Obj.IsValid() && Obj->TryGetObjectField(Key, Found) && Found && Found->IsValid())
+		{
+			return *Found;
+		}
+		return nullptr;
+	}
+
+	/**
+	 * The custom weather block's body: `{"cloudiness":60,...}`, straight from the
+	 * panel's knob map. Used by both the session config and the live
+	 * /sessions/{id}/weather call, so the two can never disagree about the
+	 * payload shape.
+	 */
+	FString CustomWeatherJson(const TMap<FString, float>& Custom)
+	{
+		FString Out = TEXT("{");
+		bool bFirst = true;
+		for (const TPair<FString, float>& Pair : Custom)
+		{
+			Out += FString::Printf(TEXT("%s%s:%s"), bFirst ? TEXT("") : TEXT(","),
+				*JsonString(Pair.Key), *JsonNumber(Pair.Value));
+			bFirst = false;
+		}
+		Out += TEXT("}");
+		return Out;
+	}
 }
 
 // ---------------------------------------------------------------------- //
@@ -372,6 +403,60 @@ void FTestPlatformApi::LoadCatalog()
 				Info.Name = StringField(Obj, TEXT("name"));
 				Info.Desc = StringField(Obj, TEXT("desc"));
 				This->WeatherCache.Add(Info);
+			}
+		}
+
+		// The synthetic "custom" preset and its knob schema. Everything the
+		// slider panel shows (labels, units, ranges, ClearNoon defaults) comes
+		// from here, so the numbers exist in exactly one place: the backend
+		// catalogue. A knob the schema gives no range cannot be dragged, so it is
+		// not offered -- it then simply stays at the backend's ClearNoon baseline.
+		This->WeatherCustomCache = FWeatherCustomInfo();
+		if (const TSharedPtr<FJsonObject> CustomObj = ObjectField(Root, TEXT("custom")))
+		{
+			This->WeatherCustomCache.Id = StringField(CustomObj, TEXT("id"));
+			This->WeatherCustomCache.Name = StringField(CustomObj, TEXT("name"));
+			if (This->WeatherCustomCache.Id.IsEmpty())
+			{
+				This->WeatherCustomCache.Id = TEXT("custom");
+			}
+			if (This->WeatherCustomCache.Name.IsEmpty())
+			{
+				This->WeatherCustomCache.Name = TEXT("自定义");
+			}
+			if (const TArray<TSharedPtr<FJsonValue>>* Params = ArrayField(CustomObj, TEXT("params")))
+			{
+				for (const TSharedPtr<FJsonValue>& Entry : *Params)
+				{
+					const TSharedPtr<FJsonObject> Obj = AsObject(Entry);
+					if (!Obj.IsValid())
+					{
+						continue;
+					}
+					FWeatherParam Param;
+					Param.Key = StringField(Obj, TEXT("key"));
+					if (Param.Key.IsEmpty())
+					{
+						continue;
+					}
+					Param.Label = StringField(Obj, TEXT("label"));
+					Param.Unit = StringField(Obj, TEXT("unit"));
+					Param.Min = static_cast<float>(NumberField(Obj, TEXT("min"), 0.0));
+					Param.Max = static_cast<float>(NumberField(Obj, TEXT("max"), 100.0));
+					Param.Step = static_cast<float>(NumberField(Obj, TEXT("step"), 1.0));
+					if (Param.Step <= 0.f)
+					{
+						Param.Step = 1.f;
+					}
+					Param.Default = static_cast<float>(NumberField(Obj, TEXT("default"), Param.Min));
+					Param.bHasRange = HasField(Obj, TEXT("min")) && HasField(Obj, TEXT("max"))
+						&& Param.Max > Param.Min;
+					if (!Param.bHasRange)
+					{
+						continue;
+					}
+					This->WeatherCustomCache.Params.Add(Param);
+				}
 			}
 		}
 	});
@@ -837,11 +922,23 @@ FString FTestPlatformApi::BuildConfigJson(const FPlatformSelection& Selection) c
 	const FString Traffic = Selection.TrafficId.IsEmpty()
 		? TEXT("light") : Selection.TrafficId;
 
+	// The custom block travels with the weather preset and nowhere else: after a
+	// switch back to a named preset the selection's knob map is empty (see
+	// FPlatformSelection::WeatherCustomParams), so this can only carry the values
+	// the user is actually looking at.
+	FString WeatherJson = FString::Printf(TEXT("{\"preset\":%s"), *JsonString(Weather));
+	if (Selection.WeatherCustomParams.Num() > 0)
+	{
+		WeatherJson += FString::Printf(TEXT(",\"custom\":%s"),
+			*CustomWeatherJson(Selection.WeatherCustomParams));
+	}
+	WeatherJson += TEXT("}");
+
 	return FString::Printf(
 		TEXT("{\"schema_version\":1,\"map\":%s,")
 		TEXT("\"ego\":{\"blueprint\":%s,\"spawn\":{\"mode\":\"route_start\"}},")
 		TEXT("\"route\":%s,")
-		TEXT("\"weather\":{\"preset\":%s},")
+		TEXT("\"weather\":%s,")
 		TEXT("\"traffic\":{\"preset\":%s,\"autopilot\":true,\"seed\":20261126},")
 		TEXT("\"algorithm\":%s,")
 		TEXT("\"run\":{\"sync_mode\":true,\"fixed_delta_seconds\":0.05,\"record\":true,")
@@ -850,7 +947,7 @@ FString FTestPlatformApi::BuildConfigJson(const FPlatformSelection& Selection) c
 		*JsonString(Selection.MapId),
 		*JsonString(Ego),
 		*RouteJson,
-		*JsonString(Weather),
+		*WeatherJson,
 		*JsonString(Traffic),
 		*BuildAlgorithmJson(Selection));
 }
@@ -1026,7 +1123,20 @@ void FTestPlatformApi::FetchBytes(const FString& Path,
 void FTestPlatformApi::SetWeather(const FString& SessionId, const FString& Preset,
 	FSimpleCallback Done)
 {
-	const FString Body = FString::Printf(TEXT("{\"preset\":\"%s\"}"), *Preset);
+	// No custom block: the backend keeps whatever custom block it already
+	// stored and simply applies the named preset on top of it.
+	SetWeather(SessionId, Preset, TMap<FString, float>(), Done);
+}
+
+void FTestPlatformApi::SetWeather(const FString& SessionId, const FString& Preset,
+	const TMap<FString, float>& Custom, FSimpleCallback Done)
+{
+	FString Body = FString::Printf(TEXT("{\"preset\":%s"), *JsonString(Preset));
+	if (Custom.Num() > 0)
+	{
+		Body += FString::Printf(TEXT(",\"custom\":%s"), *CustomWeatherJson(Custom));
+	}
+	Body += TEXT("}");
 	PostJson(FString::Printf(TEXT("/sessions/%s/weather"), *SessionId), Body,
 		[Done](bool bOk, const TSharedPtr<FJsonObject>&, const FString& Error)
 		{
