@@ -132,3 +132,23 @@
   也别让新起的子 agent 从零发明注入脚本——把 `%TEMP%\panel-polish\tools\` 直接交给它。
 - 证据：`%TEMP%\panel-polish\acceptance\final-20261201-0511Z.md`（BLOCKED 版）与其 PASS 版
   `final-20261201-0533Z.md`（同一批检查，换工具后逐条通过，含 `z-tooltip.png`）。
+
+- 日期：2026-12-01
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`
+- 现象：改了 `Source/TestPlatform` 的 C++、build 报 `Result: Succeeded`，进游戏却完全没有变化；
+  另有一次在 `TickRefresh` 里新加的一行 `FString` 代码直接把编辑器打死
+  （`Assertion failed: SubStrLen >= 0 … String.cpp.inl:466`，`Invalid SubStrLen: -1`）。
+- 根因一：`Build.bat CarlaUnreal **Win64** Development -game` 产出的是 `Binaries\Win64\CarlaUnreal.exe`
+  （Game 目标），而 `run-editor-lowquality.ps1` 起的是 `UnrealEditor.exe`，加载的是 **Editor 目标**的
+  `Binaries\Win64\UnrealEditor-TestPlatform.dll` / `Plugins\Carla\Binaries\Win64\UnrealEditor-Carla.dll`。
+  build 成功 ≠ DLL 更新；要看 DLL 的 `LastWriteTime`。
+- 根因二：`FString::Find(TEXT("://"), OutIndex)` 这种「TCHAR* + int32&」混参写法会解析到别的重载并在
+  运行时断言；用**单参** `Find(const TCHAR*)` 返回索引、再用 `Left/Mid` 切，最稳。
+- 做法：改编辑器模块就 build `CarlaUnrealEditor`（同为 `Development`，`-project=…uproject -buildscw`，
+  增量 ~15 s）；`-project=$proj` 在 PowerShell 里不会展开，必须写成
+  `'-project=C:/…/CarlaUnreal.uproject'` 这种已展开的整串。
+- 别再试：链接报 `LNK1104 … UnrealEditor-TestPlatform.dll` / UBA `ERROR opening file … for write`
+  时不要怀疑沙箱——是崩溃后残留的 `CrashReportClientEditor.exe` 还开着这个 DLL，先 `Stop-Process`。
+- 证据：`Unreal/CarlaUnreal/acceptance/panel-stop-and-outage/build-editor-20261201-*.log`
+  （`CarlaUnrealEditor` → `[3/4] Link UnrealEditor-TestPlatform.dll`、`Result: Succeeded` 15.65 s）、
+  `s2-editor.log`（`IsLoopbackUrl` 崩溃的完整 callstack）。

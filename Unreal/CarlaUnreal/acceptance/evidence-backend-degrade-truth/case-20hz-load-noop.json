@@ -1,0 +1,62 @@
+{
+  "hz": 20.0,
+  "delta_requested": 0.05,
+  "load": 71,
+  "degraded": true,
+  "before": "{\"state\":\"running\",\"tick\":47,\"sim_time\":1.6,\"sync_mode\":true,\"fixed_delta\":0.05,\"tick_hz\":20.0,\"preview_degraded\":false,\"run_degraded\":false,\"sync_lost\":false}",
+  "after": "{\"state\":\"running\",\"tick\":76,\"sim_time\":3.05,\"sync_mode\":true,\"fixed_delta\":0.05,\"tick_hz\":20.0,\"preview_degraded\":false,\"run_degraded\":true,\"sync_lost\":false}",
+  "world_before": "{\"synchronous_mode\": false, \"fixed_delta_seconds\": null, \"max_substeps\": 5, \"max_substep_delta_time\": 0.0105, \"no_rendering_mode\": false}",
+  "events": [
+    {
+      "t": 0.0,
+      "kind": "map_ready",
+      "detail": "地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 24/24 可解析，拓扑 200"
+    },
+    {
+      "t": 0.0,
+      "kind": "route_plan",
+      "detail": "路线计划：23 段（沿车道 12，跨路 11，失败 0），263 点，541.8 m，预设航点 24 个"
+    },
+    {
+      "t": 0.0,
+      "kind": "traffic_spawn",
+      "detail": "背景车：请求 20，生成 20，候选点 155，蓝图 18，间距跳过 36，失败 0"
+    },
+    {
+      "t": 0.03,
+      "kind": "ego_spawn",
+      "detail": "主车出生：road 5 lane -1 （plan_start）yaw -161.7（计划首段 -161.7，偏差 +0.0°），距计划起点 0.04 m"
+    },
+    {
+      "t": 1.5000000000000013,
+      "kind": "traffic_manager",
+      "detail": "交通管理器：20 辆车已交给 TM 自动驾驶，TM 同步模式开启"
+    },
+    {
+      "t": 1.5000000000000013,
+      "kind": "agent_params",
+      "detail": "算法参数：1/1 项已应用 —— target_speed_kmh=50 → BehaviorAgent.set_target_speed()、LocalPlanner._target_speed"
+    },
+    {
+      "t": 1.5000000000000013,
+      "kind": "agent_params_readback",
+      "detail": {
+        "target_speed_kmh": [
+          "BehaviorAgent._target_speed=50",
+          "LocalPlanner._target_speed=50"
+        ]
+      }
+    },
+    {
+      "t": 1.5000000000000013,
+      "kind": "agent_plan",
+      "detail": "路线计划已装载：263 个航点，541.8 m，终点 road 5 lane 1"
+    },
+    {
+      "t": 2.8499999999999988,
+      "kind": "run_fallback",
+      "detail": "运行 tick 连续 5 次超出预算，已是 20.0 Hz，不再降频"
+    }
+  ],
+  "summary_path": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261201-215352-e502c5"
+}

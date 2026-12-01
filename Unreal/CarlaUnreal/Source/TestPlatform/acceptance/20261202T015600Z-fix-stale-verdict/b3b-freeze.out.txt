@@ -1,0 +1,10 @@
+t=0.000 s NtSuspendProcess(pid 8616) -> 0
+t=12.017 s NtResumeProcess -> 0 (frozen 12.0 s)
+t=13.23 (after resume 1.21 s) shot 01 t_start=0.03 t_end=0.12 1600x900 (port 8765 listening=True)
+t=15.12 (after resume 3.10 s) shot 01 t_start=0.02 t_end=0.12 1600x900 (port 8765 listening=True)
+t=17.00 (after resume 4.98 s) shot 01 t_start=0.02 t_end=0.12 1600x900 (port 8765 listening=True)
+t=18.86 (after resume 6.85 s) shot 01 t_start=0.01 t_end=0.10 1600x900 (port 8765 listening=True)
+--- log lines since the suspend (tick liveness / freeze / gone) ---
+[2026.12.01-18.24.21:234][267]LogTestPlatformUI: tick liveness: 12.9 s game-thread gap ended (state none, no session was running); asking the backend whether it was up across the gap before keeping a trace
+[2026.12.01-18.24.30:582][274]LogTestPlatformUI: Warning: tick liveness: game thread did not run for 12.9 s (state none, no session was running); the backend answered right after the gap, so this was a local freeze -- keeping a 'tick 中断' trace in the top bar
+[2026.12.01-18.24.30:593][274]LogTestPlatformUI: Warning: tick liveness: top bar now shows a retained interruption of 12.9 s, observed 2026-12-02 02:24:30

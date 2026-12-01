@@ -127,11 +127,19 @@ class WatchdogTest(unittest.TestCase):
         carla_bridge._watch_state["last_probe_at"] = 0.0
 
     def test_tick_with_a_closed_port_never_probes(self):
+        probe = mock.Mock(side_effect=AssertionError("probed"))
+        # The tick must not probe at all...
         with mock.patch.object(carla_bridge, "port_open", lambda *a, **k: False), \
-             mock.patch.object(carla_bridge, "_probe",
-                               mock.Mock(side_effect=AssertionError("probed"))):
+             mock.patch.object(carla_bridge, "_probe", probe):
             carla_bridge._watch_tick()
-        self.assertEqual(carla_bridge.status()["connected"], False)
+            self.assertEqual(probe.call_count, 0, "the tick probed a closed port")
+        # ...and the answer must not depend on whether a real CARLA happens to be
+        # running on this machine. Keep the port closed while asking, so the real
+        # _probe() (not a mock) takes its "not running" branch and returns before
+        # opening a socket; otherwise this test fails on every dev box that has
+        # CARLA up, which reads as a product regression.
+        with mock.patch.object(carla_bridge, "port_open", lambda *a, **k: False):
+            self.assertEqual(carla_bridge.status(force=True)["connected"], False)
 
     def test_simulator_appearing_later_turns_connected_on(self):
         # CARLA starts after the backend: the port opens, the handshake works.

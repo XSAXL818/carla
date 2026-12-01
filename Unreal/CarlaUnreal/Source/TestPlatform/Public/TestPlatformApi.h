@@ -337,6 +337,39 @@ public:
 	bool IsBackendResponding() const { return bBackendResponding; }
 	/** False until a /health request has completed, so "not running" is not claimed before the first probe. */
 	bool HasBackendAnswer() const { return bBackendAnswerKnown; }
+
+	/**
+	 * Whether anything is listening on the backend's TCP port, read from the OS
+	 * socket table: no request, no socket of our own, and no dependence on the
+	 * game thread being responsive while the read happens.
+	 *
+	 * This is the one fact that separates "the backend process is gone" from
+	 * "the backend is slow". A request that has not been answered yet says
+	 * nothing either way -- a slow /health and a dead one look identical in
+	 * flight -- but a port nobody listens on cannot be answered by anybody, now
+	 * or in 12 s. The panel uses it to conclude an outage on the tick it is
+	 * seen instead of after the HTTP timeout, and to label the gate
+	 * 「后端进程已退出」 instead of the generic 「等待后端应答」.
+	 */
+	enum class EBackendPortState : uint8
+	{
+		/** not probed yet, or this platform cannot tell: only the answer decides */
+		Unknown,
+		/** something is bound to the port: the process is there, it may just be slow */
+		Listening,
+		/** nothing is bound: no process can answer on that port */
+		Closed
+	};
+	/** Re-read the socket table. Rate limited to twice a second; no network I/O. */
+	void RefreshBackendPortState();
+	EBackendPortState BackendPortState() const { return BackendPortStateValue; }
+	/** True only when the OS positively said "nobody listens on that port". */
+	bool IsBackendPortClosed() const
+	{
+		return BackendPortStateValue == EBackendPortState::Closed;
+	}
+	/** The port of RootUrl(); 0 until it has been parsed. */
+	int32 BackendPort() const { return BackendPortValue; }
 	/** True while the five catalog requests of a LoadCatalog() call are still outstanding. */
 	bool IsCatalogLoadInFlight() const { return PendingCatalogRequests > 0; }
 
@@ -470,6 +503,14 @@ private:
 	uint64 TickTraceRevisionCounter = 0;
 	/** bumped by every completed GET /health; see BackendAnswerSerial() */
 	uint64 BackendAnswerSerialValue = 0;
+	/**
+	 * Result of the OS socket-table read (see RefreshBackendPortState) and the
+	 * clock of the read that produced it. Unknown on platforms that cannot tell,
+	 * which leaves the /health answer as the only evidence there.
+	 */
+	EBackendPortState BackendPortStateValue = EBackendPortState::Unknown;
+	double LastPortProbeAt = 0.0;
+	int32 BackendPortValue = 0;
 	/**
 	 * Bumped by InvalidateCarlaState(). A /health answer captures it when the
 	 * request is issued and is dropped on arrival if it no longer matches, so a

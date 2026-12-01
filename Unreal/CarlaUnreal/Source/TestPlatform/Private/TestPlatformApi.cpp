@@ -9,6 +9,20 @@
 #include "Serialization/JsonSerializer.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "HAL/PlatformTime.h"
+
+#if PLATFORM_WINDOWS
+// GetExtendedTcpTable: is anything still listening on the backend's port? (see
+// RefreshBackendPortState). Same idiom as CarlaEngine.cpp -- IPHlpApi under the
+// platform type guards plus an explicit #pragma, so Build.cs stays untouched.
+THIRD_PARTY_INCLUDES_START
+#include "Windows/WindowsHWrapper.h"
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <IPHlpApi.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+THIRD_PARTY_INCLUDES_END
+#pragma comment(lib, "iphlpapi.lib")
+#endif // PLATFORM_WINDOWS
 
 namespace
 {
@@ -51,6 +65,164 @@ namespace
 	bool HasField(const TSharedPtr<FJsonObject>& Obj, const TCHAR* Key)
 	{
 		return Obj.IsValid() && Obj->HasField(Key);
+	}
+
+	/**
+	 * One row of the IPv6 table, laid out exactly like the SDK's
+	 * MIB_TCP6ROW_OWNER_PID. Declared here because this file does not include
+	 * winsock, and only dwLocalPort of it is read.
+	 */
+	struct FCarlaTcp6RowOwnerPid
+	{
+		UCHAR ucLocalAddr[16];
+		DWORD dwLocalScopeId;
+		DWORD dwLocalPort;
+		UCHAR ucRemoteAddr[16];
+		DWORD dwRemoteScopeId;
+		DWORD dwRemotePort;
+		DWORD dwState;
+		DWORD dwOwningPid;
+	};
+
+	struct FCarlaTcp6TableOwnerPid
+	{
+		DWORD dwNumEntries;
+		FCarlaTcp6RowOwnerPid table[1];
+	};
+
+	/**
+	 * Whether any socket is *bound* to @a Port (a listener), read from the OS.
+	 * Deliberately not a connect(): a listen socket answers this question
+	 * without touching the backend, without waiting for a handshake and without
+	 * leaving a connection behind, and it stays correct while the process is too
+	 * busy to accept. @a bKnown is false where the query is unavailable, which
+	 * leaves the /health answer as the only evidence there.
+	 */
+	bool IsPortListening(uint16 Port, bool& bKnown)
+	{
+		bKnown = false;
+
+#if PLATFORM_WINDOWS
+		// dwLocalPort carries the port in network byte order, in both tables.
+		const auto NetworkPort = [](ULONG LocalPort) -> uint16
+		{
+			return static_cast<uint16>(((LocalPort & 0x00FFu) << 8u) | ((LocalPort & 0xFF00u) >> 8u));
+		};
+		// IPv4 and IPv6 are two tables (ulAf 2 and 23) with differently shaped
+		// rows. Only the fields this needs are declared here, so the file does not
+		// have to pull winsock in for AF_INET / MIB_TCP6TABLE_OWNER_PID.
+		const auto FillTable = [](ULONG Family, TArray<uint8>& Rows) -> bool
+		{
+			DWORD Size = 0u;
+			if (::GetExtendedTcpTable(nullptr, &Size, 0, Family, TCP_TABLE_OWNER_PID_LISTENER, 0)
+				!= ERROR_INSUFFICIENT_BUFFER || Size == 0u)
+			{
+				return false;
+			}
+			Rows.SetNumUninitialized(static_cast<int32>(Size));
+			return ::GetExtendedTcpTable(Rows.GetData(), &Size, 0, Family,
+				TCP_TABLE_OWNER_PID_LISTENER, 0) == NO_ERROR;
+		};
+		TArray<uint8> V4Rows;
+		TArray<uint8> V6Rows;
+		bool bQueried = false;
+		if (FillTable(2u /* AF_INET */, V4Rows))
+		{
+			bQueried = true;
+			const auto *Table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID *>(V4Rows.GetData());
+			for (DWORD Index = 0u; Index < Table->dwNumEntries; ++Index)
+			{
+				if (NetworkPort(Table->table[Index].dwLocalPort) == Port)
+				{
+					// A match is an answer too: the early return must not skip
+					// bKnown, or a listener would read back as Unknown and the
+					// panel would lose exactly the fact it probed for.
+					bKnown = true;
+					return true;
+				}
+			}
+		}
+		if (FillTable(23u /* AF_INET6 */, V6Rows))
+		{
+			bQueried = true;
+			// A backend bound to ::1 does not appear in the IPv4 table.
+			const auto *Table = reinterpret_cast<const FCarlaTcp6TableOwnerPid *>(V6Rows.GetData());
+			for (DWORD Index = 0u; Index < Table->dwNumEntries; ++Index)
+			{
+				if (NetworkPort(Table->table[Index].dwLocalPort) == Port)
+				{
+					bKnown = true;
+					return true;
+				}
+			}
+		}
+		// An empty table is an answer ("nothing is bound"), not a failure: only a
+		// failed query leaves the question open.
+		bKnown = bQueried;
+		return false;
+#else
+		(void) Port;
+		return false;
+#endif // PLATFORM_WINDOWS
+	}
+
+	/** The port of an http://host:port base URL, or 0 when there is none. */
+	int32 PortOfUrl(const FString& Url)
+	{
+		int32 Colon = INDEX_NONE;
+		if (!Url.FindLastChar(TEXT(':'), Colon))
+		{
+			return 0;
+		}
+		const FString Digits = Url.Mid(Colon + 1);
+		if (Digits.IsEmpty() || !Digits.IsNumeric())
+		{
+			return 0;
+		}
+		const int32 Port = FCString::Atoi(*Digits);
+		return (Port > 0 && Port <= 65535) ? Port : 0;
+	}
+
+	/**
+	 * Whether a base URL points at this machine. Only then does the local socket
+	 * table say anything about the backend: a backend on another host has no
+	 * listener here, so probing the same port locally would report a perfectly
+	 * healthy remote backend as gone. Unknown is the honest answer there, and it
+	 * leaves the /health answer as the only evidence, exactly as before.
+	 */
+	bool IsLoopbackUrl(const FString& Url)
+	{
+		// Single-argument Find(): the bool-and-index overloads of FString::Find
+		// resolve differently for a TCHAR* subject and trip an assertion inside
+		// FString::Find, so this stays with the plain index form.
+		const int32 SchemeEnd = Url.Find(TEXT("://"));
+		if (SchemeEnd == INDEX_NONE)
+		{
+			return false;
+		}
+		const FString Rest = Url.Mid(SchemeEnd + 3);
+		const int32 PathStart = Rest.Find(TEXT("/"));
+		const FString Authority = (PathStart == INDEX_NONE) ? Rest : Rest.Left(PathStart);
+
+		FString Host = Authority;
+		int32 PortColon = INDEX_NONE;
+		if (Authority.FindLastChar(TEXT(':'), PortColon))
+		{
+			// A bracketed IPv6 literal keeps its own colons inside the brackets;
+			// only a colon after the closing bracket is the port separator.
+			const int32 Bracket = Authority.Find(TEXT("]"));
+			if (Bracket == INDEX_NONE || PortColon > Bracket)
+			{
+				Host = Authority.Left(PortColon);
+			}
+		}
+		Host.TrimStartAndEndInline();
+		Host.RemoveFromStart(TEXT("["));
+		Host.RemoveFromEnd(TEXT("]"));
+
+		return Host.Equals(TEXT("localhost"), ESearchCase::IgnoreCase)
+			|| Host.Equals(TEXT("::1"), ESearchCase::IgnoreCase)
+			|| Host.StartsWith(TEXT("127."));
 	}
 
 	/** One number as JSON, without the trailing zeros Printf's %f would add. */
@@ -738,6 +910,36 @@ void FTestPlatformApi::LoadHealth(bool bForce)
 			}
 		}
 	});
+}
+
+void FTestPlatformApi::RefreshBackendPortState()
+{
+	// Twice a second is plenty: the panel repaints at most once a frame, and the
+	// socket table is a full system enumeration (a few hundred KB) -- cheap, but
+	// not something to do on every tick.
+	const double Now = FPlatformTime::Seconds();
+	if (BackendPortValue != 0 && (Now - LastPortProbeAt) < 0.5)
+	{
+		return;
+	}
+	LastPortProbeAt = Now;
+	if (BackendPortValue == 0)
+	{
+		// RootUrl() is fixed for the life of the process (a command-line
+		// override), so the port is parsed once. A backend that is not on this
+		// machine gets port 0: there is no local listener to ask about.
+		BackendPortValue = IsLoopbackUrl(RootUrl()) ? PortOfUrl(RootUrl()) : 0;
+	}
+	if (BackendPortValue <= 0 || BackendPortValue > 65535)
+	{
+		BackendPortStateValue = EBackendPortState::Unknown;
+		return;
+	}
+	bool bKnown = false;
+	const bool bListening = IsPortListening(static_cast<uint16>(BackendPortValue), bKnown);
+	BackendPortStateValue = !bKnown
+		? EBackendPortState::Unknown
+		: (bListening ? EBackendPortState::Listening : EBackendPortState::Closed);
 }
 
 void FTestPlatformApi::RecordTickInterruption(double Seconds)

@@ -1,0 +1,2 @@
+editor pid 31672; waiting for 'test platform UI added' in C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\acceptance\20261202T005300Z-slow-verdict-2\s1-editor.log
+panel is up (editor pid 31672) after 57.7 s

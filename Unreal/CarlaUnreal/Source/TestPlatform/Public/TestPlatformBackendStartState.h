@@ -22,13 +22,20 @@
  *
  *    waiting, process not up yet   -> "正在启动后端进程…"
  *    waiting, process up           -> "正在加载地图与车辆清单…"
- *    failed, process not up        -> "后端进程没有起来"
+ *    failed, nothing answering     -> "后端进程已退出" when the port is closed, or
+ *                                     "后端在，但…没有应答" when it is still listening
+ *                                     (a timeout is not an exit; the port decides)
  *    failed, process up            -> "起来了，但配置没拉到"
  *
  *  Waiting and failing are separate facts (``bPending`` / ``bFailed``), and a
  *  failure is re-derived from reachability every tick, because a process that
  *  comes up after the deadline turns the first failure into the second one --
  *  and that change of reason is exactly what tells the user what to do next.
+ *
+ *  A third fact rides along: ``bProcessGone``. "Waiting for an answer" and "the
+ *  process is not there any more" used to be the same screen, so an outage read
+ *  as a slow start for as long as the wait lasted. The port says which it is
+ *  (``bPortClosed``), and the panel words it, without shortening the deadline.
  */
 namespace TestPlatformBackendStart
 {
@@ -49,8 +56,13 @@ namespace TestPlatformBackendStart
 	enum class EFailure
 	{
 		None,
-		/** nothing answers on /health: the process itself is not up */
-		ProcessNotUp,
+		/**
+		 * Nothing answers on /health within the deadline. Deliberately not called
+		 * "process not up": a reached deadline says an *answer* is missing, and
+		 * the process may be gone or merely silent -- the two readings are told
+		 * apart by bPortClosed and the wording, not by this enum.
+		 */
+		NoAnswer,
 		/** /health answers but the catalog never loaded: the configuration is missing */
 		CatalogNotLoaded,
 	};
@@ -72,6 +84,17 @@ namespace TestPlatformBackendStart
 		double ElapsedSeconds = 0.0;
 		/** how long to wait before calling it a failure */
 		double TimeoutSeconds = 45.0;
+		/**
+		 * Nothing is listening on the backend's port any more (the OS socket
+		 * table says so -- see FTestPlatformApi::RefreshBackendPortState).
+		 *
+		 * A port with no listener cannot be answered by anybody, which is a
+		 * different fact from "the answer has not arrived yet": the first is a
+		 * dead process, the second is a slow one. The gate names the difference
+		 * instead of printing 「等待后端应答」 for both. It does *not* shorten the
+		 * deadline: a process that is gone may still be restarted inside it.
+		 */
+		bool bPortClosed = false;
 	};
 
 	/** What the panel should do with the gate this tick. */
@@ -87,6 +110,12 @@ namespace TestPlatformBackendStart
 		bool bRaiseFailure = false;
 		/** take the failure down: the gate is released */
 		bool bClearFailure = false;
+		/**
+		 * The backend process is gone: nothing listens on its port and nothing
+		 * answers. Only meaningful while the gate is up; the panel turns it into
+		 * 「后端进程已退出」 (see GateProgress/GateTitle).
+		 */
+		bool bProcessGone = false;
 	};
 
 	/** A short name for logs. */
@@ -107,7 +136,7 @@ namespace TestPlatformBackendStart
 	{
 		switch (Failure)
 		{
-		case EFailure::ProcessNotUp: return "process-not-up";
+		case EFailure::NoAnswer: return "no-answer";
 		case EFailure::CatalogNotLoaded: return "catalog-not-loaded";
 		case EFailure::None: break;
 		}
@@ -117,7 +146,7 @@ namespace TestPlatformBackendStart
 	/** Which failure the current facts add up to. */
 	inline EFailure ClassifyFailure(const FGateInput& In)
 	{
-		return In.bReachable ? EFailure::CatalogNotLoaded : EFailure::ProcessNotUp;
+		return In.bReachable ? EFailure::CatalogNotLoaded : EFailure::NoAnswer;
 	}
 
 	/**
@@ -145,11 +174,12 @@ namespace TestPlatformBackendStart
 		Out.bGateVisible = true;
 		Out.bPending = In.bPending;
 		Out.bFailed = In.bFailed;
+		Out.bProcessGone = In.bPortClosed && !In.bReachable;
 
 		// 2. A failure that is already showing stays up while the backend is
 		//    unusable, but its *reason* is re-derived every tick: a process that
-		//    comes up after the deadline has to turn "没起来" into "配置没拉到"
-		//    without anyone pressing a button.
+		//    comes up after the deadline has to turn "后端没有就绪" into
+		//    "配置没拉到" without anyone pressing a button.
 		if (In.bFailed)
 		{
 			Out.Failure = ClassifyFailure(In);

@@ -1,0 +1,42 @@
+t=0.000 listener on 8765 present: True
+t=0.014 taskkill /T /F /PID 23900
+SUCCESS: The process with PID 2496 (child process of PID 23900) has been terminated.
+SUCCESS: The process with PID 23900 (child process of PID 30788) has been terminated.
+shot 01 t_start=0.26 t_end=0.32 1600x900 (port 8765 listening=False)
+shot 02 t_start=0.48 t_end=0.52 1600x900 (port 8765 listening=False)
+shot 03 t_start=0.68 t_end=0.72 1600x900 (port 8765 listening=False)
+shot 04 t_start=0.88 t_end=0.92 1600x900 (port 8765 listening=False)
+shot 05 t_start=1.08 t_end=1.14 1600x900 (port 8765 listening=False)
+shot 06 t_start=1.30 t_end=1.34 1600x900 (port 8765 listening=False)
+shot 07 t_start=1.50 t_end=1.55 1600x900 (port 8765 listening=False)
+shot 08 t_start=1.71 t_end=1.75 1600x900 (port 8765 listening=False)
+shot 09 t_start=1.91 t_end=1.95 1600x900 (port 8765 listening=False)
+shot 10 t_start=2.11 t_end=2.15 1600x900 (port 8765 listening=False)
+shot 11 t_start=2.31 t_end=2.37 1600x900 (port 8765 listening=False)
+shot 12 t_start=2.53 t_end=2.57 1600x900 (port 8765 listening=False)
+shot 13 t_start=2.75 t_end=2.80 1600x900 (port 8765 listening=False)
+shot 14 t_start=2.96 t_end=3.01 1600x900 (port 8765 listening=False)
+shot 15 t_start=3.17 t_end=3.22 1600x900 (port 8765 listening=False)
+shot 16 t_start=3.38 t_end=3.43 1600x900 (port 8765 listening=False)
+shot 17 t_start=3.59 t_end=3.65 1600x900 (port 8765 listening=False)
+shot 18 t_start=3.81 t_end=3.86 1600x900 (port 8765 listening=False)
+shot 19 t_start=4.02 t_end=4.07 1600x900 (port 8765 listening=False)
+shot 20 t_start=4.24 t_end=4.30 1600x900 (port 8765 listening=False)
+shot 21 t_start=4.46 t_end=4.51 1600x900 (port 8765 listening=False)
+shot 22 t_start=4.68 t_end=4.73 1600x900 (port 8765 listening=False)
+shot 23 t_start=4.90 t_end=4.95 1600x900 (port 8765 listening=False)
+shot 24 t_start=5.11 t_end=5.17 1600x900 (port 8765 listening=False)
+shot 25 t_start=5.33 t_end=5.38 1600x900 (port 8765 listening=False)
+shot 26 t_start=5.53 t_end=5.58 1600x900 (port 8765 listening=False)
+shot 27 t_start=5.75 t_end=5.80 1600x900 (port 8765 listening=False)
+shot 28 t_start=5.95 t_end=6.00 1600x900 (port 8765 listening=False)
+shot 29 t_start=6.16 t_end=6.21 1600x900 (port 8765 listening=False)
+shot 30 t_start=6.37 t_end=6.42 1600x900 (port 8765 listening=False)
+--- panel log tail (liveness / gate / nothing listening) ---
+LogTrace: Display: Control listening on port 1985
+LogTestPlatformUI: backend gate: opened 1.1 s after panel construction (health=down catalog=empty auto-start=on); the config page stays hidden until both answer
+LogTestPlatformUI: Warning: backend gate: no-answer after 45.1 s (health=down catalog=empty); staying red until /health answers *and* the catalog loads
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (128.9 s after panel construction)
+LogTestPlatformUI: backend liveness: something is listening on http://127.0.0.1:8765 again
+LogTestPlatform: Warning: session poll failed after 8.7 s of its 40 s budget -- the backend is gone, not slow; timeout back to 20 s so a dead backend is not waited out
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (382.5 s after panel construction)

@@ -1,0 +1,9 @@
+kill 01:04:21.206
+SUCCESS: The process with PID 25404 (child process of PID 24104) has been terminated. | SUCCESS: The process with PID 24104 (child process of PID 25948) has been terminated.
+port 8765 free after 1.29 s
+panel logged the liveness change after 1.35 s
+[1.36s] captured 'CarlaUnreal （64-位 Development PCD3D_SM6） ' 1600x900 PrintWindow=True -> C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\acceptance\20261202T005300Z-slow-verdict-2\s1-kill-slow-chip-1.36s.png
+[2.89s] captured s1-kill-slow-chip-2.89s.png
+[5.41s] captured s1-kill-slow-chip-5.41s.png
+[8.92s] captured s1-kill-slow-chip-8.92s.png
+[14.48s] captured s1-kill-slow-chip-14.48s.png

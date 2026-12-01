@@ -1,0 +1,19 @@
+t=0.000 listener on 8765 present: True
+t=0.013 taskkill /T /F /PID 8492
+SUCCESS: The process with PID 3428 (child process of PID 8492) has been terminated.
+SUCCESS: The process with PID 8492 (child process of PID 28404) has been terminated.
+shot 01 t_start=0.28 t_end=0.34 1600x900 (port 8765 listening=False)
+shot 02 t_start=0.50 t_end=0.56 1600x900 (port 8765 listening=False)
+shot 03 t_start=0.72 t_end=0.76 1600x900 (port 8765 listening=False)
+shot 04 t_start=0.92 t_end=0.97 1600x900 (port 8765 listening=False)
+shot 05 t_start=1.13 t_end=1.19 1600x900 (port 8765 listening=False)
+shot 06 t_start=1.34 t_end=1.38 1600x900 (port 8765 listening=False)
+shot 07 t_start=1.54 t_end=1.59 1600x900 (port 8765 listening=False)
+shot 08 t_start=1.75 t_end=1.79 1600x900 (port 8765 listening=False)
+shot 09 t_start=1.95 t_end=2.00 1600x900 (port 8765 listening=False)
+shot 10 t_start=2.17 t_end=2.21 1600x900 (port 8765 listening=False)
+--- panel log tail (liveness / gate / nothing listening) ---
+LogTrace: Display: Control listening on port 1985
+LogTestPlatformUI: backend gate: opened 1.1 s after panel construction (health=down catalog=empty auto-start=on); the config page stays hidden until both answer
+LogTestPlatformUI: Warning: backend gate: no-answer after 45.1 s (health=down catalog=empty); staying red until /health answers *and* the catalog loads
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (128.9 s after panel construction)

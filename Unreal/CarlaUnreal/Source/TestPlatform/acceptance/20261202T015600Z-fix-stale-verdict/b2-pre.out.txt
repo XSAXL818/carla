@@ -1,0 +1,9 @@
+t=0.000 listener on 8765 present: True
+shot 01 t_start=0.03 t_end=1.97 1600x900 (port 8765 listening=True)
+shot 02 t_start=1.98 t_end=3.99 1600x900 (port 8765 listening=True)
+--- panel log tail (liveness / gate / nothing listening) ---
+LogTrace: Display: Control listening on port 1985
+[2026.12.01-18.17.20:999][  3]LogTestPlatformUI: backend gate: opened 0.4 s after panel construction (health=down catalog=empty auto-start=on); the config page stays hidden until both answer
+[2026.12.01-18.17.22:205][  4]LogTestPlatformUI: backend gate: released after 1.2 s with 9 maps; config page shown
+[2026.12.01-18.18.03:851][ 17]LogTestPlatformUI: tick liveness: 37.4 s game-thread gap lies inside panel and backend map-load windows; not recorded
+[2026.12.01-18.18.15:074][ 19]LogTestPlatformUI: tick liveness: 10.9 s game-thread gap lies inside panel and backend map-load windows; not recorded

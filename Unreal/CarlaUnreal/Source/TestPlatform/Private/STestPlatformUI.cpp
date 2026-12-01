@@ -604,7 +604,7 @@ EVisibility STestPlatformUI::BottomBarVisibility() const
 	// Collapsing the bar, rather than gating each control inside it, is what makes
 	// the separation hold: previously the stop button was kept out of the config
 	// screen with `Session.IsRunning() ? Visible : Collapsed` while the run bar was
-	// already showing the same verb, so a run displayed 「停止并导出」 twice in a
+	// already showing the same verb, so a run displayed the stop verb twice in a
 	// row, and printed 「运行中 · …」 twice in two different formats.
 	if (!bUIVisible)
 	{
@@ -644,13 +644,17 @@ FText STestPlatformUI::ReturnLabel() const
 
 FText STestPlatformUI::StopLabel() const
 {
+	// The one place the verb is spelled. The button does exactly this and nothing
+	// else -- POST /sessions/<id>/stop -- so the word is 停止, not 停止并导出:
+	// there is no export step in the panel to name (the backend writes the run's
+	// files when the session ends, whether the panel is involved or not).
 	if (bStopping)
 	{
 		return LOCTEXT("StoppingLabel", "停止中…");
 	}
 	return bStopArmed
 		? LOCTEXT("ConfirmStop", "确认停止？")
-		: LOCTEXT("StopAndExport", "停止并导出");
+		: LOCTEXT("StopVerb", "停止");
 }
 
 void STestPlatformUI::SetRunExpanded(bool bExpanded)
@@ -662,7 +666,7 @@ void STestPlatformUI::SetRunExpanded(bool bExpanded)
 	if (bExpanded)
 	{
 		SetStatus(LOCTEXT("ConfigLocked",
-			"运行中 · 配置已锁定（返回配置只切换显示，会话仍在运行；停止请用「停止并导出」）").ToString());
+			"运行中 · 配置已锁定（返回配置只切换显示，会话仍在运行；停止请用「停止」）").ToString());
 	}
 	if (bChanged)
 	{
@@ -750,7 +754,7 @@ void STestPlatformUI::OnStopClicked()
 		bStopArmed = true;
 		StopArmedAt = FPlatformTime::Seconds();
 		SetStatus(LOCTEXT("StopArmed",
-			"再点一次「确认停止？」结束本次运行并导出结果（3 秒内有效）").ToString(), true);
+			"再点一次「确认停止？」结束本次运行（3 秒内有效）").ToString(), true);
 		return;
 	}
 	bStopArmed = false;
@@ -803,7 +807,9 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				// 停止并导出: a destructive verb, and it looks like one.
+				// 停止: the run bar's one destructive verb. It ends the session and
+				// nothing else -- the backend writes the run's files on its way out,
+				// so there is no panel-side export step for the label to promise.
 				SNew(SButton)
 				.ButtonStyle(&BtnPrimary())
 				.ContentPadding(FMargin(18.f, 7.f))
@@ -815,7 +821,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 				})
 				[
 					SAssignNew(StopLabelText, STextBlock)
-					.Text(LOCTEXT("StopAndExport", "停止并导出"))
+					.Text(LOCTEXT("StopVerb", "停止"))
 					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColInk))
 				]
 			]
@@ -839,7 +845,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunLockHint()
 			[
 				Text(LOCTEXT("RunLockWhy",
 					"改地图会触发 preview_map 把世界换掉，所以运行期间六项配置只读；"
-					"要改配置请先「停止并导出」。").ToString(), 9, false, ColDim)
+					"要改配置请先「停止」。").ToString(), 9, false, ColDim)
 			]
 		];
 }
@@ -2224,7 +2230,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBottomBar()
 			]
 			// The run bar owns every run-time verb and the run-time status line.
 			//
-			// This slot used to hold a second 「停止并导出」 gated on
+			// This slot used to hold a second stop button gated on
 			// Session.IsRunning(). That gate fixed F3 (it kept the button out of the
 			// config screen, where nothing was running) but it also put a *second*
 			// copy of the destructive verb on screen exactly while the run bar was
@@ -2508,7 +2514,7 @@ void STestPlatformUI::OnPrimaryClicked()
 		// 返回配置 / 收起配置: a *view* verb. The session keeps running and the
 		// camera keeps following it. It used to call StopSessionNow() while the
 		// label said 返回配置 -- text said "go back", the action destroyed the
-		// session. Stopping is 「停止并导出」 on the run bar, and only that.
+		// session. Stopping is 「停止」 on the run bar, and only that.
 		SetRunExpanded(!bRunExpanded);
 		return;
 	}
@@ -2602,8 +2608,12 @@ void STestPlatformUI::StopSessionNow()
 		// so the panel returns whether the stop came from this button or from the
 		// backend ending the run by itself (arrival / max_duration_s).
 		SetSessionRunning(false);
+		// No export verb in the panel: the backend writes the run's files as the
+		// session ends (session_runner._export), and the result page downloads them
+		// from /sessions/<id>/*.csv|json. The status line says where they land, not
+		// that a button exported them.
 		SetStatus(bOk
-			? LOCTEXT("Stopped", "已停止，结果已导出到 runs/<session_id>/").ToString()
+			? LOCTEXT("Stopped", "已停止，结果写在 runs/<session_id>/").ToString()
 			: FString::Printf(TEXT("停止失败：%s"), *Error), !bOk);
 	});
 }
@@ -2828,10 +2838,29 @@ bool STestPlatformUI::IsBackendReady() const
 
 bool STestPlatformUI::IsBackendReachable() const
 {
+	if (!Api.IsValid())
+	{
+		return false;
+	}
+	// Nothing listening on the port outranks every answer the panel holds: no
+	// process can answer from a port nobody holds, so the last /health reply is
+	// already history. This is what makes an outage visible in ~0.5 s instead of
+	// waiting out the 12 s request timeout (and it is the asymmetry that keeps
+	// the gate honest: a *listening* port proves nothing, so it is not used to
+	// turn "not reachable" back into "reachable").
+	if (Api->IsBackendPortClosed())
+	{
+		return false;
+	}
 	// HasBackendAnswer() keeps the gate from claiming "not running" before the
 	// first /health has come back: until then the state is simply unknown, and
 	// "unknown" must not read as "the process is dead".
-	return Api.IsValid() && Api->HasBackendAnswer() && Api->IsBackendResponding();
+	return Api->HasBackendAnswer() && Api->IsBackendResponding();
+}
+
+bool STestPlatformUI::IsBackendPortListening() const
+{
+	return Api.IsValid() && Api->BackendPortState() == FTestPlatformApi::EBackendPortState::Listening;
 }
 
 // ---------------------------------------------------------------------- //
@@ -2853,6 +2882,13 @@ FText STestPlatformUI::GateTitle() const
 	{
 		return LOCTEXT("GateFailedTitle", "后端没有就绪");
 	}
+	// A dead process is not a starting one. The title is the one line the eye
+	// lands on, so the difference between 「还在启动」 and 「已经退出了」 belongs
+	// here rather than in the small print under it.
+	if (bGateProcessGone)
+	{
+		return LOCTEXT("GateTitleGone", "后端进程已退出");
+	}
 	return LOCTEXT("GateTitle", "正在启动后端");
 }
 
@@ -2869,19 +2905,40 @@ FText STestPlatformUI::GateProgress() const
 	// hang, which is exactly what the old "waiting" state looked like.
 	const double Elapsed = FMath::Max(0.0, FPlatformTime::Seconds() - GateOpenedAt);
 	FString Phase;
-	switch (GatePhase)
+	if (bGateProcessGone)
 	{
-	case TestPlatformBackendStart::EPhase::Launching:
-		Phase = LOCTEXT("GatePhaseLaunching", "正在启动后端进程…").ToString();
-		break;
-	case TestPlatformBackendStart::EPhase::Catalog:
-		Phase = LOCTEXT("GatePhaseCatalog", "正在加载地图与车辆清单…").ToString();
-		break;
-	case TestPlatformBackendStart::EPhase::Probing:
-	case TestPlatformBackendStart::EPhase::None:
-	default:
-		Phase = LOCTEXT("GatePhaseProbing", "等待后端应答…").ToString();
-		break;
+		// Port closed and nothing answering: no amount of waiting turns that into
+		// an answer, and 「等待后端应答…」 was the sentence that made an outage look
+		// like a slow start for a whole minute. Say what is actually true, and say
+		// what the panel is doing about it (it relaunches once per gate episode).
+		Phase = (bBackendStartPending || !bGateLaunchIssued)
+			? FString::Printf(TEXT("后端进程已退出（%s 无监听），正在启动新的后端…"),
+				*FTestPlatformApi::RootUrl())
+			: FString::Printf(TEXT("后端进程已退出（%s 无监听）"),
+				*FTestPlatformApi::RootUrl());
+	}
+	else
+	{
+		switch (GatePhase)
+		{
+		case TestPlatformBackendStart::EPhase::Launching:
+			Phase = LOCTEXT("GatePhaseLaunching", "正在启动后端进程…").ToString();
+			break;
+		case TestPlatformBackendStart::EPhase::Catalog:
+			Phase = LOCTEXT("GatePhaseCatalog", "正在加载地图与车辆清单…").ToString();
+			break;
+		case TestPlatformBackendStart::EPhase::Probing:
+		case TestPlatformBackendStart::EPhase::None:
+		default:
+			// A listening port separates "nobody is there" from "it is there but
+			// has not answered yet". A 20 s-per-request backend used to read as a
+			// slow start here; naming the listener gives the user the one fact the
+			// panel actually holds.
+			Phase = IsBackendPortListening()
+				? FString::Printf(TEXT("后端在，但还没有应答（%s 在监听）"), *FTestPlatformApi::RootUrl())
+				: LOCTEXT("GatePhaseProbing", "等待后端应答…").ToString();
+			break;
+		}
 	}
 	return FText::FromString(FString::Printf(TEXT("%s %.1f s"), *Phase, Elapsed));
 }
@@ -2914,6 +2971,14 @@ FText STestPlatformUI::GateHint() const
 				"后端自动启动已关闭（BackendAutoStart / TestPlatform.BackendAutoStart），"
 				"需要你启动它；起来之后这个页面会自己打开，不用刷新。");
 		}
+		if (bGateProcessGone)
+		{
+			// A dead process needs a different action from a slow one: restarting
+			// is the fix, and the gate already issued it once for this episode.
+			return LOCTEXT("GateHintGone",
+				"后端进程已经不在了，面板会重新启动一个新的后端；它起来后这个页面会自己打开，"
+				"不用刷新。想自己开就在终端里跑 launch.ps1（「日志位置」会写出命令）。");
+		}
 		return LOCTEXT("GateHintWaiting",
 			"地图、路线、车辆与算法都由后端提供；它启动后这个页面会自己打开，不用刷新。");
 	}
@@ -2922,12 +2987,6 @@ FText STestPlatformUI::GateHint() const
 
 FText STestPlatformUI::GateVerdict() const
 {
-	// A refused launch says more than "no answer in 45 s", so it wins while the
-	// process is down.
-	if (!IsBackendReachable() && !BackendStartError.IsEmpty())
-	{
-		return FText::FromString(BackendStartError);
-	}
 	const int32 WindowSeconds = FMath::RoundToInt(BackendStartTimeoutSeconds);
 	if (IsBackendReachable())
 	{
@@ -2935,8 +2994,36 @@ FText STestPlatformUI::GateVerdict() const
 			TEXT("后端进程已经启动，但 %d 秒内没有拉到地图与车辆清单（读 %s 没有成功）。"),
 			WindowSeconds, *FTestPlatformApi::RootUrl()));
 	}
+	// A refused launch (the launcher itself said why no process was started)
+	// says more than the generic exit wording, so it wins while nothing is
+	// listening. It must not win over a port that *is* listening: that would be
+	// the user's own manually started backend, and the live fact is the better
+	// answer. Note that no other stored text is consulted here -- BackendStartError
+	// is 「上次：」 history, and replaying it as the verdict is exactly what kept
+	// a killed backend reading 「端口仍在监听」 (STestPlatformUI.cpp:GateVerdict).
+	if (bBackendStartRefused && !IsBackendPortListening() && !BackendStartError.IsEmpty())
+	{
+		return FText::FromString(BackendStartError);
+	}
+	// The timeout alone cannot tell "the process is gone" from "it is there but
+	// slow": both leave the request unanswered. The port is the tie-breaker the
+	// panel owns locally, so each sentence below states only the fact that was
+	// actually observed. (A 20 s-per-request backend answering nothing for 45 s
+	// used to land here as 「进程没有起来」 while something was still listening.)
+	if (Api.IsValid() && Api->IsBackendPortClosed())
+	{
+		return FText::FromString(FString::Printf(
+			TEXT("后端进程已退出：%d 秒内 %s 没有应答，端口也没有监听了。"),
+			WindowSeconds, *FTestPlatformApi::RootUrl()));
+	}
+	if (IsBackendPortListening())
+	{
+		return FText::FromString(FString::Printf(
+			TEXT("后端在，但 %d 秒内 %s 没有应答（端口仍在监听：进程没有退出，是请求超时）。"),
+			WindowSeconds, *FTestPlatformApi::RootUrl()));
+	}
 	return FText::FromString(FString::Printf(
-		TEXT("后端进程没有起来：%d 秒内 %s 没有应答。"),
+		TEXT("后端 %d 秒内 %s 没有应答；端口状态未知，既不能断定进程已退出，也不能断定它在。"),
 		WindowSeconds, *FTestPlatformApi::RootUrl()));
 }
 
@@ -3035,6 +3122,7 @@ void STestPlatformUI::RequestBackendStart()
 		// the same red gate the timeout produces, but carrying the launcher's own
 		// reason instead of a stopwatch, so the user can act on it.
 		bGateFailed = true;
+		bBackendStartRefused = true;
 		BackendStartError = Error.IsEmpty()
 			? LOCTEXT("BackendStartRefused", "启动后端失败：终端窗口没有创建成功").ToString()
 			: Error;
@@ -3146,7 +3234,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 							.ContentPadding(FMargin(18.f, 6.f))
 							.IsEnabled_Lambda([this]() { return IsGateStartEnabled(); })
 							.ToolTipText(LOCTEXT("GateRetryTip",
-								"再等一轮：后端没起来就重新启动它，已经应答就重新读取地图与车辆清单。"))
+								"再等一轮：后端还没应答就重新启动它，已经应答就重新读取地图与车辆清单。"))
 							.OnClicked_Lambda([this]()
 							{
 								OnGateRetryClicked();
@@ -3222,8 +3310,10 @@ void STestPlatformUI::UpdateChrome()
 	// about the session and its clock is a fact *it* reported, so when it stops
 	// answering those chips must go neutral instead of repeating the last answer
 	// forever (a dead backend used to leave "会话 · 预览中 / 同步模式 · 20 Hz" on
-	// screen while the server chip already said 未知).
-	const bool bBackendUp = Api.IsValid() && Api->HasBackendAnswer() && Api->IsBackendResponding();
+	// screen while the server chip already said 未知). Reachability also folds
+	// in the local port fact, so a closed port flips these chips on the tick it
+	// is seen instead of after the next /health poll.
+	const bool bBackendUp = IsBackendReachable();
 	if (StatusText.IsValid())
 	{
 		StatusText->SetText(FText::FromString(StatusDetail));
@@ -3249,7 +3339,10 @@ void STestPlatformUI::UpdateChrome()
 		FString SyncTip = TEXT("后端没有报告同步状态");
 		if (!bBackendUp)
 		{
-			SyncTip = TEXT("后端进程没有应答，同步状态未知");
+			// "No answer" is all this chip knows; whether the process is gone is
+			// the health chip's question (it has the port), and overstating it
+			// here was part of the same mistake.
+			SyncTip = TEXT("后端没有应答，同步状态未知");
 		}
 		else if (Session.bSyncLost)
 		{
@@ -3320,8 +3413,16 @@ void STestPlatformUI::UpdateChrome()
 		// answering is not "tick 中断" (nothing is expected to tick), and a head
 		// that is stalled right now is not "正常". The retained trace is the
 		// third case: the stall is over, but the bar refuses to look clean.
+		//
+		// "Not answering" is folded together with the local port fact, not
+		// deferred to the next /health round trip: a closed port cannot be
+		// answered by anybody, so the last answer (which still says responding)
+		// is already history. This is what makes a killed backend reach
+		// 「后端已退出」 on the tick the 0.5 s probe sees the port gone, instead
+		// of after the 5 s /health poll plus its timeout.
 		const bool bAnswered = Api->HasBackendAnswer();
-		const bool bUp = bAnswered && Api->IsBackendResponding();
+		const bool bUp = bAnswered && Api->IsBackendResponding()
+			&& !Api->IsBackendPortClosed();
 		FString Label;
 		FLinearColor Color = ColDim;
 		FString Tip;
@@ -3340,9 +3441,37 @@ void STestPlatformUI::UpdateChrome()
 		}
 		else if (!bUp)
 		{
-			Label = TEXT("健康 · 后端未运行");
-			Color = ColWarn;
-			Tip = TEXT("后端 /health 没有应答：这是后端进程不在，不是 tick 中断。用工具条上的「启动后端」拉起它。");
+			// A timeout is not an outage. The port is the fact that separates
+			// them: something listening means the process is still there and only
+			// its answer is late; nothing listening is the only case that
+			// licenses 已退出. Each label is a different sentence, so the three
+			// states never read the same at a glance (「后端未运行」 for a live,
+			// slow backend was the review's blocking finding).
+			if (IsBackendPortListening())
+			{
+				Label = TEXT("健康 · 后端在，未应答");
+				Color = ColWarn;
+				Tip = FString::Printf(
+					TEXT("后端进程在（%s 仍在监听），但 /health 没有应答：这是请求超时，不是进程不在。等它恢复；一直这样就看后端是不是卡住或过载了。"),
+					*FTestPlatformApi::RootUrl());
+			}
+			else if (Api->IsBackendPortClosed())
+			{
+				Label = TEXT("健康 · 后端已退出");
+				Color = ColWarn;
+				Tip = FString::Printf(
+					TEXT("后端 /health 没有应答，且 %s 的端口已无监听：这是后端进程不在，不是 tick 中断。用工具条上的「启动后端」拉起它。"),
+					*FTestPlatformApi::RootUrl());
+			}
+			else
+			{
+				// The port probe has not concluded yet (or has not run): claiming
+				// either side would be a guess, and the old text guessed "not
+				// running" from the timeout alone.
+				Label = TEXT("健康 · 应答超时");
+				Color = ColWarn;
+				Tip = TEXT("后端 /health 没有应答；端口状态还没探到，所以既不能说进程不在，也不能说它在。");
+			}
 		}
 		else if (Api->IsTickStalledNow())
 		{
@@ -3440,7 +3569,7 @@ void STestPlatformUI::UpdateChrome()
 	}
 	if (StopLabelText.IsValid())
 	{
-		// 停止并导出 -> 确认停止？ for StopConfirmSeconds; no modal dialog.
+		// 停止 -> 确认停止？ for StopConfirmSeconds; no modal dialog.
 		// This is the only stop label in the panel (the bottom bar's copy is gone),
 		// so the confirmation state cannot be shown in one place and not the other.
 		StopLabelText->SetText(StopLabel());
@@ -3552,6 +3681,28 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		return EActiveTimerReturnType::Continue;
 	}
 	const double Now = FPlatformTime::Seconds();
+	// ---- backend liveness, from outside the panel ---------------------------
+	// Is the backend still *there*? The /health answer takes up to 12 s to say
+	// no (it waits for a connection that will never come), and it says nothing
+	// at all while the game thread is blocked. The OS socket table answers on
+	// the calling thread, immediately, with a different fact: nothing is bound
+	// to the port, so nobody can answer. That is the fact the gate needs to
+	// print 「后端进程已退出」 instead of 「等待后端应答」 for a minute.
+	Api->RefreshBackendPortState();
+	const bool bPortClosed = Api->IsBackendPortClosed();
+	const bool bPortStateChanged = (bPortClosed != bLastBackendPortClosed);
+	bLastBackendPortClosed = bPortClosed;
+	if (bPortStateChanged)
+	{
+		UE_LOG(LogTestPlatformUI, Log,
+			TEXT("backend liveness: %s"),
+			bPortClosed
+				? *FString::Printf(
+					TEXT("nothing is listening on %s any more -- the backend process is gone (%.1f s after panel construction)"),
+					*FTestPlatformApi::RootUrl(), Now - ConstructedAt)
+				: *FString::Printf(TEXT("something is listening on %s again"), *FTestPlatformApi::RootUrl()));
+		GLog->Flush();
+	}
 	// ---- the freeze witness -------------------------------------------------
 	// This timer is the only thing in the panel that runs on the game thread
 	// often enough to notice that the game thread stopped running. A suspended
@@ -3720,15 +3871,26 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	GateIn.bFailed = bGateFailed;
 	GateIn.ElapsedSeconds = Now - GateOpenedAt;
 	GateIn.TimeoutSeconds = BackendStartTimeoutSeconds;
+	// Nothing listening on the port is the one thing the gate could not see
+	// before: it printed 「等待后端应答」 for silence, and an outage read as a slow
+	// start for the whole deadline. This does not shorten the deadline -- a
+	// process that died can come back inside it -- it only lets the gate say
+	// which of the two it is looking at.
+	GateIn.bPortClosed = bPortClosed;
 	const TestPlatformBackendStart::FGateTick Gate =
 		TestPlatformBackendStart::Advance(GateIn);
 
 	bBackendStartPending = Gate.bPending;
 	bGateFailed = Gate.bFailed;
+	bGateProcessGone = Gate.bProcessGone;
 	GatePhase = Gate.Phase;
 
 	if (Gate.bRaiseFailure)
 	{
+		// This is a snapshot of the verdict *now*, for 「上次：」 only. The red
+		// gate keeps re-deriving its verdict from the live port state, so this
+		// text must not be replayed (see GateVerdict).
+		bBackendStartRefused = false;
 		BackendStartError = GateVerdict().ToString();
 		SetStatus(BackendStartError, true);
 		UE_LOG(LogTestPlatformUI, Warning,
@@ -3850,6 +4012,23 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 			PendingGapContext.Reset();
 			GLog->Flush();
 		}
+		// Nothing listening on the backend's port decides it on this tick, without
+		// waiting for an answer that cannot come: a port nobody holds has no
+		// process behind it, so the block was CARLA's sync-cue wait, not a local
+		// freeze. This is the sentence the acceptance run needed 60.1 s to print
+		// -- and it used to be printed only after the 20 s fallback, because the
+		// probe waited on an answer instead of looking at the port.
+		else if (bPortClosed)
+		{
+			UE_LOG(LogTestPlatformUI, Log,
+				TEXT("tick liveness: %.1f s game-thread gap (%s) with nothing listening on %s; the backend process is gone -- this is a backend outage, not a tick interruption"),
+				PendingGapSeconds, *PendingGapContext, *FTestPlatformApi::RootUrl());
+			bPendingGap = false;
+			PendingGapSeconds = 0.0;
+			PendingGapSessionId.Reset();
+			PendingGapContext.Reset();
+			GLog->Flush();
+		}
 		// The backend's own answer decides a freeze, one answer after the gap:
 		// a reachable backend means the game thread, not CARLA, was gone.
 		else if ((bFreshAnswer && bSettled) || bNoAnswerTimeout)
@@ -3906,7 +4085,9 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	const bool bSessionActive = Session.IsActive();
 	// Tick-liveness changes do not move any flag above: the retained trace is
 	// recorded and cleared without touching the backend/CARLA state, and the
-	// chip also has to go from 检测中 to 后端未运行 on the first failed answer.
+	// chip also has to go from 检测中 to 应答超时 / 已退出 / 在未应答 on the first
+	// failed answer, and the port state itself can move while /health is silent
+	// (bPortStateChanged above), so that fact is part of this gate too.
 	const bool bAnswerKnown = Api->HasBackendAnswer();
 	const bool bTickStalled = Api->IsTickStalledNow();
 	const bool bHasTickTrace = Api->HasTickInterruption();
@@ -3931,6 +4112,7 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	}
 	if (bReady != bLastBackendReady ||
 		bReachable != bLastBackendReachable ||
+		bPortStateChanged ||
 		bAnswerKnown != bLastBackendAnswerKnown ||
 		bTickStalled != bLastTickStalled ||
 		bHasTickTrace != bLastHasTickTrace ||

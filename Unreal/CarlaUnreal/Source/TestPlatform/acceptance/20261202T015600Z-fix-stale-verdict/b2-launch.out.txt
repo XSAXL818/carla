@@ -1,0 +1,2 @@
+editor pid 8616; log C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\acceptance\20261202T015600Z-fix-stale-verdict\b2-editor.log (timestamps ON)
+panel is up (editor pid 8616) after 50.6 s

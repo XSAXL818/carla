@@ -64,7 +64,8 @@ namespace
 		const bool bReachable,
 		const bool bReady,
 		const double Now,
-		const double Timeout = 45.0)
+		const double Timeout = 45.0,
+		const bool bPortClosed = false)
 	{
 		TestPlatformBackendStart::FGateInput In;
 		In.bInGate = Gate.bInGate;
@@ -74,6 +75,7 @@ namespace
 		In.bFailed = Gate.bFailed;
 		In.ElapsedSeconds = Now;
 		In.TimeoutSeconds = Timeout;
+		In.bPortClosed = bPortClosed;
 
 		const TestPlatformBackendStart::FGateTick Out = TestPlatformBackendStart::Advance(In);
 		Gate.bPending = Out.bPending;
@@ -124,8 +126,8 @@ int main()
 		Check("stops waiting", Step.bPending, false);
 		Check("failure raised", Step.bRaiseFailure, true);
 		Check("failure flag set", Gate.bFailed, true);
-		Check("blames the process", Step.Failure == EFailure::ProcessNotUp, true);
-		CheckName("failure name", TestPlatformBackendStart::FailureName(Step.Failure), "process-not-up");
+		Check("blames the missing answer", Step.Failure == EFailure::NoAnswer, true);
+		CheckName("failure name", TestPlatformBackendStart::FailureName(Step.Failure), "no-answer");
 	}
 
 	// ---- 4. defect 1: it answers *after* the timeout ----------------------
@@ -194,7 +196,7 @@ int main()
 		{
 			const auto Late = Tick(Gate, false, false, 45.5);
 			Check("deadline still applies", Late.bRaiseFailure, true);
-			Check("blames the process", Late.Failure == EFailure::ProcessNotUp, true);
+			Check("blames the missing answer", Late.Failure == EFailure::NoAnswer, true);
 		}
 	}
 
@@ -207,7 +209,7 @@ int main()
 		Check("failure raised", Step.bRaiseFailure, true);
 		Check("gate still up", Step.bGateVisible, true);
 		Check("blames the catalog, not the process", Step.Failure == EFailure::CatalogNotLoaded, true);
-		Check("definitely not the process reason", Step.Failure == EFailure::ProcessNotUp, false);
+		Check("definitely not the no-answer reason", Step.Failure == EFailure::NoAnswer, false);
 		CheckName("failure name", TestPlatformBackendStart::FailureName(Step.Failure), "catalog-not-loaded");
 	}
 
@@ -217,7 +219,7 @@ int main()
 		FGate Gate;
 		Gate.bPending = true;
 		const auto Down = Tick(Gate, false, false, 46.0);
-		Check("blames the process at first", Down.Failure == EFailure::ProcessNotUp, true);
+		Check("blames the missing answer at first", Down.Failure == EFailure::NoAnswer, true);
 
 		const auto Up = Tick(Gate, /*Reachable*/ true, /*Ready*/ false, 48.0);
 		Check("failure still showing", Up.bFailed, true);
@@ -264,7 +266,57 @@ int main()
 		Check("gate up", Step.bGateVisible, true);
 		Check("failure still showing", Step.bFailed, true);
 		Check("no second raise (the text is already there)", Step.bRaiseFailure, false);
-		Check("reason is still the process", Step.Failure == EFailure::ProcessNotUp, true);
+		Check("reason is still the missing answer", Step.Failure == EFailure::NoAnswer, true);
+	}
+
+	// ---- 13. a dead process is named as such, without faking a failure ----
+	// The panel reads the OS socket table, so "nothing listens on the port" is
+	// known within half a second of a kill. That fact must reach the user as
+	// 「后端进程已退出」 -- and it must NOT be turned into a failure, because the
+	// gate relaunches inside the same window and a red state would then have to
+	// be taken down again.
+	{
+		std::printf("case 13: port closed at 0.4 s after a kill (a run just released)\n");
+		FGate Gate;
+		const auto Step = Tick(Gate, /*Reachable*/ false, /*Ready*/ false, 0.4, Timeout, /*bPortClosed*/ true);
+		Check("gate up", Step.bGateVisible, true);
+		Check("says the process is gone", Step.bProcessGone, true);
+		Check("does not call it a failure", Step.bRaiseFailure, false);
+		Check("no failure flag", Gate.bFailed, false);
+	}
+	// A closed port describes the *current* tick: it is not remembered, so a
+	// relaunch that binds the port clears the wording on the very next tick.
+	{
+		FGate Gate;
+		const auto Back = Tick(Gate, false, false, 1.2, Timeout, /*bPortClosed*/ false);
+		Check("a listening port is not gone", Back.bProcessGone, false);
+	}
+	// A listening port alone is never enough to say "gone", even when the last
+	// /health answer has not arrived yet: a slow backend holds its port.
+	{
+		FGate Gate;
+		const auto Step = Tick(Gate, /*Reachable*/ false, /*Ready*/ false, 3.0, Timeout, /*bPortClosed*/ false);
+		Check("silence with an open port is not an exit", Step.bProcessGone, false);
+		Check("still waiting", Step.Phase == EPhase::Probing, true);
+		Check("still no failure", Step.bRaiseFailure, false);
+	}
+	// An answered backend is reachable: the port cannot be closed in that state,
+	// so the diagnosis must not survive a recovery either.
+	{
+		FGate Gate;
+		const auto Step = Tick(Gate, /*Reachable*/ true, /*Ready*/ false, 4.0, Timeout, /*bPortClosed*/ true);
+		Check("an answering backend is not gone", Step.bProcessGone, false);
+	}
+	// The diagnosis does not shorten the deadline: the same closed port at 44 s
+	// is still a wait, and at 45.5 s it is still the deadline that fails it.
+	{
+		FGate Gate;
+		Gate.bPending = true;
+		const auto Early = Tick(Gate, false, false, 44.0, Timeout, true);
+		Check("no early failure while the window is open", Early.bRaiseFailure, false);
+		const auto Late = Tick(Gate, false, false, 45.5, Timeout, true);
+		Check("the deadline still fails it", Late.bRaiseFailure, true);
+		Check("blames the missing answer", Late.Failure == EFailure::NoAnswer, true);
 	}
 
 	std::printf("\n%s (%d failing check%s)\n",

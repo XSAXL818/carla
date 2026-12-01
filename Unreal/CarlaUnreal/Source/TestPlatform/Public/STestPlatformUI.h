@@ -92,6 +92,14 @@ public:
 	bool IsBackendReady() const;
 	/** GET /health is currently answering: the backend process is up. */
 	bool IsBackendReachable() const;
+	/**
+	 * The OS says something is bound to the backend's port: the process is there
+	 * and may only be slow. This is the fact /health alone cannot give -- a
+	 * request still in flight looks identical whether the process is gone or
+	 * merely not answering, so wording derived from the timeout must consult this
+	 * before it claims the process is absent.
+	 */
+	bool IsBackendPortListening() const;
 	bool IsLoadingMap() const { return bLoadingMap; }
 
 	FPlatformSelection& Selection() { return Config; }
@@ -148,7 +156,7 @@ private:
 	 *
 	 * It carries the only two run-time verbs, and they are deliberately distinct:
 	 * 「返回配置」 re-shows the full panel and keeps the session running, while
-	 * 「停止并导出」 stops the session. Before this bar existed the panel
+	 * 「停止」 stops the session. Before this bar existed the panel
 	 * collapsed as a whole (the 停止 button went with it), and the one reachable
 	 * button was labelled 「运行中 · 返回配置」 while it actually destroyed the
 	 * session -- a data-loss trap that only looked harmless because the panel was
@@ -180,13 +188,13 @@ private:
 	/**
 	 * The bottom bar is the config screen's footer and collapses during a run: the
 	 * run bar already carries the status line and both run-time verbs, so leaving
-	 * this bar up printed 「停止并导出」 and 「运行中 · …」 twice in two formats.
+	 * this bar up printed the stop verb and 「运行中 · …」 twice in two formats.
 	 */
 	EVisibility BottomBarVisibility() const;
 	/** True while the config controls must be read-only (session running). */
 	bool IsConfigLocked() const { return bRunMode; }
 
-	/** 「停止并导出」: first click arms a 3 s confirmation, the second stops. */
+	/** 「停止」: first click arms a 3 s confirmation, the second stops. */
 	void OnStopClicked();
 	void TickStopConfirm();
 	FText StopLabel() const;
@@ -391,7 +399,7 @@ private:
 	TSharedPtr<STextBlock> PrimaryBottomLabel;
 	/** the run bar's live line: 运行中 · <speed> km/h · <mm:ss> · <n> 事件 */
 	TSharedPtr<STextBlock> RunBarText;
-	/** the run bar's 停止并导出 label (turns into 确认停止？ while armed) */
+	/** the run bar's 停止 label (turns into 确认停止？ while armed) */
 	TSharedPtr<STextBlock> StopLabelText;
 	/** the run bar's 返回配置 label (turns into 收起配置 once the panel is back) */
 	TSharedPtr<STextBlock> ReturnLabelText;
@@ -540,6 +548,16 @@ private:
 	 * lift the gate (see TestPlatformBackendStartState.h).
 	 */
 	bool bGateFailed = false;
+	/**
+	 * The backend process is gone right now: nothing is bound to its port and
+	 * nothing answers (see FTestPlatformApi::RefreshBackendPortState). Kept
+	 * apart from bGateFailed because it is a *diagnosis*, not a failure: the
+	 * gate says 「后端进程已退出」 while it waits, and only the deadline turns
+	 * that into the red state.
+	 */
+	bool bGateProcessGone = false;
+	/** the port was closed at the previous tick: edge detection for the log */
+	bool bLastBackendPortClosed = false;
 	/** the gate is on screen right now: edge-detects an episode opening. */
 	bool bGateUp = false;
 	/** this gate episode already asked the module to start the backend. */
@@ -562,8 +580,22 @@ private:
 	 * The last backend-start diagnostic, kept after it stops being true: it is
 	 * what 「上次：」 prints when a backend that worked drops later, and the gate
 	 * must not forget why it was red the first time.
+	 *
+	 * While the gate is red the verdict is re-derived from the current facts
+	 * every frame (see GateVerdict); this string must never be replayed as the
+	 * verdict, because a text captured when the gate went red keeps asserting
+	 * the port state of that instant (a backend killed afterwards kept reading
+	 * 「端口仍在监听」 for the rest of the episode).
 	 */
 	FString BackendStartError;
+	/**
+	 * True when BackendStartError is the launcher's own refusal (no pwsh, no
+	 * backend root, the terminal window could not open) rather than a captured
+	 * timeout verdict. A refused launch is a fact about the *action* that is
+	 * still true while the gate is red and no port is listening, so it wins
+	 * over the generic 「后端进程已退出」. Every other stored text is history.
+	 */
+	bool bBackendStartRefused = false;
 	bool bWarnStatus = false;
 	FString QueuedMapId;
 	/**
@@ -598,7 +630,7 @@ private:
 	bool bStopping = false;
 	/** 「返回配置」 was pressed: the full panel is shown again, still read-only. */
 	bool bRunExpanded = false;
-	/** 「停止并导出」 armed its confirmation; the same button turns into 确认停止？ */
+	/** 「停止」 armed its confirmation; the same button turns into 确认停止？ */
 	bool bStopArmed = false;
 	/** FPlatformTime::Seconds() when the confirmation was armed (3 s window). */
 	double StopArmedAt = 0.0;

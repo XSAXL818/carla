@@ -1,0 +1,15 @@
+{
+  "from_map": "Carla/Maps/Town10HD_Opt",
+  "to_map": "Town01_Opt",
+  "first_tick_s": 0.01,
+  "load_world_s": 33.48,
+  "sync_after_load": false,
+  "first_tick_after_load_s": 7.21,
+  "gap_without_cue_s": 38.21,
+  "map_now": "Carla/Maps/Town01_Opt",
+  "sync_lost_lines": [],
+  "map_load_gap_lines": [
+    "LogTestPlatformUI: tick liveness: 31.7 s game-thread gap ended (state running, a session was running); asking the backend whether it was up across the gap before keeping a trace",
+    "LogTestPlatformUI: tick liveness: 31.7 s game-thread gap (state running, a session was running) with nothing listening on http://127.0.0.1:8765; the backend process is gone -- this is a backend outage, not a tick interruption"
+  ]
+}

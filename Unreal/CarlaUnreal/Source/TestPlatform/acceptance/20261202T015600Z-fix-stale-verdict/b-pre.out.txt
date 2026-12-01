@@ -1,0 +1,16 @@
+t=0.000 listener on 8765 present: True
+shot 01 t_start=0.03 t_end=17.22 1600x900 (port 8765 listening=True)
+shot 02 t_start=17.23 t_end=17.55 1600x900 (port 8765 listening=True)
+--- panel log tail (liveness / gate / nothing listening) ---
+LogTrace: Display: Control listening on port 1985
+LogTestPlatformUI: backend gate: opened 1.1 s after panel construction (health=down catalog=empty auto-start=on); the config page stays hidden until both answer
+LogTestPlatformUI: Warning: backend gate: no-answer after 45.1 s (health=down catalog=empty); staying red until /health answers *and* the catalog loads
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (128.9 s after panel construction)
+LogTestPlatformUI: backend liveness: something is listening on http://127.0.0.1:8765 again
+LogTestPlatform: Warning: session poll failed after 8.7 s of its 40 s budget -- the backend is gone, not slow; timeout back to 20 s so a dead backend is not waited out
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (382.5 s after panel construction)
+LogTestPlatformUI: backend liveness: something is listening on http://127.0.0.1:8765 again
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (583.6 s after panel construction)
+LogTestPlatformUI: backend liveness: something is listening on http://127.0.0.1:8765 again
+LogTestPlatformUI: backend gate: released after 590.1 s with 9 maps (the red state had been showing); config page shown
+LogTestPlatformUI: tick liveness: 33.4 s game-thread gap lies inside panel and backend map-load windows; not recorded

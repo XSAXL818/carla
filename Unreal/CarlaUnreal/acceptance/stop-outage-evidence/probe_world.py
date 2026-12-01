@@ -1,0 +1,18 @@
+import sys, time
+import carla
+c = carla.Client("127.0.0.1", 2000)
+c.set_timeout(20.0)
+w = c.get_world()
+s = w.get_settings()
+print("world.map          =", w.get_map().name)
+print("synchronous_mode   =", s.synchronous_mode)
+print("fixed_delta_seconds=", s.fixed_delta_seconds)
+print("no_rendering_mode  =", s.no_rendering_mode)
+print("substepping        =", s.substepping)
+print("max_substep_delta  =", s.max_substep_delta_time, "max_substeps =", s.max_substeps)
+snap = w.get_snapshot()
+print("frame              =", snap.frame, "timestamp.delta_seconds =", snap.timestamp.delta_seconds)
+t0 = time.time()
+snap2 = w.get_snapshot()
+print("next snapshot frame=", snap2.frame, "waited %.3f s" % (time.time() - t0))
+print("effective hz       = %.3f" % (1.0 / s.fixed_delta_seconds))

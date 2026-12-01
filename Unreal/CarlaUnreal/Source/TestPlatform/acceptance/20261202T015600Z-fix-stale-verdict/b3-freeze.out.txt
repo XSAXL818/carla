@@ -1,0 +1,14 @@
+t=0.000 s NtSuspendProcess(pid 8616) -> 0
+t=12.027 s NtResumeProcess -> 0 (frozen 12.0 s)
+t=  12.18 s  [panel: tick liveness] [2026.12.01-18.22.47:546][213]LogTestPlatformUI: tick liveness: 12.4 s game-thread gap ended (state none, no session was running); asking the backend whether it was up across the gap before keeping a trace
+t=  20.90 s  [panel: freeze trace] [2026.12.01-18.22.56:328][218]LogTestPlatformUI: Warning: tick liveness: game thread did not run for 12.4 s (state none, no session was running); the backend answered right after the gap, so this was a local freeze -- keeping a 'tick 中断' trace in the top bar
+
+--- summary (seconds from the suspend) ---
+panel: freeze trace    20.90 s
+panel: gap inside      not seen
+panel: tick liveness   12.18 s
+panel: backend gone    not seen
+carla: sync lost       not seen
+carla: waiting live    not seen
+captured 'CarlaUnreal （64-位 Development PCD3D_SM6） ' 1600x900 PrintWindow=True -> C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\acceptance\20261202T015600Z-fix-stale-verdict\b3-freeze\after-resume.png
+

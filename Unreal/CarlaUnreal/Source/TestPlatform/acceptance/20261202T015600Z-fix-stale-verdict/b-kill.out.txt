@@ -1,0 +1,38 @@
+t=0.000 listener on 8765 present: True
+t=0.035 taskkill /T /F /PID 8868
+SUCCESS: The process with PID 4344 (child process of PID 8868) has been terminated.
+SUCCESS: The process with PID 31252 (child process of PID 8868) has been terminated.
+SUCCESS: The process with PID 8868 (child process of PID 21028) has been terminated.
+shot 01 t_start=0.40 t_end=0.49 1600x900 (port 8765 listening=False)
+shot 02 t_start=0.66 t_end=0.74 1600x900 (port 8765 listening=False)
+shot 03 t_start=0.90 t_end=1.33 1600x900 (port 8765 listening=False)
+shot 04 t_start=1.49 t_end=1.75 1600x900 (port 8765 listening=False)
+shot 05 t_start=1.91 t_end=2.00 1600x900 (port 8765 listening=False)
+shot 06 t_start=2.17 t_end=2.25 1600x900 (port 8765 listening=False)
+shot 07 t_start=2.42 t_end=2.52 1600x900 (port 8765 listening=False)
+shot 08 t_start=2.68 t_end=2.77 1600x900 (port 8765 listening=False)
+shot 09 t_start=2.93 t_end=3.04 1600x900 (port 8765 listening=False)
+shot 10 t_start=3.21 t_end=3.30 1600x900 (port 8765 listening=False)
+shot 11 t_start=3.46 t_end=3.55 1600x900 (port 8765 listening=False)
+shot 12 t_start=3.71 t_end=3.80 1600x900 (port 8765 listening=False)
+shot 13 t_start=3.96 t_end=4.45 1600x900 (port 8765 listening=False)
+shot 14 t_start=4.61 t_end=4.70 1600x900 (port 8765 listening=False)
+shot 15 t_start=4.86 t_end=4.96 1600x900 (port 8765 listening=False)
+shot 16 t_start=5.11 t_end=5.22 1600x900 (port 8765 listening=False)
+shot 17 t_start=5.39 t_end=5.49 1600x900 (port 8765 listening=False)
+shot 18 t_start=5.65 t_end=5.74 1600x900 (port 8765 listening=False)
+shot 19 t_start=5.90 t_end=6.00 1600x900 (port 8765 listening=False)
+shot 20 t_start=6.17 t_end=6.26 1600x900 (port 8765 listening=False)
+--- panel log tail (liveness / gate / nothing listening) ---
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (128.9 s after panel construction)
+LogTestPlatformUI: backend liveness: something is listening on http://127.0.0.1:8765 again
+LogTestPlatform: Warning: session poll failed after 8.7 s of its 40 s budget -- the backend is gone, not slow; timeout back to 20 s so a dead backend is not waited out
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (382.5 s after panel construction)
+LogTestPlatformUI: backend liveness: something is listening on http://127.0.0.1:8765 again
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (583.6 s after panel construction)
+LogTestPlatformUI: backend liveness: something is listening on http://127.0.0.1:8765 again
+LogTestPlatformUI: backend gate: released after 590.1 s with 9 maps (the red state had been showing); config page shown
+LogTestPlatformUI: tick liveness: 33.4 s game-thread gap lies inside panel and backend map-load windows; not recorded
+LogTestPlatformUI: tick liveness: 11.5 s game-thread gap lies inside panel and backend map-load windows; not recorded
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (651.0 s after panel construction)
+LogTestPlatformUI: backend gate: opened 651.0 s after panel construction (health=down catalog=loaded auto-start=on); the config page stays hidden until both answer

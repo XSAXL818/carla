@@ -29,8 +29,16 @@ PREVIEW_HZ = 30.0         # preview tick while configuring (was 3 Hz: visibly ch
                           # the shipping build sustains 64 Hz, and the overrun watchdog
                           # below still degrades to PREVIEW_FALLBACK_HZ if the host cannot
                           # keep up, so a high default cannot wedge the editor)
-PREVIEW_FALLBACK_HZ = 0.5  # used when the preview tick cannot keep its budget
-RUN_FALLBACK_HZ = 20.0    # used when a *running* tick cannot keep its budget
+PREVIEW_FALLBACK_HZ = 0.5  # used when the preview tick cannot keep its budget.
+                           # Preview keeps the engine's small step and only spaces
+                           # the ticks out: enlarging the step would multiply the
+                           # physics work of every tick, which is the stall this
+                           # fallback exists to avoid. Its pace is reported in
+                           # `tick_hz`, see _degrade_rate.
+RUN_FALLBACK_HZ = 20.0    # used when a *running* tick cannot keep its budget.
+                          # A run also re-applies world settings at this rate, so
+                          # `fixed_delta` -- and everything that prints it -- says
+                          # 20 Hz instead of the 30 Hz it was posted with.
 # How many consecutive overrun ticks (each slower than OVERRUN_BUDGET_FACTOR
 # times its budget) a phase must show before it is slowed down. Preview and a
 # run are counted separately: they run at different rates, and one being slow is
@@ -2663,6 +2671,20 @@ class Session:
             return None
         return (1.0 / hz) if hz > 0 else None
 
+    def _pace_hz(self) -> float | None:
+        """Hz the tick loop spaces its ticks at; None when it is not pacing.
+
+        This is the phase's *rate*, which is not always ``1/fixed_delta``: a
+        degraded preview keeps the engine's small step and only ticks less
+        often (see _degrade_rate), so a display that wants to be true in both
+        phases reads this one.
+        """
+        try:
+            hz = float(self._target_hz)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return round(hz, 3) if hz > 0.0 else None
+
     def _note_tick_overrun(self, elapsed: float, budget: float) -> None:
         """Count a slow tick and slow the phase down when they keep coming.
 
@@ -2680,6 +2702,11 @@ class Session:
         ``budget * OVERRUN_BUDGET_FACTOR``; a fast tick resets its own streak
         and nothing else. Other states (stopped / error / created) are ignored:
         no tick is expected there.
+
+        What "slower" is applied afterwards is _degrade_rate's business: it
+        lowers the pacing rate, reports the value that actually took effect, and
+        for a run re-applies the world settings so the reported rate is also the
+        one the world steps at.
         """
         slow = elapsed > budget * OVERRUN_BUDGET_FACTOR
         if self.state == "preview":
@@ -2687,20 +2714,82 @@ class Session:
             if self._preview_overruns >= DEGRADE_AFTER_OVERRUNS and not self.preview_degraded:
                 # degrade to a near-static world instead of stalling the editor
                 self.preview_degraded = True
-                self.events.append({"t": self.sim_time, "kind": "preview_fallback",
-                                    "detail": f"预览 tick 连续 {self._preview_overruns} 次超出预算，"
-                                              f"降频到 {PREVIEW_FALLBACK_HZ:g} Hz"})
-                self._target_hz = PREVIEW_FALLBACK_HZ
+                self._degrade_rate(
+                    "preview_fallback",
+                    f"预览 tick 连续 {self._preview_overruns} 次超出预算，",
+                    PREVIEW_FALLBACK_HZ, apply_world=False)
         elif self.state == "running":
             self._run_overruns = self._run_overruns + 1 if slow else 0
             if self._run_overruns >= DEGRADE_AFTER_OVERRUNS and not self.run_degraded:
                 self.run_degraded = True
-                self.events.append({"t": self.sim_time, "kind": "run_fallback",
-                                    "detail": f"运行 tick 连续 {self._run_overruns} 次超出预算，"
-                                              f"降频到 {RUN_FALLBACK_HZ:g} Hz"})
                 # Never speed a run up: a run posted below the fallback rate keeps
-                # its own (slower) rate.
-                self._target_hz = min(float(self._target_hz), RUN_FALLBACK_HZ)
+                # its own (slower) rate, and then there is nothing to re-apply.
+                self._degrade_rate(
+                    "run_fallback",
+                    f"运行 tick 连续 {self._run_overruns} 次超出预算，",
+                    min(float(self._target_hz), RUN_FALLBACK_HZ), apply_world=True)
+
+    def _degrade_rate(self, kind: str, prefix: str, applied_hz: float,
+                      apply_world: bool) -> None:
+        """Slow this phase down to ``applied_hz`` and say what actually happened.
+
+        A phase's rate is not only its pacing: a synchronous world *is* its
+        ``fixed_delta_seconds``, and that is the number the panel's sync chip and
+        ``/sessions/current`` print. Lowering only ``_target_hz`` therefore left a
+        run that stepped at 20 Hz announcing "同步模式 · 30 Hz", so a run that
+        really slows down re-applies its world settings as well. Nothing else
+        reads the step here: the backend subscribes to no CARLA sensor, and the
+        physics substeps are recomputed by ``_set_settings``.
+
+        A preview deliberately does not re-apply: its fallback exists to stop
+        the editor stalling, and enlarging the step would multiply every tick's
+        physics work instead (a 0.5 Hz step is 2 s of simulation per tick). Its
+        real pace is published as ``tick_hz`` in the status.
+
+        The event text follows the same rule as the rate: it reports the value
+        that took effect and the one it replaced, or -- when ``min()`` kept a
+        slower run at its own rate -- that nothing was lowered, so a 10 Hz run
+        does not claim to have been cut to 20 Hz.
+        """
+        try:
+            current_hz = float(self._target_hz)
+        except (TypeError, ValueError):
+            current_hz = 0.0
+        applied_hz = float(applied_hz)
+        changed = current_hz > 0.0 and applied_hz < current_hz - 1e-9
+        if changed:
+            detail = f"{prefix}降频到 {applied_hz:.1f} Hz（原 {current_hz:.1f} Hz）"
+        else:
+            detail = f"{prefix}已是 {current_hz:.1f} Hz，不再降频"
+        self.events.append({"t": self.sim_time, "kind": kind, "detail": detail})
+        sid = getattr(self, "id", None)
+        if sid:
+            print(f"[session {sid}] {detail}", flush=True)
+        if not changed:
+            return
+        self._target_hz = applied_hz
+        if apply_world:
+            self._apply_rate(applied_hz, kind)
+
+    def _apply_rate(self, hz: float, kind: str) -> None:
+        """Make the world step at ``hz``; a failure keeps the old step and is
+        recorded instead of killing the loop.
+
+        ``_target_hz`` has already been lowered when this runs: pacing a slow
+        host correctly matters more than the label, and the next ``_reassert_sync``
+        retries the world settings.
+        """
+        world = getattr(self, "world", None)
+        if world is None:
+            return
+        try:
+            self._set_settings(hz)
+        except Exception as exc:  # noqa: BLE001  (the tick loop must survive)
+            self.events.append({
+                "t": round(self.sim_time, 2),
+                "kind": "tick_rate_apply_error",
+                "detail": f"{kind}：把固定步长改为 {hz:.1f} Hz 失败：{exc}",
+            })
 
     def _remaining_plan_points(self) -> int | None:
         """How many plan points the agent still has queued, or None if unknown."""
@@ -2990,6 +3079,12 @@ class Session:
             # dropped synchronous mode.
             "sync_mode": bool(delta is not None and delta > 0.0),
             "fixed_delta": round(delta, 5) if delta else None,
+            # The pace the loop is pacing to. Equal to 1 / fixed_delta except for
+            # a degraded preview, which keeps the engine's small step on purpose;
+            # after a degraded run the two agree, because the run re-applies its
+            # world settings (see _degrade_rate). A display that reads this one
+            # is true in both phases.
+            "tick_hz": self._pace_hz(),
             "sync_lost": self.sync_lost,
             "sync_lost_detail": self.sync_lost_detail,
             "sync_reasserts": self.sync_reasserts,

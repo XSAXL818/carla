@@ -1,0 +1,4 @@
+WARNING: Version mismatch detected: You are trying to connect to a simulator that might be incompatible with this API 
+WARNING: Client API version     = 1.0 
+WARNING: Simulator API version  = 1.0-a3d22b5f7-dirty 
+{"map": "Carla/Maps/Town01_Opt", "synchronous_mode": true, "fixed_delta_seconds": 0.05, "implied_hz": 20.0, "no_rendering_mode": false, "substepping": true, "max_substep_delta_time": 0.0105, "max_substeps": 5, "elapsed_seconds": 105.20597418770194, "frame": 1281}

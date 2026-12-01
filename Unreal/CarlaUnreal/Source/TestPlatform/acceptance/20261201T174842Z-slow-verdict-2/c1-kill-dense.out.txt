@@ -1,0 +1,22 @@
+t=0.000 taskkill /T /F /PID 27872
+SUCCESS: The process with PID 30328 (child process of PID 27872) has been terminated. | SUCCESS: The process with PID 27872 (child process of PID 25576) has been terminated.
+panel logged the liveness change at t=2.70 s  (port 8765 still listening: False)
+shot 1 requested at t=4.28 s -> c1-burst-1-t4.28s.png
+shot 2 requested at t=4.82 s -> c1-burst-2-t4.82s.png
+shot 3 requested at t=5.43 s -> c1-burst-3-t5.43s.png
+shot 4 requested at t=6.10 s -> c1-burst-4-t6.10s.png
+shot 5 requested at t=6.70 s -> c1-burst-5-t6.70s.png
+shot 6 requested at t=7.27 s -> c1-burst-6-t7.27s.png
+shot 7 requested at t=7.85 s -> c1-burst-7-t7.85s.png
+shot 8 requested at t=8.40 s -> c1-burst-8-t8.40s.png
+shot 9 requested at t=8.93 s -> c1-burst-9-t8.93s.png
+shot 10 requested at t=9.49 s -> c1-burst-10-t9.49s.png
+shot 11 requested at t=10.04 s -> c1-burst-11-t10.04s.png
+shot 12 requested at t=10.57 s -> c1-burst-12-t10.57s.png
+shot 13 requested at t=11.10 s -> c1-burst-13-t11.10s.png
+shot 14 requested at t=11.62 s -> c1-burst-14-t11.62s.png
+--- panel log lines after the change ---
+LogCarla: Error: Synchronous mode lost: no tick cue for 2 s and no client is connected to RPC port 2000 any more (carla.SyncCueAbsentGrace=2 s). Returning to asynchronous mode so the game thread keeps running: clients now read synchronous_mode=false and fixed_delta_seconds=None, so a client that samples or records at a fixed delta is no longer driven by this server. Raise carla.SyncCueAbsentGrace to wait longer after a disconnect, or set it to 0 to only consult absence once carla.SyncCueGrace (currently 60 s) is spent.
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (128.0 s after panel construction)
+LogTestPlatformUI: backend gate: opened 128.0 s after panel construction (health=down catalog=loaded auto-start=on); the config page stays hidden until both answer
+LogTestPlatformUI: backend liveness: something is listening on http://127.0.0.1:8765 again

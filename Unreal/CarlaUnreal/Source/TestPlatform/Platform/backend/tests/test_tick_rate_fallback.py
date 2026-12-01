@@ -22,9 +22,27 @@ The fix gives each phase its own streak and its own flag, so these tests pin:
 * states that expect no tick (stopped / error) are left alone;
 * the tick loop actually routes through the watchdog, not just the helper.
 
+A second defect followed from the first: the fallback lowered ``_target_hz``
+only, while ``fixed_delta_seconds`` -- the number the panel's sync chip and
+``/sessions/current`` print -- stayed at the posted rate. A 30 Hz run that had
+slowed to 20 Hz therefore still announced "同步模式 · 30 Hz", and the
+``run_fallback`` event claimed "降频到 20 Hz" even for a 10 Hz run that ``min()``
+had left alone. These tests pin the observable side of that too:
+
+* a degraded run really re-applies 20 Hz (``fixed_delta`` moves, substeps stay
+  legal) and ``tick_hz`` agrees with it;
+* a run already at/below the fallback rate changes no field at all;
+* a degraded preview changes its *pace* but not the world's step (deliberate),
+  and ``tick_hz`` is what tells the truth there;
+* the event text reports the value that took effect, or that nothing was
+  lowered;
+* a world that refuses the new settings still leaves the loop paced slowly and
+  records why.
+
 Run with ``python -m pytest tests/ -q`` (or ``python -m unittest discover -s
 tests`` where pytest is absent).
 """
+import copy
 import threading
 import unittest
 
@@ -223,6 +241,156 @@ class LoopWiringTest(unittest.TestCase):
             session._stop_evt.set()
             thread.join(timeout=5.0)
             carla_bridge.clear_tick_watch(session.id)
+
+
+class _FakeSettings:
+    """Only the settings fields ``_set_settings`` touches.
+
+    CARLA hands back a *copy* of its settings and stores a copy of what it is
+    given, so the fake does the same: a test must not pass by aliasing.
+    """
+
+    def __init__(self, delta=0.0):
+        self.synchronous_mode = False
+        self.fixed_delta_seconds = delta
+        self.max_substep_delta_time = 0.01
+        self.max_substeps = 1
+
+
+class _FakeWorld:
+    def __init__(self, delta):
+        self.settings = _FakeSettings(delta)
+        self.applied = []
+
+    def get_settings(self):
+        return copy.copy(self.settings)
+
+    def apply_settings(self, settings):
+        self.settings = copy.copy(settings)
+        self.applied.append(round(settings.fixed_delta_seconds, 5))
+
+
+def _status_session(state, target_hz):
+    """A Session that can answer ``status()``: exactly the fields it reads."""
+    session = _bare_session(state, target_hz)
+    session.id = "status"
+    session.error = None
+    session.config = {"map": "Town10HD", "algorithm": {"id": "carla.behavior"}}
+    session.tick = 0
+    session.traffic = []
+    session._traffic_report = []
+    session.walkers = []
+    session.show_route = False
+    session._route_points = []
+    session._route_draw_error = None
+    session._plan = []
+    session._plan_stats = {}
+    session.spawn_pose = None
+    session.route_waypoints = []
+    session.sync_lost = False
+    session.sync_lost_detail = None
+    session.sync_reasserts = 0
+    session.preview_camera = {}
+    session._fixed_delta = None
+    session._requested_delta = None
+    session.output_dir = ""
+    session.stop_reason = None
+    session.max_duration_s = None
+    session._arrival_stop_s = None
+    session._arrived_reported = False
+    session._ego_pose = lambda: None
+    session.follow_camera = lambda ego=None: None
+    return session
+
+
+class DegradedRunIsVisibleTest(unittest.TestCase):
+    """The fallback must show up in what the API hands out, not just pacing."""
+
+    def test_a_30hz_run_that_degrades_reports_20hz(self):
+        session = _status_session("running", 30.0)
+        session.world = _FakeWorld(1.0 / 30.0)
+        session._fixed_delta = 1.0 / 30.0
+        before = session.status()
+        self.assertTrue(before["sync_mode"])
+        self.assertAlmostEqual(before["fixed_delta"], 0.03333, places=4)
+        self.assertAlmostEqual(before["tick_hz"], 30.0)
+
+        _slow_ticks(session, DEGRADE_AFTER_OVERRUNS, 1.0 / 30.0)
+
+        after = session.status()
+        self.assertTrue(session.run_degraded)
+        self.assertNotEqual(before["fixed_delta"], after["fixed_delta"])
+        self.assertAlmostEqual(after["fixed_delta"], 0.05, places=4)
+        self.assertAlmostEqual(after["tick_hz"], 20.0)
+        # What the panel's chip derives from fixed_delta, i.e. the number the
+        # user reads: it now says 20, not 30.
+        self.assertEqual(round(1.0 / after["fixed_delta"]), 20)
+
+    def test_the_degraded_run_really_told_the_world(self):
+        session = _status_session("running", 50.0)
+        session.world = _FakeWorld(1.0 / 50.0)
+        session._fixed_delta = 1.0 / 50.0
+        _slow_ticks(session, DEGRADE_AFTER_OVERRUNS, 1.0 / 50.0)
+
+        self.assertEqual(session.world.applied, [0.05])
+        self.assertTrue(session.world.settings.synchronous_mode)
+        settings = session.world.settings
+        self.assertAlmostEqual(settings.fixed_delta_seconds, 0.05)
+        # The engine rejects fixed_delta > max_substep_delta_time * max_substeps.
+        self.assertLessEqual(settings.fixed_delta_seconds,
+                             settings.max_substep_delta_time * settings.max_substeps + 1e-9)
+        self.assertEqual(session.events[0]["detail"],
+                         "运行 tick 连续 5 次超出预算，降频到 20.0 Hz（原 50.0 Hz）")
+
+    def test_a_run_already_at_the_fallback_rate_changes_nothing(self):
+        session = _status_session("running", 10.0)
+        session.world = _FakeWorld(0.1)
+        session._fixed_delta = 0.1
+        before = session.status()
+        _slow_ticks(session, DEGRADE_AFTER_OVERRUNS, 0.1)
+        after = session.status()
+
+        # Judged (the flag is set) but not lowered: min() keeps the slower rate.
+        self.assertTrue(session.run_degraded)
+        self.assertEqual(before["fixed_delta"], after["fixed_delta"])
+        self.assertEqual(before["tick_hz"], after["tick_hz"])
+        self.assertEqual(after["fixed_delta"], 0.1)
+        self.assertEqual(after["tick_hz"], 10.0)
+        self.assertEqual(session.world.applied, [])
+        self.assertEqual([event["detail"] for event in session.events],
+                         ["运行 tick 连续 5 次超出预算，已是 10.0 Hz，不再降频"])
+
+    def test_a_degraded_preview_changes_its_pace_not_the_world_step(self):
+        session = _status_session("preview", PREVIEW_HZ)
+        session.world = _FakeWorld(1.0 / PREVIEW_HZ)
+        session._fixed_delta = 1.0 / PREVIEW_HZ
+        _slow_ticks(session, DEGRADE_AFTER_OVERRUNS, 1.0 / PREVIEW_HZ)
+        report = session.status()
+
+        self.assertTrue(session.preview_degraded)
+        self.assertAlmostEqual(report["tick_hz"], PREVIEW_FALLBACK_HZ)
+        # Deliberately untouched: a 2 s step per tick would multiply the physics
+        # work the preview fallback exists to avoid.
+        self.assertAlmostEqual(report["fixed_delta"], 0.03333, places=4)
+        self.assertEqual(session.world.applied, [])
+        self.assertEqual(session.events[0]["detail"],
+                         "预览 tick 连续 5 次超出预算，降频到 0.5 Hz（原 30.0 Hz）")
+
+    def test_a_refused_settings_change_keeps_the_slow_pace_and_is_recorded(self):
+        class _BrokenWorld:
+            def get_settings(self):
+                raise RuntimeError("simulator said no")
+
+        session = _bare_session("running", 30.0)
+        session.id = "broken"
+        session.world = _BrokenWorld()
+        _slow_ticks(session, DEGRADE_AFTER_OVERRUNS, 1.0 / 30.0)
+
+        self.assertEqual(session._target_hz, RUN_FALLBACK_HZ)
+        self.assertEqual([event["kind"] for event in session.events],
+                         ["run_fallback", "tick_rate_apply_error"])
+        self.assertIn("20.0 Hz", session.events[1]["detail"])
+        self.assertIn("simulator said no", session.events[1]["detail"])
 
 
 if __name__ == "__main__":

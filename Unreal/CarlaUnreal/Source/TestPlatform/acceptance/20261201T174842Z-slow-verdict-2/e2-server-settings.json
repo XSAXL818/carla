@@ -1,0 +1,12 @@
+{
+  "map": "Carla/Maps/Town10HD_Opt",
+  "synchronous_mode": true,
+  "fixed_delta_seconds": 0.05,
+  "implied_hz": 20.0,
+  "no_rendering_mode": false,
+  "substepping": true,
+  "max_substep_delta_time": 0.0105,
+  "max_substeps": 5,
+  "elapsed_seconds": 316.10565765947104,
+  "frame": 1083
+}

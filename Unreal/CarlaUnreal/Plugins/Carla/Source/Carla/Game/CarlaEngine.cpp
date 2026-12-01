@@ -96,28 +96,42 @@ static TAutoConsoleVariable<int32> CVarCarlaMultiGpuVerifyFrames(
 #endif // !UE_BUILD_SHIPPING
 
 /// Synchronous mode: how long to wait for the next tick cue before returning to
-/// asynchronous mode. Two independent thresholds, both in seconds, both disabled
-/// by 0 — and both bounded, because the game thread cannot wait forever:
+/// asynchronous mode. Four independent thresholds, all in seconds, all disabled
+/// by 0 — and all bounded, because the game thread cannot wait forever:
 ///
 ///  - carla.SyncCueGrace: the polite threshold. It only fires once the RPC port
-///    has no client connection left (see QuerySyncClientPresence). A client that
-///    is merely slow — a heavy agent step, a debugger pause, a suspended or
-///    descheduled process — keeps its rpclib session ESTABLISHED and is waited
-///    for, however long its gap, because that is what synchronous mode *is*.
+///    has no client connection left (see QuerySyncClientPresence).
+///  - carla.SyncCueSilenceGrace: the "connected but silent" threshold. A client
+///    whose rpclib session is still ESTABLISHED but that has not cued for this
+///    long is hung, not slow: a normal synchronous frame is the fixed delta
+///    (20-30 Hz, i.e. tens of milliseconds), and the one legitimate multi-second
+///    gap — a map load the backend is waiting for — is exempted while a world
+///    travel is pending. Without this, a suspended backend sat out
+///    carla.SyncCueCeiling (300 s): the panel could not paint for five minutes,
+///    the same freeze the 60 s grace exists to stop, just with the process alive
+///    instead of killed (2026-12-01 stop/outage review, finding 2).
 ///  - carla.SyncCueCeiling: the guarantee. It fires regardless of connections.
 ///    "Any connection exists" is not "the client that cues is alive": a second
 ///    client (a monitor, a notebook, another tool) holding the RPC port keeps
 ///    the grace from ever firing, so a killed cue-ing client would freeze the
 ///    editor forever. The ceiling bounds that wait unconditionally.
 ///
-/// Both at 0 is upstream CARLA's "wait forever".
+/// All at 0 is upstream CARLA's "wait forever".
+///
+/// carla.SyncCueAbsentGrace is the fourth, much smaller threshold: how long an
+/// already-absent client is given before the wait is abandoned. The grace above
+/// answers "how long may a silent-but-connected client keep me waiting"; this one
+/// answers "how long may a *disconnected* one", and the two are not the same
+/// question. Presence is decided by the OS in microseconds, so an absent client
+/// used to cost the full 60 s grace before anybody looked — the panel saw a
+/// 60.1 s freeze for an outage the socket table had already described.
 static TAutoConsoleVariable<float> CVarCarlaSyncCueGrace(
     TEXT("carla.SyncCueGrace"),
     60.0f,
     TEXT("Synchronous mode: seconds without a tick cue before the simulator returns to asynchronous mode, ")
     TEXT("once no client is connected to the RPC port any more (0 = no grace-based recovery; default 60). ")
-    TEXT("A slow but still connected client is never ejected by this threshold; see carla.SyncCueCeiling ")
-    TEXT("for the bound that applies even while clients are connected."),
+    TEXT("A still-connected client is not ejected by this threshold; carla.SyncCueSilenceGrace (connected ")
+    TEXT("but silent) and carla.SyncCueCeiling (unconditional) bound that case."),
     ECVF_Default);
 
 static TAutoConsoleVariable<float> CVarCarlaSyncCueCeiling(
@@ -132,14 +146,61 @@ static TAutoConsoleVariable<float> CVarCarlaSyncCueCeiling(
 
 /// Pre-ceiling name of the grace threshold, kept so an existing
 /// `carla.SyncCueTimeout` setting still means what it did: unset (-1) defers to
-/// carla.SyncCueGrace; 0 disables the whole watchdog (both thresholds), which is
+/// carla.SyncCueGrace; 0 disables the whole watchdog (every threshold), which is
 /// upstream CARLA's wait forever; a value above 0 overrides the grace.
 static TAutoConsoleVariable<float> CVarCarlaSyncCueTimeout(
     TEXT("carla.SyncCueTimeout"),
     -1.0f,
     TEXT("Legacy alias of carla.SyncCueGrace: -1 (default) defers to it; 0 disables the whole synchronous ")
-    TEXT("watchdog, both thresholds included, i.e. waits forever as upstream CARLA does; a value above 0 ")
-    TEXT("overrides the grace threshold (the ceiling still bounds the wait)."),
+    TEXT("watchdog, every threshold included, i.e. waits forever as upstream CARLA does; a value above 0 ")
+    TEXT("overrides the grace threshold (the ceiling and the silence grace still bound the wait)."),
+    ECVF_Default);
+
+/// How long a wait survives *after* the OS says no client is connected to the RPC
+/// port any more. This is what turns a killed client from a 60 s freeze into a
+/// ~2 s one: the presence query runs from the first second of the wait instead of
+/// only after carla.SyncCueGrace has already expired.
+///
+/// It stays a threshold rather than "abandon on the first absent reading" on
+/// purpose: a connection is re-established by a client that reconnects, and a
+/// query taken in the half-second a restarted client needs would otherwise eject
+/// a client that is coming right back. 0 restores the old behaviour, where
+/// absence is only consulted once the grace is spent.
+static TAutoConsoleVariable<float> CVarCarlaSyncCueAbsentGrace(
+    TEXT("carla.SyncCueAbsentGrace"),
+    2.0f,
+    TEXT("Synchronous mode: seconds to wait after no client is connected to the RPC port any more before ")
+    TEXT("returning to asynchronous mode (0 = only consult absence once carla.SyncCueGrace is spent; ")
+    TEXT("default 2). Presence is read from the OS socket table from the first second of the wait, so this ")
+    TEXT("is the whole cost of a killed client. A client that is still connected is never affected -- ")
+    TEXT("carla.SyncCueSilenceGrace, carla.SyncCueGrace and carla.SyncCueCeiling bound that case."),
+    ECVF_Default);
+
+/// How long a client that is still connected may stay silent before the wait is
+/// abandoned. This is the hung-process counterpart of carla.SyncCueAbsentGrace:
+/// the socket is ESTABLISHED (so the process is there and no reconnect is
+/// coming), but nothing cues. A backend that is suspended — or stuck in a
+/// Python call nobody will time out — looks exactly like this, and before this
+/// threshold the only exit was carla.SyncCueCeiling at 300 s, which left the
+/// editor's game thread, and with it the panel, frozen for five minutes.
+///
+/// Why a "slow frame" cannot be mistaken for this: a synchronous frame is the
+/// fixed delta the client asked for (the panel's runs are 20-30 Hz, 33-50 ms),
+/// and the backend degrades its rate instead of letting one tick run long. The
+/// one legitimate gap of this scale is a map load the backend is waiting for;
+/// the check is skipped while FCarlaEngine_IsWorldTravelPending() says the load
+/// is still in flight, so a 30-90 s (or cold-cache longer) load is never cut.
+/// A debugger held on a breakpoint longer than this *will* now lose synchronous
+/// mode — that is the documented cost of an unattended server; raise the value
+/// or set 0 (which falls back to carla.SyncCueCeiling) when debugging that way.
+static TAutoConsoleVariable<float> CVarCarlaSyncCueSilenceGrace(
+    TEXT("carla.SyncCueSilenceGrace"),
+    120.0f,
+    TEXT("Synchronous mode: seconds without a tick cue after which the simulator returns to asynchronous ")
+    TEXT("mode even though a client is still connected to the RPC port (0 = never; default 120). This is ")
+    TEXT("the hung-client case, not the slow one: a synchronous frame is tens of milliseconds and a map ")
+    TEXT("load is exempted while a world travel is pending. Firing logs an Error naming this criterion and ")
+    TEXT("clears synchronous_mode and fixed_delta_seconds under the clients."),
     ECVF_Default);
 
 namespace
@@ -1072,21 +1133,33 @@ void FCarlaEngine::OnPreTick(UWorld *World, ELevelTick TickType, float DeltaSeco
   // A synchronous client that dies (the test platform backend window is closed,
   // or the process is killed) can never send the next tick cue, and waiting for
   // it freezes the game thread, and with it the panel that has to report the
-  // disconnection. Two thresholds bound that wait (see the cvars above):
+  // disconnection. Three thresholds bound that wait (see the cvars above):
   //
+  //  - carla.SyncCueAbsentGrace: give up ~2 s after the port stopped having any
+  //    client at all. This is the client the OS already told us is gone, checked
+  //    from the first second of the wait rather than after the grace.
+  //  - carla.SyncCueSilenceGrace: give up once a client that is *still*
+  //    connected has been silent long enough to be hung rather than slow. The
+  //    socket says the process exists; the silence says it will not cue again.
+  //    Skipped while a world travel is pending (a map load is the one legitimate
+  //    long gap), so this cannot cut a load.
   //  - carla.SyncCueGrace: give up once no client is connected to the RPC port
-  //    any more. A client that is merely slow keeps its connection and is
-  //    waited for, because that is what synchronous mode is.
+  //    any more (the polite, slow path kept for anyone who disabled the two
+  //    fast ones).
   //  - carla.SyncCueCeiling: give up regardless of connections. "Somebody is
   //    connected" is not "the client that cues is alive": a second client
   //    holding the port (a monitor, a notebook, another tool) must not turn a
   //    dead cue-ing client into an unbounded freeze. This is the guarantee.
   //
-  // 0 disables a threshold; carla.SyncCueTimeout=0 disables both (upstream
-  // CARLA's wait forever).
+  // 0 disables a threshold; carla.SyncCueTimeout=0 disables all of them
+  // (upstream CARLA's wait forever).
   const double SyncWaitStarted = FPlatformTime::Seconds();
   ESyncClientPresence ClientPresence = ESyncClientPresence::Unknown;
   double PresenceCheckedAt = 0.0;
+  // When the port first read "no client", 0 while it reads "connected" or
+  // before the first read; the absence is clocked so a client that reconnects
+  // inside carla.SyncCueAbsentGrace is not ejected for it.
+  double AbsentSince = 0.0;
   bool bReportedWaitingForLiveClient = false;
   do
   {
@@ -1104,15 +1177,98 @@ void FCarlaEngine::OnPreTick(UWorld *World, ELevelTick TickType, float DeltaSeco
         ? TEXT("carla.SyncCueTimeout")
         : TEXT("carla.SyncCueGrace");
     const float SyncCueCeilingSeconds = CVarCarlaSyncCueCeiling.GetValueOnGameThread();
+    const float SyncCueAbsentGraceSeconds = CVarCarlaSyncCueAbsentGrace.GetValueOnGameThread();
+    const float SyncCueSilenceGraceSeconds = CVarCarlaSyncCueSilenceGrace.GetValueOnGameThread();
     const bool bWatchdogEnabled = LegacySyncCueTimeoutSeconds != 0.0f;
     const bool bGraceEnabled = bWatchdogEnabled && (SyncCueGraceSeconds > 0.0f);
     const bool bCeilingEnabled = bWatchdogEnabled && (SyncCueCeilingSeconds > 0.0f);
-    if (bSynchronousMode && (bGraceEnabled || bCeilingEnabled))
+    const bool bAbsentGraceEnabled = bWatchdogEnabled && (SyncCueAbsentGraceSeconds > 0.0f);
+    // Tied to bGraceEnabled so carla.SyncCueGrace=0 keeps its meaning: "wait for
+    // a connected client, bounded only by the ceiling".
+    const bool bSilenceGraceEnabled =
+        bWatchdogEnabled && bGraceEnabled && (SyncCueSilenceGraceSeconds > 0.0f);
+    if (bSynchronousMode && (bGraceEnabled || bCeilingEnabled || bSilenceGraceEnabled))
     {
       const double Now = FPlatformTime::Seconds();
       const double WaitedSeconds = Now - SyncWaitStarted;
       bool bAbandonWait = false;
-      if (bCeilingEnabled && (WaitedSeconds > SyncCueCeilingSeconds))
+      // The presence query is cheap but not free. While somebody is connected it
+      // runs once a second (that is all a connection loss needs); the moment it
+      // reads "nobody", the countdown is short enough to warrant four reads a
+      // second, so a client that reconnects is noticed before AbsentGrace runs
+      // out. The silence grace needs the same reading, because "connected" is
+      // half of its criterion.
+      if (bAbsentGraceEnabled || bSilenceGraceEnabled)
+      {
+        const double PresenceInterval =
+            (ClientPresence == ESyncClientPresence::Absent) ? 0.25 : 1.0;
+        if (Now - PresenceCheckedAt >= PresenceInterval)
+        {
+          PresenceCheckedAt = Now;
+          ClientPresence = QuerySyncClientPresence(RPCPort);
+        }
+      }
+      if (bAbsentGraceEnabled && (ClientPresence == ESyncClientPresence::Absent))
+      {
+        if (AbsentSince == 0.0)
+        {
+          AbsentSince = Now;
+          UE_LOG(LogCarla, Log,
+              TEXT("Synchronous mode: no client is connected to RPC port %u any more (%.1f s into the wait "
+                   "for a tick cue); returning to asynchronous mode in %.0f s unless one reconnects "
+                   "(carla.SyncCueAbsentGrace=%.0f s, 0 = only wait for the grace)."),
+              static_cast<uint32>(RPCPort), WaitedSeconds, SyncCueAbsentGraceSeconds,
+              SyncCueAbsentGraceSeconds);
+        }
+        else if (Now - AbsentSince >= SyncCueAbsentGraceSeconds)
+        {
+          // Same verdict as the grace path below, reached without making the
+          // game thread (and the panel that reports it) pay for the grace: the
+          // client is gone, nothing is connected, and no cue can arrive.
+          UE_LOG(LogCarla, Error,
+              TEXT("Synchronous mode lost: no tick cue for %.0f s and no client is connected to RPC port %u "
+                   "any more (carla.SyncCueAbsentGrace=%.0f s). Returning to asynchronous mode so the game "
+                   "thread keeps running: clients now read synchronous_mode=false and "
+                   "fixed_delta_seconds=None, so a client that samples or records at a fixed delta is no "
+                   "longer driven by this server. Raise carla.SyncCueAbsentGrace to wait longer after a "
+                   "disconnect, or set it to 0 to only consult absence once %s (currently %.0f s) is spent."),
+              WaitedSeconds, static_cast<uint32>(RPCPort), SyncCueAbsentGraceSeconds,
+              GraceCvarName, SyncCueGraceSeconds);
+          bAbandonWait = true;
+        }
+      }
+      else
+      {
+        AbsentSince = 0.0;
+      }
+      // A connected client that has been silent this long is hung, not slow:
+      // the socket rules out "it was killed" (the absent-grace case) and rules
+      // in "the process is still there, it just stopped cue-ing" — a suspended
+      // backend, or one blocked in a call with no timeout. A normal synchronous
+      // frame is the fixed delta (tens of milliseconds) and the panel's backend
+      // degrades its rate rather than letting a tick run long; the one
+      // legitimate gap of this scale is a map load, which is why a pending
+      // world travel skips the check.
+      if (!bAbandonWait && bSilenceGraceEnabled &&
+          (ClientPresence == ESyncClientPresence::Present) &&
+          (WaitedSeconds > SyncCueSilenceGraceSeconds) &&
+          !FCarlaEngine_IsWorldTravelPending(World))
+      {
+        UE_LOG(LogCarla, Error,
+            TEXT("Synchronous mode lost: a client is still connected to RPC port %u, but no tick cue has "
+                 "arrived for %.0f s, which reached carla.SyncCueSilenceGrace (%.0f s) -- criterion: "
+                 "connected but silent, i.e. the process is there and hung rather than gone or slow, and "
+                 "no world travel is pending that would explain the gap. Returning to asynchronous mode "
+                 "so the game thread keeps running: clients now read synchronous_mode=false and "
+                 "fixed_delta_seconds=None, so a client that samples or records at a fixed delta is no "
+                 "longer driven by this server. Raise carla.SyncCueSilenceGrace (currently %.0f s) if a "
+                 "live client legitimately pauses that long, or set it to 0 to only bound this case with "
+                 "carla.SyncCueCeiling (%.0f s)."),
+            static_cast<uint32>(RPCPort), WaitedSeconds, SyncCueSilenceGraceSeconds,
+            SyncCueSilenceGraceSeconds, SyncCueCeilingSeconds);
+        bAbandonWait = true;
+      }
+      if (!bAbandonWait && bCeilingEnabled && (WaitedSeconds > SyncCueCeilingSeconds))
       {
         // The guarantee. Say plainly that connections may still exist: this is
         // not "the client is gone", it is "the cue-ing client has been silent
@@ -1129,11 +1285,12 @@ void FCarlaEngine::OnPreTick(UWorld *World, ELevelTick TickType, float DeltaSeco
             SyncCueCeilingSeconds);
         bAbandonWait = true;
       }
-      else if (bGraceEnabled && (WaitedSeconds > SyncCueGraceSeconds))
+      else if (!bAbandonWait && bGraceEnabled && (WaitedSeconds > SyncCueGraceSeconds))
       {
         // The OS query is cheap but not free: once a second is far more than
-        // enough to notice a connection that went away.
-        if (Now - PresenceCheckedAt >= 1.0)
+        // enough to notice a connection that went away. (With the absent grace
+        // on, the value is already fresh from the poll above.)
+        if (!bAbsentGraceEnabled && (Now - PresenceCheckedAt >= 1.0))
         {
           PresenceCheckedAt = Now;
           ClientPresence = QuerySyncClientPresence(RPCPort);
@@ -1146,11 +1303,12 @@ void FCarlaEngine::OnPreTick(UWorld *World, ELevelTick TickType, float DeltaSeco
             UE_LOG(LogCarla, Warning,
                 TEXT("No tick cue for %.0f s in synchronous mode, but a client is still connected "
                      "to RPC port %u: waiting for it (synchronous mode lets a live client set the pace, "
-                     "so the world is paused, not wedged). %s=%.0f s; the wait is still bounded by "
-                     "carla.SyncCueCeiling=%.0f s (0 = never), which returns the world to asynchronous "
-                     "mode even while clients stay connected."),
+                     "so the world is paused, not wedged). %s=%.0f s. carla.SyncCueSilenceGrace=%.0f s "
+                     "(0 = only the ceiling applies) ends the wait once a connected client has been "
+                     "silent that long, and carla.SyncCueCeiling=%.0f s bounds it unconditionally "
+                     "(0 = never) even while clients stay connected."),
                 WaitedSeconds, static_cast<uint32>(RPCPort), GraceCvarName, SyncCueGraceSeconds,
-                SyncCueCeilingSeconds);
+                SyncCueSilenceGraceSeconds, SyncCueCeilingSeconds);
           }
         }
         else
@@ -1161,8 +1319,9 @@ void FCarlaEngine::OnPreTick(UWorld *World, ELevelTick TickType, float DeltaSeco
               TEXT("Synchronous mode lost: no tick cue for %.0f s and %s. Returning to asynchronous "
                    "mode so the game thread keeps running: clients now read synchronous_mode=false "
                    "and fixed_delta_seconds=None, so a client that samples or records at a fixed "
-                   "delta is no longer driven by this server. Raise %s (currently %.0f s) or set both "
-                   "carla.SyncCueGrace and carla.SyncCueCeiling to 0 to wait forever."),
+                   "delta is no longer driven by this server. Raise %s (currently %.0f s), raise "
+                   "carla.SyncCueSilenceGrace, or set carla.SyncCueGrace, carla.SyncCueSilenceGrace "
+                   "and carla.SyncCueCeiling to 0 (or carla.SyncCueTimeout=0) to wait forever."),
               WaitedSeconds,
               (ClientPresence == ESyncClientPresence::Absent)
                   ? TEXT("no client is connected to the RPC port any more")

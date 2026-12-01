@@ -1,0 +1,14 @@
+t=0.000 taskkill /T /F /PID 25928
+SUCCESS: The process with PID 26316 (child process of PID 25928) has been terminated. | SUCCESS: The process with PID 25928 (child process of PID 29004) has been terminated.
+panel logged the liveness change at t=2.26 s  (port 8765 still listening: False)
+shot 1 requested at t=3.48 s -> a2-burst-1-t3.48s.png
+shot 2 requested at t=4.17 s -> a2-burst-2-t4.17s.png
+shot 3 requested at t=4.85 s -> a2-burst-3-t4.85s.png
+shot 4 requested at t=5.58 s -> a2-burst-4-t5.58s.png
+shot 5 requested at t=6.25 s -> a2-burst-5-t6.25s.png
+shot 6 requested at t=6.92 s -> a2-burst-6-t6.92s.png
+shot 7 requested at t=7.63 s -> a2-burst-7-t7.63s.png
+shot 8 requested at t=8.30 s -> a2-burst-8-t8.30s.png
+--- panel log lines after the change ---
+LogCarla: Error: Synchronous mode lost: no tick cue for 2 s and no client is connected to RPC port 2000 any more (carla.SyncCueAbsentGrace=2 s). Returning to asynchronous mode so the game thread keeps running: clients now read synchronous_mode=false and fixed_delta_seconds=None, so a client that samples or records at a fixed delta is no longer driven by this server. Raise carla.SyncCueAbsentGrace to wait longer after a disconnect, or set it to 0 to only consult absence once carla.SyncCueGrace (currently 60 s) is spent.
+LogTestPlatformUI: backend liveness: nothing is listening on http://127.0.0.1:8765 any more -- the backend process is gone (1326.5 s after panel construction)

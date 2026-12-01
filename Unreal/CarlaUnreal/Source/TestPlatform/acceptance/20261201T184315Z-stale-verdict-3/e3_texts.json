@@ -1,0 +1,73 @@
+{
+  "run_fallback_hz": 20.0,
+  "degrade_after_overruns": 5,
+  "cases": [
+    {
+      "name": "faster run cut to the fallback rate",
+      "target_hz_before": 30.0,
+      "applied_hz": 20.0,
+      "events": [
+        {
+          "t": 0.0,
+          "kind": "run_fallback",
+          "detail": "运行 tick 连续 6 次超出预算，降频到 20.0 Hz（原 30.0 Hz）"
+        }
+      ],
+      "target_hz_after": 20.0
+    },
+    {
+      "name": "slower run kept at its own rate",
+      "target_hz_before": 10.0,
+      "applied_hz": 10.0,
+      "events": [
+        {
+          "t": 0.0,
+          "kind": "run_fallback",
+          "detail": "运行 tick 连续 6 次超出预算，已是 10.0 Hz，不再降频"
+        }
+      ],
+      "target_hz_after": 10.0
+    },
+    {
+      "name": "re-apply failed",
+      "target_hz_before": 50.0,
+      "applied_hz": 20.0,
+      "events": [
+        {
+          "t": 0.0,
+          "kind": "run_fallback",
+          "detail": "运行 tick 连续 6 次超出预算，降频到 20.0 Hz（原 50.0 Hz）"
+        },
+        {
+          "t": 0.0,
+          "kind": "tick_rate_apply_error",
+          "detail": "run_fallback：把固定步长改为 20.0 Hz 失败：world settings refused (fake)"
+        }
+      ],
+      "target_hz_after": 20.0
+    }
+  ],
+  "details": [
+    {
+      "case": "faster run cut to the fallback rate",
+      "kind": "run_fallback",
+      "detail": "运行 tick 连续 6 次超出预算，降频到 20.0 Hz（原 30.0 Hz）"
+    },
+    {
+      "case": "slower run kept at its own rate",
+      "kind": "run_fallback",
+      "detail": "运行 tick 连续 6 次超出预算，已是 10.0 Hz，不再降频"
+    },
+    {
+      "case": "re-apply failed",
+      "kind": "run_fallback",
+      "detail": "运行 tick 连续 6 次超出预算，降频到 20.0 Hz（原 50.0 Hz）"
+    },
+    {
+      "case": "re-apply failed",
+      "kind": "tick_rate_apply_error",
+      "detail": "run_fallback：把固定步长改为 20.0 Hz 失败：world settings refused (fake)"
+    }
+  ],
+  "distinct_details": true
+}
