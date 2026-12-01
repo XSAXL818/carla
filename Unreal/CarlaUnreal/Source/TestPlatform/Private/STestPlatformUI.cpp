@@ -274,6 +274,17 @@ void STestPlatformUI::Construct(const FArguments& InArgs)
 				.Visibility_Lambda([this]() { return RunBarVisibility(); })
 				[MakeRunBar()]
 			]
+			// The gate the config page hides behind: it owns the config area's
+			// space until the backend answers and its catalog is loaded (see
+			// MakeBackendGate and TestPlatformBackendStartState.h). Mutually
+			// exclusive with the config area below -- both ask ConfigVisibility.
+			+ SVerticalBox::Slot()
+			.FillHeight(1.f)
+			[
+				SNew(SBox)
+				.Visibility_Lambda([this]() { return GateVisibility(); })
+				[MakeBackendGate()]
+			]
 			// The config area: the left/right columns and the mid-lower cards.
 			// Collapsed as a unit during a run (F1), which is what used to happen
 			// to the *whole* panel -- taking the 停止 button with it.
@@ -325,70 +336,6 @@ void STestPlatformUI::Construct(const FArguments& InArgs)
 			.VAlign(VAlign_Center)
 			[
 				MakeLoadingOverlay()
-			]
-		]
-		// backend offline / starting / waiting to be adopted
-		+ SOverlay::Slot()
-		[
-			SNew(SBox)
-			.Visibility_Lambda([this]() { return OfflineCardVisibility(); })
-			.HAlign(HAlign_Center)
-			.VAlign(VAlign_Center)
-			[
-				Card(SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-					[
-						SNew(STextBlock)
-						.Text_Lambda([this]() { return OfflineTitle(); })
-						.Font(F(14, true)).ColorAndOpacity(FSlateColor(ColWarn))
-					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
-					[
-						SNew(STextBlock)
-						.Text_Lambda([this]() { return OfflineHint(); })
-						.Font(F(11)).ColorAndOpacity(FSlateColor(ColMuted))
-						.WrapTextAt(600.f).AutoWrapText(true)
-					]
-					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-					.Padding(FMargin(0.f, 8.f, 0.f, 0.f))
-					[
-						SNew(STextBlock)
-						.Text_Lambda([this]() { return FText::FromString(BackendStartError); })
-						.Font(F(10, true)).ColorAndOpacity(FSlateColor(ColWarn))
-						.Visibility_Lambda([this]() { return OfflineErrorVisibility(); })
-						.WrapTextAt(600.f).AutoWrapText(true)
-					]
-					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-					.Padding(FMargin(0.f, 12.f, 0.f, 0.f))
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
-						[
-							SNew(SButton)
-							.ButtonStyle(&BtnPrimary())
-							.ContentPadding(FMargin(18.f, 6.f))
-							.Visibility_Lambda([this]() { return StartBackendButtonVisibility(); })
-							.IsEnabled_Lambda([this]() { return IsStartBackendEnabled(); })
-							.OnClicked_Lambda([this]()
-							{
-								RequestBackendStart();
-								return FReply::Handled();
-							})
-							[
-								SNew(STextBlock)
-								.Text_Lambda([this]() { return StartBackendLabel(); })
-								.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColInk))
-							]
-						]
-						+ SHorizontalBox::Slot().AutoWidth()
-						[
-							SNew(SButton)
-							.ButtonStyle(&BtnGhost())
-							.ContentPadding(FMargin(16.f, 6.f))
-							.OnClicked_Lambda([this]() { ReloadCatalog(); return FReply::Handled(); })
-							[Text(LOCTEXT("Retry", "重试").ToString(), 11)]
-						]
-					])
 			]
 		]
 	];
@@ -603,7 +550,37 @@ EVisibility STestPlatformUI::ConfigVisibility() const
 	{
 		return EVisibility::Collapsed;
 	}
+	// The gate owns this space while the backend cannot serve a catalog: every
+	// list on this screen is the backend's, so showing it early shows empty
+	// lists that read as an empty project.
+	if (GateVisibility() == EVisibility::Visible)
+	{
+		return EVisibility::Collapsed;
+	}
 	return (bRunMode && !bRunExpanded) ? EVisibility::Collapsed : EVisibility::Visible;
+}
+
+EVisibility STestPlatformUI::GateVisibility() const
+{
+	// The 后端启动门. It is up from the first frame the panel is on screen, and
+	// it lifts only on *both* halves of a working backend:
+	//
+	//   /health answers          the process is up
+	//   the catalog is loaded    there is something to configure
+	//
+	// IsBackendReady() alone is not enough either way: it stays true after the
+	// backend dies (nothing unreads the maps), and it is false for the whole
+	// first second while /maps is being read -- so the pair is what the gate asks
+	// for, and dropping either one gives a page that lies.
+	//
+	// A run is the one case that does not gate: the config area is locked there
+	// and the top bar's 服务器 chip already reports the outage. A gate over a
+	// driving session would be noise at the worst moment.
+	if (!bUIVisible || bRunMode)
+	{
+		return EVisibility::Collapsed;
+	}
+	return (IsBackendReachable() && IsBackendReady()) ? EVisibility::Collapsed : EVisibility::Visible;
 }
 
 EVisibility STestPlatformUI::RunBarVisibility() const
@@ -630,6 +607,12 @@ EVisibility STestPlatformUI::BottomBarVisibility() const
 	// already showing the same verb, so a run displayed 「停止并导出」 twice in a
 	// row, and printed 「运行中 · …」 twice in two different formats.
 	if (!bUIVisible)
+	{
+		return EVisibility::Collapsed;
+	}
+	// The gate carries its own verbs and its own status; 「进入 CARLA 世界」 is
+	// meaningless before there is a catalog to enter the world with.
+	if (GateVisibility() == EVisibility::Visible)
 	{
 		return EVisibility::Collapsed;
 	}
@@ -2845,92 +2828,188 @@ bool STestPlatformUI::IsBackendReady() const
 
 bool STestPlatformUI::IsBackendReachable() const
 {
-	// HasBackendAnswer() keeps the card from claiming "not running" before the
-	// first /health has come back: until then the state is simply unknown.
+	// HasBackendAnswer() keeps the gate from claiming "not running" before the
+	// first /health has come back: until then the state is simply unknown, and
+	// "unknown" must not read as "the process is dead".
 	return Api.IsValid() && Api->HasBackendAnswer() && Api->IsBackendResponding();
 }
 
-EVisibility STestPlatformUI::OfflineCardVisibility() const
+// ---------------------------------------------------------------------- //
+// the backend gate — the config page hides behind it
+// (state machine: Source/TestPlatform/Public/TestPlatformBackendStartState.h)
+// ---------------------------------------------------------------------- //
+bool STestPlatformUI::BackendAutoStartEnabled() const
 {
-	// Hidden only when the backend is answering *and* its catalog is loaded.
-	// Because liveness is a live /health fact rather than "the catalog loaded
-	// once", closing the backend window brings the card back over the cached
-	// lists, which is what the operator needs to see.
-	const bool bUsable = IsBackendReachable() && Api.IsValid() && Api->IsReady();
-	return (bUIVisible && !bUsable) ? EVisibility::Visible : EVisibility::Collapsed;
+	// Two switches decide this (the project setting and the cvar) and the module
+	// owns both, so the panel asks instead of reading them; default to on if
+	// nothing is bound, because the gate's automatic path is what the page was
+	// built around.
+	return IsBackendAutoStartEnabled ? IsBackendAutoStartEnabled() : true;
 }
 
-FText STestPlatformUI::OfflineTitle() const
+FText STestPlatformUI::GateTitle() const
 {
-	if (!Api.IsValid())
+	if (bGateFailed)
 	{
-		return LOCTEXT("OfflineNoApi", "配置后端未运行");
+		return LOCTEXT("GateFailedTitle", "后端没有就绪");
 	}
-	// Three distinct states, so the card never says "not running" while the
-	// backend answers: probing (no answer yet), adopting (answer, no catalog
-	// yet), unreachable (the last probe got no answer).
-	if (!Api->HasBackendAnswer())
+	return LOCTEXT("GateTitle", "正在启动后端");
+}
+
+FText STestPlatformUI::GateProgress() const
+{
+	if (bGateFailed)
+	{
+		// The verdict below says it all; a frozen "0.0 s" next to it would read
+		// as a stalled clock.
+		return FText::GetEmpty();
+	}
+	// 阶段 + 已等待秒数. The seconds are the proof that the panel is alive and
+	// the wait is bounded: a gate without a clock is indistinguishable from a
+	// hang, which is exactly what the old "waiting" state looked like.
+	const double Elapsed = FMath::Max(0.0, FPlatformTime::Seconds() - GateOpenedAt);
+	FString Phase;
+	switch (GatePhase)
+	{
+	case TestPlatformBackendStart::EPhase::Launching:
+		Phase = LOCTEXT("GatePhaseLaunching", "正在启动后端进程…").ToString();
+		break;
+	case TestPlatformBackendStart::EPhase::Catalog:
+		Phase = LOCTEXT("GatePhaseCatalog", "正在加载地图与车辆清单…").ToString();
+		break;
+	case TestPlatformBackendStart::EPhase::Probing:
+	case TestPlatformBackendStart::EPhase::None:
+	default:
+		Phase = LOCTEXT("GatePhaseProbing", "等待后端应答…").ToString();
+		break;
+	}
+	return FText::FromString(FString::Printf(TEXT("%s %.1f s"), *Phase, Elapsed));
+}
+
+FText STestPlatformUI::GateHint() const
+{
+	if (bGateFailed)
+	{
+		if (IsBackendReachable())
+		{
+			// Up but useless: restarting cannot fix a catalog the backend refuses
+			// to serve, so point at its own error output instead of at 「重试」.
+			// (The line above already says *what* is missing, so this one is only
+			// about what to do.)
+			return LOCTEXT("GateHintCatalog",
+				"先看终端窗口里后端报的错，再点「重试」重新读取；重新启动一个后端没有用——"
+				"第二个实例绑不上同一个端口。");
+		}
+		// The verdict above already says the process never answered; this line is
+		// the way out, not a second diagnosis.
+		return LOCTEXT("GateHintProcess",
+			"点「重试」重新发起启动；或点「手动启动」自己开一个终端跑 launch.ps1；"
+			"「日志位置」会写出窗口标题与命令。");
+	}
+	if (!IsBackendReachable())
+	{
+		if (!BackendAutoStartEnabled())
+		{
+			return LOCTEXT("GateHintNoAuto",
+				"后端自动启动已关闭（BackendAutoStart / TestPlatform.BackendAutoStart），"
+				"需要你启动它；起来之后这个页面会自己打开，不用刷新。");
+		}
+		return LOCTEXT("GateHintWaiting",
+			"地图、路线、车辆与算法都由后端提供；它启动后这个页面会自己打开，不用刷新。");
+	}
+	return LOCTEXT("GateHintCatalogLoading", "后端已应答，正在读取地图、车辆与算法列表。");
+}
+
+FText STestPlatformUI::GateVerdict() const
+{
+	// A refused launch says more than "no answer in 45 s", so it wins while the
+	// process is down.
+	if (!IsBackendReachable() && !BackendStartError.IsEmpty())
+	{
+		return FText::FromString(BackendStartError);
+	}
+	const int32 WindowSeconds = FMath::RoundToInt(BackendStartTimeoutSeconds);
+	if (IsBackendReachable())
 	{
 		return FText::FromString(FString::Printf(
-			TEXT("正在检测后端（%s）…"), *FTestPlatformApi::RootUrl()));
-	}
-	if (Api->IsBackendResponding())
-	{
-		return LOCTEXT("OfflineAdopting", "后端已响应，正在接管…");
+			TEXT("后端进程已经启动，但 %d 秒内没有拉到地图与车辆清单（读 %s 没有成功）。"),
+			WindowSeconds, *FTestPlatformApi::RootUrl()));
 	}
 	return FText::FromString(FString::Printf(
-		TEXT("配置后端未运行（%s）"), *FTestPlatformApi::RootUrl()));
+		TEXT("后端进程没有起来：%d 秒内 %s 没有应答。"),
+		WindowSeconds, *FTestPlatformApi::RootUrl()));
 }
 
-FText STestPlatformUI::OfflineHint() const
+EVisibility STestPlatformUI::GateVerdictVisibility() const
 {
-	if (!Api.IsValid() || !Api->HasBackendAnswer())
-	{
-		return LOCTEXT("OfflineProbingHint", "正在等待后端应答…");
-	}
-	if (!Api->IsBackendResponding())
-	{
-		return LOCTEXT("OfflineHint",
-			"地图、路线与仿真会话都由它提供；启动后会自动接管，无需手动刷新。\n"
-			"点「启动后端」在终端窗口中启动它，也可以手动运行 python run.py。");
-	}
-	if (!Api->IsReady())
-	{
-		return LOCTEXT("OfflineAdoptingHint",
-			"后端已经应答，正在读取地图、车辆与算法列表；读完后这张卡片会自动消失。");
-	}
-	return FText::GetEmpty();
+	return bGateFailed ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
-EVisibility STestPlatformUI::OfflineErrorVisibility() const
+EVisibility STestPlatformUI::GateLastErrorVisibility() const
 {
-	return (!IsBackendReachable() && !BackendStartError.IsEmpty())
+	// While red the verdict *is* this text; 「上次」 is for afterwards -- the gate
+	// is waiting again (a backend that worked dropped) but has not forgotten why
+	// it was red the first time.
+	return (!bGateFailed && !BackendStartError.IsEmpty())
 		? EVisibility::Visible : EVisibility::Collapsed;
 }
 
-EVisibility STestPlatformUI::StartBackendButtonVisibility() const
+EVisibility STestPlatformUI::GateLogVisibility() const
 {
-	// Only when the backend is unreachable; while a request is in flight the
-	// disabled busy button stays visible until the outcome is known.
-	if (bBackendStartPending)
-	{
-		return EVisibility::Visible;
-	}
-	const bool bUnreachable = Api.IsValid() && Api->HasBackendAnswer()
-		&& !Api->IsBackendResponding();
-	return bUnreachable ? EVisibility::Visible : EVisibility::Collapsed;
+	return bShowGateLog ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
-bool STestPlatformUI::IsStartBackendEnabled() const
+EVisibility STestPlatformUI::GateActionsVisibility() const
+{
+	// Always there: with the automatic start switched off these three are the
+	// only way out, and after a timeout they are what the red state is for.
+	return EVisibility::Visible;
+}
+
+bool STestPlatformUI::IsGateStartEnabled() const
 {
 	return !bBackendStartPending;
 }
 
-FText STestPlatformUI::StartBackendLabel() const
+FString STestPlatformUI::GateLogText() const
 {
-	return bBackendStartPending
-		? LOCTEXT("BackendStartingBusy", "启动中…")
-		: LOCTEXT("BackendStart", "启动后端");
+	if (GetBackendLogLocation)
+	{
+		const FString Where = GetBackendLogLocation();
+		if (!Where.IsEmpty())
+		{
+			return Where;
+		}
+	}
+	// The backend writes no log file: it prints to the terminal the launcher
+	// opened, so the honest answer is where that window is and what it runs.
+	return FString::Printf(
+		TEXT("后端把输出打在启动它的终端窗口里（标题「CARLA TestPlatform Backend」），不是文件；"
+			 "后端目录 %s，手动命令 pwsh -File launch.ps1 -Port 8765。"),
+		TEXT("Source\\TestPlatform\\Platform\\backend"));
+}
+
+void STestPlatformUI::OnGateRetryClicked()
+{
+	// 重试 re-arms the deadline first: the operator pressed it because the wait
+	// ran out, so the next window starts now, not 45 s ago.
+	GateOpenedAt = FPlatformTime::Seconds();
+	bGateFailed = false;
+	bGateLaunchIssued = true;
+	RequestBackendStart();
+}
+
+void STestPlatformUI::OnGateManualClicked()
+{
+	// 手动启动 is the same launch the automatic path issues (a terminal window
+	// running launch.ps1), with the receipt on screen: the window title, the
+	// directory and the command, so the user can type in that window and see why
+	// the backend is not coming up.
+	bShowGateLog = true;
+	GateOpenedAt = FPlatformTime::Seconds();
+	bGateFailed = false;
+	bGateLaunchIssued = true;
+	RequestBackendStart();
 }
 
 void STestPlatformUI::RequestBackendStart()
@@ -2939,33 +3018,202 @@ void STestPlatformUI::RequestBackendStart()
 	{
 		return;
 	}
-	// The button is only painted while unreachable, but /health may have
-	// answered between that paint and the click: never start a second instance.
 	if (IsBackendReachable())
 	{
-		SetStatus(LOCTEXT("BackendAlreadyUp", "后端已在应答，无需重复启动").ToString());
+		// It answers: a second instance cannot bind the port, and the only thing
+		// that can still be missing is the catalog. This is the useful verb in the
+		// "up but no configuration" failure, and the one place 重试 differs from
+		// restarting a process.
+		SetStatus(LOCTEXT("BackendAlreadyUp", "后端已在应答，正在重新读取地图与车辆清单…").ToString());
+		ReloadCatalog();
 		return;
 	}
 	FString Error;
 	if (!OnStartBackend || !OnStartBackend(Error))
 	{
-		// The launch was refused outright (no pwsh, no backend root, the window
-		// could not open): same "failed" state the timeout produces, so a backend
-		// that turns up anyway still clears it.
-		bBackendStartFailed = true;
+		// Refused outright (no pwsh, no backend root, the window could not open):
+		// the same red gate the timeout produces, but carrying the launcher's own
+		// reason instead of a stopwatch, so the user can act on it.
+		bGateFailed = true;
 		BackendStartError = Error.IsEmpty()
-			? LOCTEXT("BackendStartRefused", "启动后端失败").ToString()
+			? LOCTEXT("BackendStartRefused", "启动后端失败：终端窗口没有创建成功").ToString()
 			: Error;
 		SetStatus(BackendStartError, true);
 		return;
 	}
 	bBackendStartPending = true;
-	// A new attempt replaces the previous verdict; nothing is failed until this
-	// one says so.
-	bBackendStartFailed = false;
-	BackendStartError.Reset();
-	BackendStartRequestedAt = FPlatformTime::Seconds();
 	SetStatus(LOCTEXT("BackendStarting", "正在终端窗口中启动后端…").ToString());
+}
+
+TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
+{
+	// A scrim, not a card: the gate owns the whole config area while it is up, so
+	// it has to read as "this page is not ready yet" and not as a dialog floating
+	// over a page that is. The skin is the panel's own, minus the columns it
+	// replaces.
+	return SNew(SBorder)
+		.BorderImage(&Brush(ColShell))
+		.Padding(FMargin(24.f))
+		[
+			SNew(SBox)
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			.MaxDesiredWidth(760.f)
+			[
+				SNew(SVerticalBox)
+				// title
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[
+					SNew(STextBlock)
+					.Text_Lambda([this]() { return GateTitle(); })
+					.Font(F(18, true))
+					.ColorAndOpacity_Lambda([this]()
+					{
+						return FSlateColor(bGateFailed ? ColWarn : ColText);
+					})
+				]
+				// 阶段 + 已等待秒数
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				.Padding(FMargin(0.f, 10.f, 0.f, 0.f))
+				[
+					SNew(STextBlock)
+					.Text_Lambda([this]() { return GateProgress(); })
+					.Font(F(12, true)).ColorAndOpacity(FSlateColor(ColAccent))
+				]
+				// where it is talking to, so a wrong port is visible at a glance
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				.Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(FString::Printf(
+						TEXT("后端地址 %s"), *FTestPlatformApi::RootUrl())))
+					.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+				]
+				// what is happening, and what the user can do about it
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				.Padding(FMargin(0.f, 14.f, 0.f, 0.f))
+				[
+					SNew(STextBlock)
+					.Text_Lambda([this]() { return GateHint(); })
+					.Font(F(11)).ColorAndOpacity(FSlateColor(ColMuted))
+					.AutoWrapText(true).WrapTextAt(640.f)
+					.Justification(ETextJustify::Center)
+				]
+				// the verdict: only while red
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				.Padding(FMargin(0.f, 12.f, 0.f, 0.f))
+				[
+					SNew(SBox)
+					.Visibility_Lambda([this]() { return GateVerdictVisibility(); })
+					[
+						SNew(STextBlock)
+						.Text_Lambda([this]() { return GateVerdict(); })
+						.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColWarn))
+						.AutoWrapText(true).WrapTextAt(640.f)
+						.Justification(ETextJustify::Center)
+					]
+				]
+				// 「上次：…」 -- the diagnostic outlives the failure it came from
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				.Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+				[
+					SNew(SBox)
+					.Visibility_Lambda([this]() { return GateLastErrorVisibility(); })
+					[
+						SNew(STextBlock)
+						.Text_Lambda([this]()
+						{
+							return FText::FromString(FString::Printf(
+								TEXT("上次：%s"), *BackendStartError));
+						})
+						.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+						.AutoWrapText(true).WrapTextAt(640.f)
+						.Justification(ETextJustify::Center)
+					]
+				]
+				// the three ways out of a gate that is not lifting by itself
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				.Padding(FMargin(0.f, 18.f, 0.f, 0.f))
+				[
+					SNew(SBox)
+					.Visibility_Lambda([this]() { return GateActionsVisibility(); })
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+						[
+							SNew(SButton)
+							.ButtonStyle(&BtnPrimary())
+							.ContentPadding(FMargin(18.f, 6.f))
+							.IsEnabled_Lambda([this]() { return IsGateStartEnabled(); })
+							.ToolTipText(LOCTEXT("GateRetryTip",
+								"再等一轮：后端没起来就重新启动它，已经应答就重新读取地图与车辆清单。"))
+							.OnClicked_Lambda([this]()
+							{
+								OnGateRetryClicked();
+								return FReply::Handled();
+							})
+							[
+								SNew(STextBlock)
+								.Text_Lambda([this]()
+								{
+									return bBackendStartPending
+										? LOCTEXT("GateRetryBusy", "重试中…")
+										: LOCTEXT("GateRetry", "重试");
+								})
+								.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColInk))
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+						[
+							SNew(SButton)
+							.ButtonStyle(&BtnGhost())
+							.ContentPadding(FMargin(16.f, 6.f))
+							.IsEnabled_Lambda([this]() { return IsGateStartEnabled(); })
+							.ToolTipText(LOCTEXT("GateManualTip",
+								"在终端窗口里手动启动后端（同 launch.ps1），并把窗口标题与命令显示出来。"))
+							.OnClicked_Lambda([this]()
+							{
+								OnGateManualClicked();
+								return FReply::Handled();
+							})
+							[Text(LOCTEXT("GateManual", "手动启动").ToString(), 11)]
+						]
+						+ SHorizontalBox::Slot().AutoWidth()
+						[
+							SNew(SButton)
+							.ButtonStyle(&BtnGhost())
+							.ContentPadding(FMargin(16.f, 6.f))
+							.ToolTipText(LOCTEXT("GateLogTip",
+								"后端把输出打在启动它的终端窗口里；这里写出窗口标题、目录与命令。"))
+							.OnClicked_Lambda([this]()
+							{
+								bShowGateLog = !bShowGateLog;
+								return FReply::Handled();
+							})
+							[Text(LOCTEXT("GateLog", "日志位置").ToString(), 11)]
+						]
+					]
+				]
+				// where the backend's output actually is
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				.Padding(FMargin(0.f, 14.f, 0.f, 0.f))
+				[
+					SNew(SBox)
+					.Visibility_Lambda([this]() { return GateLogVisibility(); })
+					[
+						SNew(SBorder)
+						.BorderImage(&Brush(ColCard))
+						.Padding(FMargin(10.f, 8.f))
+						[
+							SNew(STextBlock)
+							.Text_Lambda([this]() { return FText::FromString(GateLogText()); })
+							.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+							.AutoWrapText(true).WrapTextAt(700.f)
+						]
+					]
+				]
+			]
+		];
 }
 
 void STestPlatformUI::UpdateChrome()
@@ -3423,66 +3671,92 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 			Api->Maps().Num(), Now - ConstructedAt);
 		GLog->Flush();
 	}
-	// Explicit 启动后端: busy until /health answers. A later answer hands over to
-	// the adoption path above; a timeout puts the reason on the card instead of
-	// spinning forever.
-	//
-	// Waiting and failing are two different questions. The window above only
-	// decides when to *stop waiting*; whether the backend is broken is decided
-	// by /health, and it can start answering one poll after the window closed
-	// (the launch was merely slow: Windows Terminal + pwsh + imports + a CARLA
-	// probe). Keeping "failed" in its own flag is what lets the reachable branch
-	// below clear it -- with the single flag, the timeout used to be final and
-	// the card stayed red on a backend that was already serving.
-	//
-	// The decision itself lives in TestPlatformBackendStartState.h so a console
-	// test can drive it (Unreal/CarlaUnreal/Tests/TestPlatform/BackendStartState.test.cpp);
-	// this block only turns the answer into panel side effects.
-	const bool bWasPending = bBackendStartPending;
-	const TestPlatformBackendStart::FTransition StartStep = TestPlatformBackendStart::Advance(
-		bBackendStartPending,
-		bBackendStartFailed,
-		bReachable,
-		Now - BackendStartRequestedAt,
-		BackendStartTimeoutSeconds);
-	bBackendStartPending = StartStep.bPending;
-	bBackendStartFailed = StartStep.bFailed;
+	// ---- the backend gate ------------------------------------------------
+	// The config page is the backend's catalog, so it must not be shown before
+	// there is one: the gate owns the config area from the first frame and lifts
+	// only on /health *plus* a loaded catalog. The decision itself lives in
+	// TestPlatformBackendStartState.h (driven by
+	// Tests/TestPlatform/BackendStartState.test.cpp); this block only turns the
+	// answer into panel side effects.
+	const bool bGateEligible = bUIVisible && !bRunMode;
+	const bool bGateShouldBeUp = bGateEligible && !(bReachable && bReady);
 
-	if (StartStep.bRaiseFailure)
+	// A new episode: the clock starts now and nothing has been launched for it
+	// yet. Both halves matter -- a deadline inherited from the previous episode
+	// would go red before this one had a chance to run.
+	if (bGateShouldBeUp && !bGateUp)
 	{
-		BackendStartError = FText::Format(
-			LOCTEXT("BackendStartTimeout",
-				"启动失败：后端在 {0} 秒内没有应答。请查看「CARLA TestPlatform Backend」窗口里的错误输出。"),
-			FText::AsNumber(FMath::RoundToInt(BackendStartTimeoutSeconds))).ToString();
+		GateOpenedAt = Now;
+		bGateLaunchIssued = false;
+		bShowGateLog = false;
+		UE_LOG(LogTestPlatformUI, Log,
+			TEXT("backend gate: opened %.1f s after panel construction (health=%s catalog=%s auto-start=%s); the config page stays hidden until both answer"),
+			Now - ConstructedAt,
+			bReachable ? TEXT("up") : TEXT("down"),
+			bReady ? TEXT("loaded") : TEXT("empty"),
+			BackendAutoStartEnabled() ? TEXT("on") : TEXT("off"));
+		GLog->Flush();
+	}
+	const bool bWasGateUp = bGateUp;
+	bGateUp = bGateShouldBeUp;
+
+	// The gate starts the backend itself instead of waiting for the module's 10 s
+	// poll: the page in front of the user says "starting", so it has to actually
+	// be starting. Once per episode, and only after the first /health has come
+	// back -- a backend that is merely slow to bind must be adopted, not
+	// duplicated (the second instance could not bind the port anyway).
+	if (bGateUp && !bReachable && !bGateLaunchIssued && !bBackendStartPending
+		&& BackendAutoStartEnabled() && Api->HasBackendAnswer())
+	{
+		bGateLaunchIssued = true;
+		RequestBackendStart();
+	}
+
+	TestPlatformBackendStart::FGateInput GateIn;
+	GateIn.bInGate = bGateEligible;
+	GateIn.bReachable = bReachable;
+	GateIn.bReady = bReady;
+	GateIn.bPending = bBackendStartPending;
+	GateIn.bFailed = bGateFailed;
+	GateIn.ElapsedSeconds = Now - GateOpenedAt;
+	GateIn.TimeoutSeconds = BackendStartTimeoutSeconds;
+	const TestPlatformBackendStart::FGateTick Gate =
+		TestPlatformBackendStart::Advance(GateIn);
+
+	bBackendStartPending = Gate.bPending;
+	bGateFailed = Gate.bFailed;
+	GatePhase = Gate.Phase;
+
+	if (Gate.bRaiseFailure)
+	{
+		BackendStartError = GateVerdict().ToString();
 		SetStatus(BackendStartError, true);
 		UE_LOG(LogTestPlatformUI, Warning,
-			TEXT("backend start: no /health answer within %.0f s (%.1f s since the request); showing the failure card until the backend answers"),
-			BackendStartTimeoutSeconds, Now - BackendStartRequestedAt);
+			TEXT("backend gate: %s after %.1f s (health=%s catalog=%s); staying red until /health answers *and* the catalog loads"),
+			ANSI_TO_TCHAR(TestPlatformBackendStart::FailureName(Gate.Failure)),
+			Now - GateOpenedAt,
+			bReachable ? TEXT("up") : TEXT("down"),
+			bReady ? TEXT("loaded") : TEXT("empty"));
 		GLog->Flush();
 	}
-	// The failure text is not sticky: /health is polled every 2 s regardless, so
-	// the first answer after a timeout ends it -- no click, no restart. This is
-	// the branch the single-flag version was missing.
-	else if (StartStep.bClearFailure)
+	// The failure is not final: /health is polled every 2 s regardless, so the
+	// first usable answer lifts the gate -- no click, no restart. The stored
+	// text survives (it is what 「上次：」 prints) because a backend that drops
+	// later must not lose its first diagnosis.
+	//
+	// Both ways out land here: the normal one (the gate simply became useless)
+	// and the late one (the red state was showing when the answer finally came).
+	else if (Gate.bClearFailure || (!Gate.bGateVisible && bWasGateUp))
 	{
-		const double Waited = Now - BackendStartRequestedAt;
-		BackendStartError.Reset();
 		LastCatalogAttemptAt = 0.0; // adopt on the next tick
-		// The timeout message replaced the status line, so leaving it there would
-		// contradict the cleared card. Whatever the catalog is doing, the next
-		// tick's neutral status (not warn) is what the operator should see.
-		SetStatus(Api->IsReady()
-			? LOCTEXT("BackendUpLateReady", "后端已启动").ToString()
-			: LOCTEXT("BackendUpLate", "后端已启动，正在接管…").ToString());
+		SetStatus(Gate.bClearFailure
+			? LOCTEXT("BackendUpLate", "后端已就绪，正在进入配置页…").ToString()
+			: LOCTEXT("BackendUp", "后端已就绪").ToString());
 		UE_LOG(LogTestPlatformUI, Log,
-			TEXT("backend start: /health answered %.1f s after the request (timeout was %.0f s); cleared the failure card"),
-			Waited, BackendStartTimeoutSeconds);
+			TEXT("backend gate: released after %.1f s with %d maps%s; config page shown"),
+			Now - GateOpenedAt, Api->Maps().Num(),
+			Gate.bClearFailure ? TEXT(" (the red state had been showing)") : TEXT(""));
 		GLog->Flush();
-	}
-	else if (bWasPending && !StartStep.bPending)
-	{
-		LastCatalogAttemptAt = 0.0; // adopt on the next tick
-		SetStatus(LOCTEXT("BackendUp", "后端已启动，正在接管…").ToString());
 	}
 
 	// a blocking LoadMap can outlive its request (engine-side freeze): never

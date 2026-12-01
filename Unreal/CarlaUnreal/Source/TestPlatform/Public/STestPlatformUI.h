@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "TestPlatformApi.h"
+#include "TestPlatformBackendStartState.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/DeclarativeSyntaxSupport.h"
@@ -112,13 +113,28 @@ public:
 	 */
 	TFunction<void()> OnPreviewFailed;
 	/**
-	 * Starts the Python backend on the user's explicit request (the 「启动后端」
-	 * button). Bound by the module to the same launch path the automatic start
-	 * uses. Returns false and fills OutError when the launch cannot even be
-	 * requested; success means "the request was issued", not "python is up" —
-	 * the callbacks then wait for /health and the catalog.
+	 * Starts the Python backend on the user's explicit request (the gate's
+	 * 「重试」 / 「手动启动」 buttons). Bound by the module to the same launch path
+	 * the automatic start uses. Returns false and fills OutError when the launch
+	 * cannot even be requested; success means "the request was issued", not
+	 * "python is up" — the panel then waits for /health and the catalog.
 	 */
 	TFunction<bool(FString& /*OutError*/)> OnStartBackend;
+	/**
+	 * Is the unattended backend start switched on? Two switches gate it (the
+	 * project setting UTestPlatformSettings::BackendAutoStart and the cvar
+	 * TestPlatform.BackendAutoStart) and the module owns both, so the gate asks
+	 * instead of reading them itself: with it off the gate still opens, but it
+	 * waits for a backend the user starts by hand instead of launching one.
+	 */
+	TFunction<bool()> IsBackendAutoStartEnabled;
+	/**
+	 * Where the backend's own output goes, for the gate's 「日志位置」 line. The
+	 * backend prints to the terminal window the launcher opens and writes no log
+	 * file, so this is a sentence (window title + backend directory + the command
+	 * to run by hand), not a path the panel could hand to Explorer.
+	 */
+	TFunction<FString()> GetBackendLogLocation;
 
 private:
 	// ---- construction
@@ -143,6 +159,18 @@ private:
 	TSharedRef<SWidget> MakeRunLockHint();
 	TSharedRef<SWidget> MakeLoadingOverlay();
 	TSharedRef<SWidget> MakeViewportCatcher();
+	/**
+	 * The gate the config page hides behind.
+	 *
+	 * Every list on the config page comes from the backend's catalog (maps,
+	 * routes, vehicles, algorithms), so a config page shown before the catalog is
+	 * there is a page full of wrong information — empty lists that look like an
+	 * empty project. The gate replaces the whole config area (top bar excepted,
+	 * it carries fps and the health chip, which is what you look at when things
+	 * are broken) from the first frame until /health answers *and* the catalog is
+	 * loaded, and it starts the backend itself instead of waiting to be asked.
+	 */
+	TSharedRef<SWidget> MakeBackendGate();
 
 	/** EVisibility for a region of the panel, in the three layouts it has. */
 	EVisibility ConfigVisibility() const;
@@ -249,15 +277,31 @@ private:
 	void UpdateTimestepText();
 	EActiveTimerReturnType TickRefresh(double Time, float DeltaTime);
 
-	// ---- backend card (state follows the live /health answer, see UpdateChrome)
-	FText OfflineTitle() const;
-	FText OfflineHint() const;
-	EVisibility OfflineCardVisibility() const;
-	EVisibility OfflineErrorVisibility() const;
-	EVisibility StartBackendButtonVisibility() const;
-	bool IsStartBackendEnabled() const;
-	FText StartBackendLabel() const;
+	// ---- backend gate (the config page hides behind it, see MakeBackendGate)
+	/** Occupies the config area while the backend cannot serve a catalog. */
+	EVisibility GateVisibility() const;
+	/** The three-verb row: 重试 / 手动启动 / 日志位置. */
+	EVisibility GateActionsVisibility() const;
+	/** The verdict line (red) while the gate is in the failure state. */
+	EVisibility GateVerdictVisibility() const;
+	/** The 「上次：…」 line: the last diagnostic outlives the failure it came from. */
+	EVisibility GateLastErrorVisibility() const;
+	EVisibility GateLogVisibility() const;
+	FText GateTitle() const;
+	/** 阶段 + 已等待秒数, e.g. `正在启动后端进程… 3.2 s`. */
+	FText GateProgress() const;
+	FText GateHint() const;
+	/** The verdict: which failure the current facts add up to, and why. */
+	FText GateVerdict() const;
+	FString GateLogText() const;
+	bool IsGateStartEnabled() const;
+	/** 重试: re-arm the deadline and act on the state we are in. */
+	void OnGateRetryClicked();
+	/** 手动启动: ask for a launch now and show where its output goes. */
+	void OnGateManualClicked();
 	void RequestBackendStart();
+	/** Both switches of the unattended start, as the module reports them. */
+	bool BackendAutoStartEnabled() const;
 
 	/** True while a load_world is in flight: the /health probe cannot tell then. */
 	bool IsCarlaProbeBlocked() const { return bLoadingMap || bSessionLoadInFlight; }
@@ -486,24 +530,39 @@ private:
 	double ConstructedAt = 0.0;
 	double LastCatalogAttemptAt = 0.0;
 	bool bLoggedBackendAnswer = false;
-	/** explicit 启动后端 request in flight; the card shows a disabled busy state */
+	/** an explicit launch request is in flight (the gate shows 启动中…) */
 	bool bBackendStartPending = false;
 	/**
-	 * The last 启动后端 attempt timed out. Separate from bBackendStartPending
+	 * The gate is in its failure state. Separate from bBackendStartPending
 	 * because the two end at different moments: waiting ends when the window
-	 * closes, but the failure is only real until the backend answers -- a slow
-	 * start that lands one poll after the deadline must still clear the card.
+	 * closes, but the failure is only real until the backend can serve the
+	 * catalog — a slow start that lands one poll after the deadline must still
+	 * lift the gate (see TestPlatformBackendStartState.h).
 	 */
-	bool bBackendStartFailed = false;
-	double BackendStartRequestedAt = 0.0;
+	bool bGateFailed = false;
+	/** the gate is on screen right now: edge-detects an episode opening. */
+	bool bGateUp = false;
+	/** this gate episode already asked the module to start the backend. */
+	bool bGateLaunchIssued = false;
+	/** 「日志位置」 was pressed: show where the backend's output goes. */
+	bool bShowGateLog = false;
+	/** FPlatformTime::Seconds() the current gate episode started waiting at. */
+	double GateOpenedAt = 0.0;
+	/** phase the gate is waiting in, from the state machine, for GateProgress(). */
+	TestPlatformBackendStart::EPhase GatePhase = TestPlatformBackendStart::EPhase::None;
 	/**
-	 * How long 启动后端 waits for /health before showing the timeout. A cold
+	 * How long the gate waits for /health + the catalog before going red. A cold
 	 * launch is Windows Terminal + pwsh + the interpreter + fastapi imports +
 	 * one CARLA probe, which does not fit in 20 s on a loaded machine; the
 	 * message text reads this constant so the number can never drift from the
 	 * behaviour.
 	 */
 	static constexpr double BackendStartTimeoutSeconds = 45.0;
+	/**
+	 * The last backend-start diagnostic, kept after it stops being true: it is
+	 * what 「上次：」 prints when a backend that worked drops later, and the gate
+	 * must not forget why it was red the first time.
+	 */
 	FString BackendStartError;
 	bool bWarnStatus = false;
 	FString QueuedMapId;

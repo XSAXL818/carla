@@ -409,8 +409,15 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 		// A request that never turns into a world change must not stay expected:
 		// only a live, requested preview keeps the arm (see the map gate).
 		UI->OnPreviewFailed = [this]() { ClearExpectedPreview(TEXT("the preview request failed")); };
-		// The 「启动后端」 button and TestPlatform.StartBackend share this one path.
+		// The gate's 「重试」 / 「手动启动」 and TestPlatform.StartBackend share this one
+		// path.
 		UI->OnStartBackend = [this](FString& OutError) { return StartBackendNow(OutError); };
+		// The gate also asks *whether* it may start the backend on its own: both
+		// switches live here (project setting + cvar), and the answer has to be the
+		// same one TryStartBackend uses, or the gate would promise a launch the
+		// module then refuses.
+		UI->IsBackendAutoStartEnabled = [this]() { return BackendAutoStartEnabled(); };
+		UI->GetBackendLogLocation = [this]() { return BackendLogLocation(); };
 	}
 	ViewportClient->AddViewportWidgetContent(UI.ToSharedRef(), 10);
 	bPanelAdded = true;
@@ -1404,8 +1411,16 @@ bool FTestPlatformModule::StartBackendNow(FString& OutError)
 	}
 	if (bBackendProbeInFlight)
 	{
-		OutError = TEXT("正在检测后端，请稍后再试");
-		return false;
+		// A probe is already on its way, and its answer is the one this call needs.
+		// Reporting a failure here would paint the panel's gate red for something
+		// that is not a refusal -- "we are already checking" -- and the first frame
+		// of a normal run is exactly when the two paths overlap. So adopt the
+		// in-flight probe: lift it out of adopt-only (the caller explicitly asked
+		// for a process) and let it end in the spawn it would have ended in anyway.
+		bBackendProbeAdoptOnly = false;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend start: a /health probe is already in flight; it spawns run.py if nothing answers"));
+		return true;
 	}
 
 	// Reuse the same liveness probe the automatic path uses. Its answer decides
@@ -1438,6 +1453,42 @@ bool FTestPlatformModule::StartBackendNow(FString& OutError)
 	return true;
 }
 
+bool FTestPlatformModule::BackendAutoStartEnabled() const
+{
+	// Both switches, as one answer: the project setting is the master switch and
+	// the CVar can only switch an already-on automatic start further off. The
+	// panel's gate asks this before it promises a launch (see
+	// STestPlatformUI::IsBackendAutoStartEnabled).
+	const UTestPlatformSettings* Settings = GetDefault<UTestPlatformSettings>();
+	const bool bSettingsAutoStart = Settings == nullptr || Settings->BackendAutoStart;
+	const bool bCvarAutoStart = CVarBackendAutoStart.GetValueOnGameThread() != 0;
+	return bSettingsAutoStart && bCvarAutoStart;
+}
+
+FString FTestPlatformModule::BackendLogLocation() const
+{
+	// The backend writes no log file: launch.ps1 runs run.py in the foreground of
+	// the terminal window SpawnBackend opens, so that window *is* the log. This
+	// says which window, where it runs and how to reproduce it by hand -- a path
+	// to a file would be a path to nothing.
+	const FBackendLaunch Launch = ResolveBackendLaunch();
+	FString Host;
+	int32 Port = 0;
+	if (!ParseBackendEndpoint(GetPanelUrl(), Host, Port))
+	{
+		Host = TEXT("127.0.0.1");
+		Port = 8765;
+	}
+	FString Where = FString::Printf(
+		TEXT("输出在终端窗口「%s」里（不是文件）。手动命令：pwsh -NoProfile -ExecutionPolicy Bypass -File launch.ps1 -Host %s -Port %d"),
+		BackendWindowTitle, *Host, Port);
+	if (!Launch.BackendRoot.IsEmpty())
+	{
+		Where += FString::Printf(TEXT("；后端目录 %s"), *Launch.BackendRoot);
+	}
+	return Where;
+}
+
 void FTestPlatformModule::TryStartBackend()
 {
 	// The automatic spawn runs only while BOTH switches are on:
@@ -1452,20 +1503,21 @@ void FTestPlatformModule::TryStartBackend()
 	// further off -- never on against the project's wish. Either one off means
 	// "this client does not open a process", but the /health probe below still
 	// runs once: a backend the user started by hand is adopted, not duplicated.
-	const UTestPlatformSettings* Settings = GetDefault<UTestPlatformSettings>();
-	const bool bSettingsAutoStart = Settings == nullptr || Settings->BackendAutoStart;
-	const bool bCvarAutoStart = CVarBackendAutoStart.GetValueOnGameThread() != 0;
-	const bool bAutoStartEnabled = bSettingsAutoStart && bCvarAutoStart;
+	//
+	// One expression, in BackendAutoStartEnabled(), because the panel's gate asks
+	// the same question (it must not promise a launch this would refuse).
+	const bool bAutoStartEnabled = BackendAutoStartEnabled();
 
 	if (!bAutoStartEnabled && !bAutoStartDisabledLogged)
 	{
 		// One line, once: without it "the backend never came up" looks like a bug
 		// in the panel instead of the operator's own setting.
 		bAutoStartDisabledLogged = true;
+		const UTestPlatformSettings* Settings = GetDefault<UTestPlatformSettings>();
 		UE_LOG(LogTestPlatform, Log,
 			TEXT("TestPlatform: backend auto-start disabled (UTestPlatformSettings.BackendAutoStart=%s / TestPlatform.BackendAutoStart=%d); waiting for the backend to be started by the user (an already answering backend is still adopted)"),
-			bSettingsAutoStart ? TEXT("true") : TEXT("false"),
-			bCvarAutoStart ? 1 : 0);
+			(Settings == nullptr || Settings->BackendAutoStart) ? TEXT("true") : TEXT("false"),
+			CVarBackendAutoStart.GetValueOnGameThread() != 0 ? 1 : 0);
 	}
 
 	// Give the page/API a grace period to answer on its own, and never spawn a

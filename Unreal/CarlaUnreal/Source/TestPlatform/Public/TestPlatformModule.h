@@ -83,11 +83,29 @@ private:
 	void TryStartBackend();
 
 	/**
-	 * Starts the backend on an explicit user request (「启动后端」 button and the
-	 * `TestPlatform.StartBackend` console command). Probes /health first, so a
-	 * backend that is already answering is never duplicated; unlike the automatic
-	 * path it bypasses the one-shot latch and the 8 s rate limit. Returns false
-	 * (and OutError) only when the request cannot be issued at all.
+	 * Is the unattended backend start allowed? Both switches, as one answer: the
+	 * project setting (UTestPlatformSettings::BackendAutoStart) is the master and
+	 * the cvar (TestPlatform.BackendAutoStart) can only switch an already-on start
+	 * further off. The panel's gate asks this before it promises a launch, so the
+	 * two paths cannot disagree about whether a process may be opened.
+	 */
+	bool BackendAutoStartEnabled() const;
+
+	/**
+	 * Where the backend's own output goes, as a sentence for the panel's
+	 * 「日志位置」 line: the backend prints into the terminal window SpawnBackend
+	 * opens and writes no log file, so the honest answer is the window title, the
+	 * directory and the command, not a path to a file that does not exist.
+	 */
+	FString BackendLogLocation() const;
+
+	/**
+	 * Starts the backend on an explicit user request (the gate's 「重试」 /
+	 * 「手动启动」 buttons and the `TestPlatform.StartBackend` console command).
+	 * Probes /health first, so a backend that is already answering is never
+	 * duplicated; unlike the automatic path it bypasses the one-shot latch and the
+	 * 8 s rate limit. Returns false (and OutError) only when the request cannot be
+	 * issued at all.
 	 */
 	bool StartBackendNow(FString& OutError);
 

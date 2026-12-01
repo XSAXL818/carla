@@ -2,17 +2,21 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-// Console test for the 启动后端 state machine in
+// Console test for the 后端启动门 state machine in
 // Source/TestPlatform/Public/TestPlatformBackendStartState.h (the same inline
 // function STestPlatformUI.cpp calls, so this covers shipped code).
 //
-// It exists because the bug it pins down is a *sequence*, not a line: the card
-// used to stay red forever after a timeout, and no amount of reading one
-// branch proves that the pair of flags recovers. Build and run it with
-// Source/TestPlatform/Tests/run_backend_start_state_test.ps1.
+// It exists because what this pins down is a *sequence*, not a line: the gate
+// opens on the first frame, has to name the right phase while it waits, has to
+// survive a backend that comes up after the deadline (and then has to change
+// its reason: "没起来" -> "配置没拉到"), has to keep that reason without
+// spamming the log, has to stay out of the way during a run, and has to re-open
+// when a backend that worked drops. Build and run it with
+// Tests/TestPlatform/run_backend_start_state_test.ps1.
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "TestPlatformBackendStartState.h"
@@ -37,114 +41,230 @@ namespace
 			bOk ? "PASS" : "FAIL", What, YesNo(bGot), YesNo(bExpected));
 	}
 
-	// One tick of the panel's refresh loop.
-	TestPlatformBackendStart::FTransition Tick(
-		bool& bPending,
-		bool& bFailed,
-		const bool bReachable,
-		const double Now,
-		const double Timeout)
+	void CheckName(const char* What, const char* Got, const char* Expected)
 	{
-		const TestPlatformBackendStart::FTransition Out = TestPlatformBackendStart::Advance(
-			bPending, bFailed, bReachable, Now, Timeout);
-		bPending = Out.bPending;
-		bFailed = Out.bFailed;
+		Check(What, std::strcmp(Got, Expected) == 0, true);
+		if (std::strcmp(Got, Expected) != 0)
+		{
+			std::printf("         (got \"%s\", expected \"%s\")\n", Got, Expected);
+		}
+	}
+
+	/** The panel's side of the gate, one bool per member it owns. */
+	struct FGate
+	{
+		bool bInGate = true;
+		bool bPending = false;
+		bool bFailed = false;
+	};
+
+	/** One tick of the panel's refresh loop. */
+	TestPlatformBackendStart::FGateTick Tick(
+		FGate& Gate,
+		const bool bReachable,
+		const bool bReady,
+		const double Now,
+		const double Timeout = 45.0)
+	{
+		TestPlatformBackendStart::FGateInput In;
+		In.bInGate = Gate.bInGate;
+		In.bReachable = bReachable;
+		In.bReady = bReady;
+		In.bPending = Gate.bPending;
+		In.bFailed = Gate.bFailed;
+		In.ElapsedSeconds = Now;
+		In.TimeoutSeconds = Timeout;
+
+		const TestPlatformBackendStart::FGateTick Out = TestPlatformBackendStart::Advance(In);
+		Gate.bPending = Out.bPending;
+		Gate.bFailed = Out.bFailed;
 		return Out;
 	}
 } // namespace
 
 int main()
 {
+	using TestPlatformBackendStart::EFailure;
+	using TestPlatformBackendStart::EPhase;
+
 	constexpr double Timeout = 45.0;
 
-	// ---- 1. a request that is answered quickly hands over, no card ----------
+	// ---- 1. a gate that is answered quickly lifts, nothing turns red --------
 	{
-		std::printf("case 1: answered at 1.4 s (the measured cold start)\n");
-		bool bPending = true;
-		bool bFailed = false;
-		const auto Step = Tick(bPending, bFailed, /*Reachable*/ true, 1.44, Timeout);
+		std::printf("case 1: backend + catalog ready at 1.4 s (the measured cold start)\n");
+		FGate Gate;
+		Gate.bPending = true;
+		const auto Step = Tick(Gate, /*Reachable*/ true, /*Ready*/ true, 1.44);
+		Check("gate lifted", Step.bGateVisible, false);
 		Check("stops waiting", Step.bPending, false);
 		Check("no failure raised", Step.bRaiseFailure, false);
-		Check("failed flag clean", bFailed, false);
+		Check("no failure to clear", Step.bClearFailure, false);
+		Check("failed flag clean", Gate.bFailed, false);
 	}
 
-	// ---- 2. nothing answers inside the window -> failure card --------------
+	// ---- 2. an answer without a catalog is NOT enough to lift the gate ------
 	{
-		std::printf("case 2: no answer at 45.5 s\n");
-		bool bPending = true;
-		bool bFailed = false;
-		const auto Step = Tick(bPending, bFailed, false, 45.5, Timeout);
+		std::printf("case 2: /health answers at 6 s, catalog still loading\n");
+		FGate Gate;
+		Gate.bPending = true;
+		const auto Step = Tick(Gate, true, /*Ready*/ false, 6.0);
+		Check("gate still up", Step.bGateVisible, true);
+		Check("says it is loading the catalog", Step.Phase == EPhase::Catalog, true);
+		CheckName("phase name", TestPlatformBackendStart::PhaseName(Step.Phase), "catalog");
+		Check("no failure while it is loading", Step.bRaiseFailure, false);
+	}
+
+	// ---- 3. nothing answers inside the window -> red gate ------------------
+	{
+		std::printf("case 3: no answer at 45.5 s\n");
+		FGate Gate;
+		Gate.bPending = true;
+		const auto Step = Tick(Gate, false, false, 45.5);
+		Check("gate up", Step.bGateVisible, true);
 		Check("stops waiting", Step.bPending, false);
 		Check("failure raised", Step.bRaiseFailure, true);
-		Check("failure flag set", bFailed, true);
+		Check("failure flag set", Gate.bFailed, true);
+		Check("blames the process", Step.Failure == EFailure::ProcessNotUp, true);
+		CheckName("failure name", TestPlatformBackendStart::FailureName(Step.Failure), "process-not-up");
 	}
 
-	// ---- 3. defect 1: it answers *after* the timeout ----------------------
+	// ---- 4. defect 1: it answers *after* the timeout ----------------------
 	{
-		std::printf("case 3: failed at 45.5 s, /health answers at 60 s\n");
-		bool bPending = true;
-		bool bFailed = false;
-		Tick(bPending, bFailed, false, 46.0, Timeout); // the timeout
-		Check("failure shown", bFailed, true);
+		std::printf("case 4: failed at 46 s, /health + catalog arrive at 60 s\n");
+		FGate Gate;
+		Gate.bPending = true;
+		Tick(Gate, false, false, 46.0); // the timeout
+		Check("failure shown", Gate.bFailed, true);
 
-		// the next health poll finally reaches the backend
-		const auto Late = Tick(bPending, bFailed, true, 60.0, Timeout);
-		Check("clears the failure card", Late.bClearFailure, true);
-		Check("failure flag cleared", bFailed, false);
-		Check("still not waiting", bPending, false);
+		// the next health poll finally reaches the backend, and the catalog loads
+		const auto Late = Tick(Gate, true, true, 60.0);
+		Check("clears the failure", Late.bClearFailure, true);
+		Check("failure flag cleared", Gate.bFailed, false);
+		Check("still not waiting", Gate.bPending, false);
+		Check("gate lifted on the late answer", Late.bGateVisible, false);
 
 		// and it stays clean on the ticks after that
-		const auto After = Tick(bPending, bFailed, true, 62.0, Timeout);
+		const auto After = Tick(Gate, true, true, 62.0);
 		Check("no repeat clear", After.bClearFailure, false);
 		Check("no failure re-raised", After.bRaiseFailure, false);
 	}
 
-	// ---- 4. a stuck failure does not spam the log every tick --------------
+	// ---- 5. a stuck failure does not spam the log every tick --------------
 	{
-		std::printf("case 4: still unreachable, ten ticks later\n");
-		bool bPending = true;
-		bool bFailed = false;
-		Tick(bPending, bFailed, false, 46.0, Timeout);
+		std::printf("case 5: still unreachable, ten ticks later\n");
+		FGate Gate;
+		Gate.bPending = true;
+		Tick(Gate, false, false, 46.0);
 		int Raised = 0;
 		for (int i = 0; i < 10; ++i)
 		{
-			const auto Step = Tick(bPending, bFailed, false, 48.0 + 2.0 * i, Timeout);
+			const auto Step = Tick(Gate, false, false, 48.0 + 2.0 * i);
 			Raised += Step.bRaiseFailure ? 1 : 0;
 		}
-		Check("raised exactly once", Raised == 0, true);
-		Check("still failed", bFailed, true);
+		Check("raised exactly once (before the loop)", Raised == 0, true);
+		Check("still failed", Gate.bFailed, true);
+		Check("gate still up", Tick(Gate, false, false, 90.0).bGateVisible, true);
 	}
 
-	// ---- 5. the window is inclusive of 45 s exactly ----------------------
+	// ---- 6. the window is inclusive of 45 s exactly ----------------------
 	{
-		std::printf("case 5: exactly 45.0 s\n");
-		bool bPending = true;
-		bool bFailed = false;
-		const auto Step = Tick(bPending, bFailed, false, Timeout, Timeout);
+		std::printf("case 6: exactly 45.0 s\n");
+		FGate Gate;
+		Gate.bPending = true;
+		const auto Step = Tick(Gate, false, false, Timeout);
 		Check("still waiting at the boundary", Step.bPending, true);
 		Check("no failure at the boundary", Step.bRaiseFailure, false);
+		Check("still in the launch phase", Step.Phase == EPhase::Launching, true);
 		Check("window is 45 s, not 20", Timeout > 20.0, true);
 	}
 
-	// ---- 6. idle panel: no request, backend down -------------------------
+	// ---- 7. no launch is in flight and none is coming: still a deadline ----
+	// Automatic start off (or a launch that was never issued) is not a licence
+	// to spin forever -- the page says "starting the backend", so after the
+	// window it has to say what is wrong and offer 重试 / 手动启动 instead.
 	{
-		std::printf("case 6: no request in flight, backend down\n");
-		bool bPending = false;
-		bool bFailed = false;
-		const auto Step = Tick(bPending, bFailed, false, 900.0, Timeout);
-		Check("nothing raised", Step.bRaiseFailure, false);
-		Check("nothing cleared", Step.bClearFailure, false);
-		Check("still not waiting", bPending, false);
+		std::printf("case 7: nothing was launched (auto-start off), backend down\n");
+		FGate Gate;
+		Check("gate up", Tick(Gate, false, false, 1.0).bGateVisible, true);
+		{
+			const auto Waiting = Tick(Gate, false, false, 10.0);
+			Check("waits for an answer", Waiting.Phase == EPhase::Probing, true);
+			Check("no failure while inside the window", Waiting.bRaiseFailure, false);
+		}
+		{
+			const auto Late = Tick(Gate, false, false, 45.5);
+			Check("deadline still applies", Late.bRaiseFailure, true);
+			Check("blames the process", Late.Failure == EFailure::ProcessNotUp, true);
+		}
 	}
 
-	// ---- 7. an answer wins over a stale failure, always -------------------
+	// ---- 8. the process came up but the config never did ------------------
 	{
-		std::printf("case 7: failed long ago, an answer arrives much later\n");
-		bool bPending = false;
-		bool bFailed = true;
-		const auto Step = Tick(bPending, bFailed, true, 5000.0, Timeout);
-		Check("clears the failure card", Step.bClearFailure, true);
-		Check("failure flag cleared", bFailed, false);
+		std::printf("case 8: /health answers for good, catalog never loads, 60 s\n");
+		FGate Gate;
+		Gate.bPending = true;
+		const auto Step = Tick(Gate, /*Reachable*/ true, /*Ready*/ false, 60.0);
+		Check("failure raised", Step.bRaiseFailure, true);
+		Check("gate still up", Step.bGateVisible, true);
+		Check("blames the catalog, not the process", Step.Failure == EFailure::CatalogNotLoaded, true);
+		Check("definitely not the process reason", Step.Failure == EFailure::ProcessNotUp, false);
+		CheckName("failure name", TestPlatformBackendStart::FailureName(Step.Failure), "catalog-not-loaded");
+	}
+
+	// ---- 9. a stale failure re-derives its reason, without a new raise ----
+	{
+		std::printf("case 9: timed out with the process down, process comes up at +2 s\n");
+		FGate Gate;
+		Gate.bPending = true;
+		const auto Down = Tick(Gate, false, false, 46.0);
+		Check("blames the process at first", Down.Failure == EFailure::ProcessNotUp, true);
+
+		const auto Up = Tick(Gate, /*Reachable*/ true, /*Ready*/ false, 48.0);
+		Check("failure still showing", Up.bFailed, true);
+		Check("gate still up", Up.bGateVisible, true);
+		Check("reason now the catalog", Up.Failure == EFailure::CatalogNotLoaded, true);
+		Check("not raised a second time", Up.bRaiseFailure, false);
+		Check("not cleared either", Up.bClearFailure, false);
+	}
+
+	// ---- 10. a run keeps its panel: the gate stays collapsed there --------
+	{
+		std::printf("case 10: in a run, backend down, 900 s\n");
+		FGate Gate;
+		Gate.bInGate = false;
+		Gate.bPending = false;
+		const auto Step = Tick(Gate, false, false, 900.0);
+		Check("gate hidden during the run", Step.bGateVisible, false);
+		Check("nothing raised", Step.bRaiseFailure, false);
+		Check("nothing cleared", Step.bClearFailure, false);
+	}
+
+	// ---- 11. a backend that worked and then dropped re-opens the gate -----
+	{
+		std::printf("case 11: released at 2 s, backend drops at 5 s\n");
+		FGate Gate;
+		Gate.bPending = true;
+		const auto Ready = Tick(Gate, true, true, 2.0);
+		Check("gate lifted", Ready.bGateVisible, false);
+
+		const auto Drop = Tick(Gate, false, false, 5.0);
+		Check("gate back up", Drop.bGateVisible, true);
+		Check("waits again", Drop.Phase == EPhase::Probing, true);
+		Check("does not invent a failure", Drop.bRaiseFailure, false);
+		Check("nothing to clear", Drop.bClearFailure, false);
+	}
+
+	// ---- 12. the launch was refused: the panel already has the text ------
+	{
+		std::printf("case 12: RequestBackendStart returned false, gate already red\n");
+		FGate Gate;
+		Gate.bPending = false;
+		Gate.bFailed = true; // the panel set this from the refusal
+		const auto Step = Tick(Gate, false, false, 3.0);
+		Check("gate up", Step.bGateVisible, true);
+		Check("failure still showing", Step.bFailed, true);
+		Check("no second raise (the text is already there)", Step.bRaiseFailure, false);
+		Check("reason is still the process", Step.Failure == EFailure::ProcessNotUp, true);
 	}
 
 	std::printf("\n%s (%d failing check%s)\n",
