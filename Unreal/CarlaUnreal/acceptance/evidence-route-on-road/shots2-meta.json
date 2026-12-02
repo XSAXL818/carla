@@ -1,0 +1,189 @@
+[
+  {
+    "name": "06-chase",
+    "files": [
+      "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\acceptance\\evidence-route-on-road\\06-chase-0.png",
+      "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\acceptance\\evidence-route-on-road\\06-chase-1.png"
+    ],
+    "camera": {
+      "x": -4415.916392528836,
+      "y": -4013.0750236183176,
+      "z": 1791.451632976532,
+      "pitch": -62.0,
+      "yaw": -96.97673797607422,
+      "roll": 0.0
+    },
+    "ego": {
+      "x": -45.61676025390625,
+      "y": -52.04189682006836,
+      "z": -0.08548367023468018,
+      "yaw": -96.97673797607422,
+      "speed_kmh": 24.41131790568165,
+      "control": {
+        "throttle": 0.314,
+        "brake": 0.0,
+        "steer": -0.173,
+        "hand_brake": false,
+        "gear": 1
+      }
+    },
+    "follow": {
+      "x": -4415.916392528836,
+      "y": -4013.0750236183176,
+      "z": 1791.451632976532,
+      "pitch": -62.0,
+      "yaw": -96.97673797607422,
+      "roll": 0.0
+    },
+    "preview": {
+      "x": -229.22592163085938,
+      "y": 3624.5223999023438,
+      "z": 67618.42151507986,
+      "pitch": -89.5,
+      "yaw": 0.0,
+      "roll": 0.0
+    },
+    "state": "running",
+    "sim_time": 81.167
+  },
+  {
+    "name": "07-low",
+    "files": [
+      "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\acceptance\\evidence-route-on-road\\07-low-0.png",
+      "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\acceptance\\evidence-route-on-road\\07-low-1.png",
+      "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\acceptance\\evidence-route-on-road\\07-low-2.png"
+    ],
+    "camera": {
+      "x": -4468.843584583739,
+      "y": -4714.17538520202,
+      "z": 152.01287925243378,
+      "pitch": -8.0,
+      "yaw": -100.7520523071289,
+      "roll": 0.0
+    },
+    "ego": {
+      "x": -45.99435043334961,
+      "y": -54.01885986328125,
+      "z": -0.07987120747566223,
+      "yaw": -100.7520523071289,
+      "speed_kmh": 23.935799761234115,
+      "control": {
+        "throttle": 0.75,
+        "brake": 0.0,
+        "steer": -0.221,
+        "hand_brake": false,
+        "gear": 1
+      }
+    },
+    "follow": {
+      "x": -4375.56397119001,
+      "y": -4222.953527254803,
+      "z": 1792.0128792524338,
+      "pitch": -62.0,
+      "yaw": -100.7520523071289,
+      "roll": 0.0
+    },
+    "preview": {
+      "x": -229.22592163085938,
+      "y": 3624.5223999023438,
+      "z": 67618.42151507986,
+      "pitch": -89.5,
+      "yaw": 0.0,
+      "roll": 0.0
+    },
+    "state": "running",
+    "sim_time": 81.517
+  },
+  {
+    "name": "08-side",
+    "files": [
+      "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\acceptance\\evidence-route-on-road\\08-side.png"
+    ],
+    "camera": {
+      "x": -3523.4492247203802,
+      "y": -5999.531746894415,
+      "z": 114.07008774578571,
+      "pitch": -6.0,
+      "yaw": -196.41422271728516,
+      "roll": 0.0
+    },
+    "ego": {
+      "x": -46.745418548583984,
+      "y": -56.60436248779297,
+      "z": -0.05929912254214287,
+      "yaw": -106.41422271728516,
+      "speed_kmh": 24.317795129891188,
+      "control": {
+        "throttle": 0.75,
+        "brake": 0.0,
+        "steer": -0.232,
+        "hand_brake": false,
+        "gear": 1
+      }
+    },
+    "follow": {
+      "x": -4335.44635674328,
+      "y": -4509.343618641279,
+      "z": 1794.0700877457857,
+      "pitch": -62.0,
+      "yaw": -106.41422271728516,
+      "roll": 0.0
+    },
+    "preview": {
+      "x": -229.22592163085938,
+      "y": 3624.5223999023438,
+      "z": 67618.42151507986,
+      "pitch": -89.5,
+      "yaw": 0.0,
+      "roll": 0.0
+    },
+    "state": "running",
+    "sim_time": 81.917
+  },
+  {
+    "name": "09-grazing",
+    "files": [
+      "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\acceptance\\evidence-route-on-road\\09-grazing.png"
+    ],
+    "camera": {
+      "x": -4587.515170055444,
+      "y": -5410.501690147555,
+      "z": 73.75134706497192,
+      "pitch": 0.0,
+      "yaw": -109.8685302734375,
+      "roll": 0.0
+    },
+    "ego": {
+      "x": -47.23460388183594,
+      "y": -57.86691665649414,
+      "z": -0.06248652935028076,
+      "yaw": -109.8685302734375,
+      "speed_kmh": 24.57258354969275,
+      "control": {
+        "throttle": 0.75,
+        "brake": 0.0,
+        "steer": -0.304,
+        "hand_brake": false,
+        "gear": 1
+      }
+    },
+    "follow": {
+      "x": -4315.624733799145,
+      "y": -4658.121739143835,
+      "z": 1793.751347064972,
+      "pitch": -62.0,
+      "yaw": -109.8685302734375,
+      "roll": 0.0
+    },
+    "preview": {
+      "x": -229.22592163085938,
+      "y": 3624.5223999023438,
+      "z": 67618.42151507986,
+      "pitch": -89.5,
+      "yaw": 0.0,
+      "roll": 0.0
+    },
+    "state": "running",
+    "sim_time": 82.117
+  }
+]

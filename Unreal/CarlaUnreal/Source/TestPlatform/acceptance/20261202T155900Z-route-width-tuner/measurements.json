@@ -1,0 +1,299 @@
+{
+  "camera": {
+    "width": 1280,
+    "height": 720,
+    "fov_horizontal": 45.0,
+    "anchor": "ego",
+    "x": -68.733,
+    "y": 129.303,
+    "z_m": 120.043,
+    "m_per_px": 0.07767,
+    "px_per_m": 12.876
+  },
+  "panel_overview_camera_height_m": 676.1842151507985,
+  "route_focal_px": 1604.6,
+  "synthetic_validations": [
+    {
+      "orientation": "horizontal",
+      "true_px": 37,
+      "area": 29600,
+      "edges": 1674,
+      "estimate_px": 35.36,
+      "error_pct": -4.4
+    },
+    {
+      "orientation": "45deg",
+      "true_px": 37,
+      "area": 27579,
+      "edges": 3036,
+      "estimate_px": 18.17,
+      "error_pct": -50.9
+    }
+  ],
+  "steps": [
+    {
+      "cyan_pixels": 54948,
+      "boundary_edges": 1462,
+      "perpendicular_width_px": 75.17,
+      "median_vertical_run_px": 137.5,
+      "median_horizontal_run_px": 159,
+      "longest_horizontal_run_px": 238,
+      "step": "01_pixels_26_12",
+      "request": {
+        "mode": "pixels",
+        "follow_px": 26.0,
+        "overview_px": 12.0
+      },
+      "config_mode": "pixels",
+      "follow_px": 26.0,
+      "overview_px": 12.0,
+      "lane_ratio": 0.1,
+      "lane_width_m": 3.5,
+      "width_rule": "overview_px * panel_height / 1604.6",
+      "drawn_thickness_m": 5.0568,
+      "expected_screen_px": 65.11,
+      "fixed_row_max_run": {
+        "380": 0,
+        "450": 138,
+        "520": 152,
+        "590": 170,
+        "660": 199,
+        "715": 235
+      },
+      "png": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Saved\\route-width-tuner\\01_pixels_26_12.png",
+      "png_bytes": 1268973
+    },
+    {
+      "cyan_pixels": 23729,
+      "boundary_edges": 2278,
+      "perpendicular_width_px": 20.83,
+      "median_vertical_run_px": 47.5,
+      "median_horizontal_run_px": 36,
+      "longest_horizontal_run_px": 57,
+      "step": "02_pixels_8_4",
+      "request": {
+        "mode": "pixels",
+        "follow_px": 8.0,
+        "overview_px": 4.0
+      },
+      "config_mode": "pixels",
+      "follow_px": 8.0,
+      "overview_px": 4.0,
+      "lane_ratio": 0.1,
+      "lane_width_m": 3.5,
+      "width_rule": "overview_px * panel_height / 1604.6",
+      "drawn_thickness_m": 1.6856,
+      "expected_screen_px": 21.7,
+      "fixed_row_max_run": {
+        "380": 0,
+        "450": 30,
+        "520": 34,
+        "590": 39,
+        "660": 47,
+        "715": 56
+      },
+      "png": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Saved\\route-width-tuner\\02_pixels_8_4.png",
+      "png_bytes": 1324733
+    },
+    {
+      "cyan_pixels": 124374,
+      "boundary_edges": 2648,
+      "perpendicular_width_px": 93.94,
+      "median_vertical_run_px": 125,
+      "median_horizontal_run_px": 257,
+      "longest_horizontal_run_px": 440,
+      "step": "03_pixels_60_30",
+      "request": {
+        "mode": "pixels",
+        "follow_px": 60.0,
+        "overview_px": 30.0
+      },
+      "config_mode": "pixels",
+      "follow_px": 60.0,
+      "overview_px": 30.0,
+      "lane_ratio": 0.1,
+      "lane_width_m": 3.5,
+      "width_rule": "overview_px * panel_height / 1604.6",
+      "drawn_thickness_m": 12.6421,
+      "expected_screen_px": 162.78,
+      "fixed_row_max_run": {
+        "380": 230,
+        "450": 263,
+        "520": 295,
+        "590": 262,
+        "660": 411,
+        "715": 357
+      },
+      "png": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Saved\\route-width-tuner\\03_pixels_60_30.png",
+      "png_bytes": 1158687
+    },
+    {
+      "cyan_pixels": 4765,
+      "boundary_edges": 2122,
+      "perpendicular_width_px": 4.49,
+      "median_vertical_run_px": 10.0,
+      "median_horizontal_run_px": 7,
+      "longest_horizontal_run_px": 12,
+      "step": "04_lane_ratio_010",
+      "request": {
+        "mode": "lane_ratio",
+        "lane_ratio": 0.1
+      },
+      "config_mode": "lane_ratio",
+      "follow_px": 60.0,
+      "overview_px": 30.0,
+      "lane_ratio": 0.1,
+      "lane_width_m": 3.5,
+      "width_rule": "lane_width * lane_ratio",
+      "drawn_thickness_m": 0.35,
+      "expected_screen_px": 4.51,
+      "fixed_row_max_run": {
+        "380": 0,
+        "450": 6,
+        "520": 6,
+        "590": 8,
+        "660": 10,
+        "715": 11
+      },
+      "png": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Saved\\route-width-tuner\\04_lane_ratio_010.png",
+      "png_bytes": 1348898
+    },
+    {
+      "cyan_pixels": 24289,
+      "boundary_edges": 2282,
+      "perpendicular_width_px": 21.29,
+      "median_vertical_run_px": 48.5,
+      "median_horizontal_run_px": 37,
+      "longest_horizontal_run_px": 58,
+      "step": "05_lane_ratio_050",
+      "request": {
+        "mode": "lane_ratio",
+        "lane_ratio": 0.5
+      },
+      "config_mode": "lane_ratio",
+      "follow_px": 60.0,
+      "overview_px": 30.0,
+      "lane_ratio": 0.5,
+      "lane_width_m": 3.5,
+      "width_rule": "lane_width * lane_ratio",
+      "drawn_thickness_m": 1.75,
+      "expected_screen_px": 22.53,
+      "fixed_row_max_run": {
+        "380": 0,
+        "450": 31,
+        "520": 35,
+        "590": 39,
+        "660": 47,
+        "715": 57
+      },
+      "png": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Saved\\route-width-tuner\\05_lane_ratio_050.png",
+      "png_bytes": 1322028
+    }
+  ],
+  "checks": {
+    "cyan_pixels": {
+      "pixels_mode_values": [
+        23729,
+        54948,
+        124374
+      ],
+      "pixels_mode_monotonic": true,
+      "lane_ratio_values": [
+        4765,
+        24289
+      ],
+      "lane_ratio_monotonic": true
+    },
+    "perpendicular_width_px": {
+      "pixels_mode_values": [
+        20.83,
+        75.17,
+        93.94
+      ],
+      "pixels_mode_monotonic": true,
+      "lane_ratio_values": [
+        4.49,
+        21.29
+      ],
+      "lane_ratio_monotonic": true
+    },
+    "fixed_row_380_max_run": {
+      "pixels_mode_values": [
+        0,
+        0,
+        230
+      ],
+      "pixels_mode_monotonic": true,
+      "lane_ratio_values": [
+        0,
+        0
+      ],
+      "lane_ratio_monotonic": true
+    },
+    "fixed_row_450_max_run": {
+      "pixels_mode_values": [
+        30,
+        138,
+        263
+      ],
+      "pixels_mode_monotonic": true,
+      "lane_ratio_values": [
+        6,
+        31
+      ],
+      "lane_ratio_monotonic": true
+    },
+    "fixed_row_520_max_run": {
+      "pixels_mode_values": [
+        34,
+        152,
+        295
+      ],
+      "pixels_mode_monotonic": true,
+      "lane_ratio_values": [
+        6,
+        35
+      ],
+      "lane_ratio_monotonic": true
+    },
+    "fixed_row_590_max_run": {
+      "pixels_mode_values": [
+        39,
+        170,
+        262
+      ],
+      "pixels_mode_monotonic": true,
+      "lane_ratio_values": [
+        8,
+        39
+      ],
+      "lane_ratio_monotonic": true
+    },
+    "fixed_row_660_max_run": {
+      "pixels_mode_values": [
+        47,
+        199,
+        411
+      ],
+      "pixels_mode_monotonic": true,
+      "lane_ratio_values": [
+        10,
+        47
+      ],
+      "lane_ratio_monotonic": true
+    },
+    "fixed_row_715_max_run": {
+      "pixels_mode_values": [
+        56,
+        235,
+        357
+      ],
+      "pixels_mode_monotonic": true,
+      "lane_ratio_values": [
+        11,
+        57
+      ],
+      "lane_ratio_monotonic": true
+    }
+  }
+}

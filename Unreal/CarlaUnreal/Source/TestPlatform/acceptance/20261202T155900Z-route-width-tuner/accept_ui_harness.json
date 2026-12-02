@@ -1,0 +1,58 @@
+{
+  "title": "路线线宽调节",
+  "connected": true,
+  "conn_label": "已连接",
+  "dot_style": "color: #7fd1c7;",
+  "session_label": "20261202-233724-cdace2  error",
+  "lane_label": "3.50 m",
+  "follow_value": "26.0 px",
+  "overview_value": "12.0 px",
+  "ratio_value": "50.0 %",
+  "derived_follow": [
+    "0.35 m",
+    "占车道 10.0%",
+    "屏幕 26.0 px"
+  ],
+  "derived_overview": [
+    "5.06 m",
+    "占车道 144.4%",
+    "屏幕 12.0 px"
+  ],
+  "after_drag_follow_value": "16.0 px",
+  "after_drag_backend": 16.0,
+  "after_drag_derived_follow_m": "0.22 m",
+  "ratio_mode_backend": "lane_ratio",
+  "pixel_sliders_enabled_in_ratio": [
+    false,
+    false
+  ],
+  "ratio_slider_enabled_in_ratio": true,
+  "ratio_backend": 0.5,
+  "derived_after_ratio": [
+    "1.75 m",
+    "占车道 50.0%",
+    "屏幕 130.0 px"
+  ],
+  "clipboard": "# 模式: lane_ratio（与相机距离无关）\nROUTE_LANE_RATIO = 0.50\nROUTE_LINE_PIXELS = 16.0\nROUTE_OVERVIEW_LINE_PIXELS = 12.0\n",
+  "after_reset": {
+    "mode": "pixels",
+    "follow_px": 26.0,
+    "overview_px": 12.0,
+    "lane_ratio": 0.1
+  },
+  "after_reset_widgets": [
+    "26.0 px",
+    "12.0 px",
+    "10.0 %",
+    true
+  ],
+  "offline_connected": false,
+  "offline_conn_label": "未连接：<urlopen error [WinError 10061] 由于目标计算机积极拒绝，无法连接。>",
+  "offline_dot_style": "color: #c0504d;",
+  "offline_widgets_enabled": [
+    false,
+    false,
+    false
+  ],
+  "offline_still_alive": true
+}
