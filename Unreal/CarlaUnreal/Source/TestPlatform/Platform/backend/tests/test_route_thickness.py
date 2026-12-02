@@ -70,8 +70,9 @@ class RouteThicknessTest(unittest.TestCase):
         begin = end = _Vec(21.6, 0, 0)
         follow = self.session._route_thickness(camera, begin, end, follow=True)
         self.assertAlmostEqual(follow, 0.35, places=3)
-        # The overview target is deliberately thinner per strand (the top-down
-        # loop crosses ~3.3 strands per scanline, not 2): see the constants.
+        # The overview target is deliberately thinner than the chase one: at
+        # 676 m a 3.5 m lane is only ~4 px wide, so the overview line has to
+        # stay under half a lane to read as a line: see the constants.
         preview = self.session._route_thickness(camera, begin, end, follow=False)
         self.assertLess(preview, follow)
 
@@ -83,8 +84,8 @@ class RouteThicknessTest(unittest.TestCase):
                 / session_runner.ROUTE_FOCAL_PX)
         self.assertAlmostEqual(got, want, places=9)
         self.assertNotAlmostEqual(got, 8.5, places=3)
-        self.assertGreater(got, 4.0)   # must still be visible from 676 m
-        self.assertLess(got, 20.0)
+        self.assertGreater(got, 1.0)   # still a visible line from 676 m
+        self.assertLess(got, 3.5)      # but under one lane, or it reads as a band
 
     def test_camera_none_follow_is_small_not_8_5(self):
         got = self.session._route_thickness(None, None, None, follow=True)

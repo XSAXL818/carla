@@ -33,7 +33,7 @@ from app import main, session_runner
 from app.session_runner import Session
 
 _DEFAULT_WIDTH = {"mode": "pixels", "follow_px": 26.0,
-                  "overview_px": 12.0, "lane_ratio": 0.10}
+                  "overview_px": 4.0, "lane_ratio": 0.10}
 
 
 class _Vec:
@@ -117,7 +117,7 @@ class RouteWidthTest(unittest.TestCase):
     # -- 1. regression: the default config is the old formula --------------
     def test_pixels_default_reproduces_old_formula(self):
         focal = session_runner.ROUTE_FOCAL_PX
-        for follow, px in ((True, 26.0), (False, 12.0)):
+        for follow, px in ((True, 26.0), (False, 4.0)):
             for distance in (5.0, 21.6, 100.0, 300.0, 676.0):
                 got = self._thickness(distance, follow=follow)
                 want = px * distance / focal
@@ -127,11 +127,12 @@ class RouteWidthTest(unittest.TestCase):
 
     def test_pixels_calibration_points(self):
         # The two documented calibration points. 21.6 m / 26 px is exact to 3
-        # places; the 676 m overview is 5.0555 m, which rounds to 5.06 -- the
-        # task brief's "5.05" truncates it, the value itself is 12*676/1604.6.
+        # places; the 676 m overview is 1.6855 m (the value itself is
+        # 4*676/1604.6), rounded to 1.69 -- about half a 3.5 m lane, which is
+        # the point of the overview target (a 12 px target read as a band).
         self.assertAlmostEqual(self._thickness(21.6, follow=True), 0.35, places=3)
-        self.assertAlmostEqual(self._thickness(676.0, follow=False), 5.0555, places=3)
-        self.assertAlmostEqual(self._thickness(676.0, follow=False), 5.05, places=1)
+        self.assertAlmostEqual(self._thickness(676.0, follow=False), 1.6855, places=3)
+        self.assertAlmostEqual(self._thickness(676.0, follow=False), 1.69, places=2)
         # 0.35 m at 21.6 m is 26 px on screen.
         self.assertAlmostEqual(0.35 * session_runner.ROUTE_FOCAL_PX / 21.6,
                                26.0, places=0)
@@ -275,21 +276,20 @@ class RouteWidthTest(unittest.TestCase):
         self.assertAlmostEqual(doc["derived"]["follow_m"], 0.35, places=2)
         self.assertAlmostEqual(doc["derived"]["follow_px_on_screen"], 26.0, places=1)
         self.assertAlmostEqual(doc["derived"]["follow_lane_pct"], 10.0, places=1)
-        self.assertAlmostEqual(doc["derived"]["overview_m"], 5.06, places=2)
-        # Exact value 5.0555 m; 5.06 is round(5.0555, 2). The brief's 5.05 is a
-        # truncation of the same number.
-        self.assertAlmostEqual(doc["derived"]["overview_m"], 5.05, places=1)
-        self.assertAlmostEqual(doc["derived"]["overview_px_on_screen"], 12.0, places=1)
-        # 5.0554 / 3.5 * 100 = 144.44 -> 144.4 (the task brief's 144.0 is a
-        # rounded-off approximation of the same quantity).
-        self.assertAlmostEqual(doc["derived"]["overview_lane_pct"], 144.4, places=1)
+        self.assertAlmostEqual(doc["derived"]["overview_m"], 1.69, places=2)
+        # Exact value 1.6855 m; 1.69 is round(1.6855, 2) -- about half a 3.5 m
+        # lane, which is what makes the overview line read as a centre line.
+        self.assertAlmostEqual(doc["derived"]["overview_m"], 1.69, places=1)
+        self.assertAlmostEqual(doc["derived"]["overview_px_on_screen"], 4.0, places=1)
+        # 1.6855 / 3.5 * 100 = 48.16 -> 48.1
+        self.assertAlmostEqual(doc["derived"]["overview_lane_pct"], 48.1, places=1)
         self.assertEqual(doc["lane_width_m"], 3.5)
 
     def test_partial_post_only_changes_named_fields(self):
         _post({"follow_px": 40.0})
         doc = _get()
         self.assertAlmostEqual(doc["follow_px"], 40.0, places=2)
-        self.assertAlmostEqual(doc["overview_px"], 12.0, places=2)
+        self.assertAlmostEqual(doc["overview_px"], 4.0, places=2)
         self.assertEqual(doc["mode"], "pixels")
         self.assertAlmostEqual(doc["lane_ratio"], 0.10, places=4)
 

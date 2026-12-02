@@ -104,7 +104,12 @@ _STOPPED = {"stopped", "finished", "error", "created"}
 # the chase view), and each keeps the per-strand width constant as the camera
 # zooms -- which is the operator's actual test ("拉远线不变细、拉近线不变粗").
 ROUTE_LINE_PIXELS = 26.0            # chase/follow target (0.35 m at 21.6 m)
-ROUTE_OVERVIEW_LINE_PIXELS = 12.0   # map overview target (~3.3 strands/row)
+# The map overview keeps the same calibration, not the same pixel target: at
+# 676 m a lane is ~4 px wide, so a 12 px target drew a 5 m ribbon that measured
+# 144 % of a lane and read as a solid band. 4.0 px is ~1.7 m of world width,
+# which lands at ~2 px on screen -- about half a lane, i.e. unmistakably a
+# centre line, and still continuous at this zoom.
+ROUTE_OVERVIEW_LINE_PIXELS = 4.0    # map overview target (~1/2 lane at 676 m)
 ROUTE_FOCAL_PX = 1604.6
 # Clamps: a segment a couple of metres from the chase camera would otherwise ask
 # for a sub-centimetre width and vanish, and a camera past the max user zoom
@@ -151,7 +156,7 @@ ROUTE_DRAW_EVERY_S = 1.0
 # an operator can override the width while the simulator is running (the panel
 # tool `tools/route_width_tuner.py` and GET/POST /route/width). The override
 # lives in one process-wide dict, never in the constants: the tests pin
-# ROUTE_LINE_PIXELS == 26.0 / ROUTE_OVERVIEW_LINE_PIXELS == 12.0 /
+# ROUTE_LINE_PIXELS == 26.0 / ROUTE_OVERVIEW_LINE_PIXELS == 4.0 /
 # ROUTE_FOCAL_PX == 1604.6, and a resolved width must not be baked into them.
 #
 # mode "pixels"     -- the calibrated behaviour: thickness = px * distance /
@@ -165,7 +170,7 @@ ROUTE_DRAW_EVERY_S = 1.0
 _ROUTE_WIDTH = {
     "mode": "pixels",
     "follow_px": 26.0,
-    "overview_px": 12.0,
+    "overview_px": 4.0,
     "lane_ratio": 0.10,        # only used when mode == "lane_ratio"
 }
 _ROUTE_WIDTH_LOCK = threading.Lock()
