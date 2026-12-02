@@ -2,7 +2,7 @@
 
 Phase 1 endpoints (no simulation):
     GET /health
-    GET /maps                       maps with their route presets (4 each for the 9 UI maps)
+    GET /maps                       maps the picker offers + their route presets (4 each)
     GET /maps/{map}/routes          full preset list incl. (road_id, lane_id, s)
     GET /maps/{map}/preview.svg     real road network (+ optional route overlay)
     GET /vehicles
@@ -10,6 +10,10 @@ Phase 1 endpoints (no simulation):
     GET /traffic
     GET /algorithms
     GET /config/schema
+
+Every map-scoped path parameter (`/maps/{map}/*`) goes through
+session_runner.resolve_map_id, so only the maps in paths.ALLOWED_MAPS answer 200;
+the panel's picker and the API cannot disagree about which maps exist.
 
 The session lifecycle (POST /sessions, /start, /stop, metrics, exports) is served
 by sessions_api.py, whose router this module includes. There is no websocket -
@@ -22,8 +26,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import carla_bridge, catalog, paths, preflight, preview, thumbs
+from . import carla_bridge, catalog, paths, preflight, preview, session_runner, thumbs
 from . import sessions_api
+from .session_runner import SessionError, resolve_map_id
 
 app = FastAPI(
     title="CARLA 测试平台后端",
@@ -85,16 +90,46 @@ def health(force: bool = Query(False, description="re-probe CARLA instead of usi
     # Bounded on purpose: the panel asks every couple of seconds and treats a
     # slow answer as a dead backend. A probe that does not finish in time leaves
     # the previous status in place and completes in the background.
-    carla_status = carla_bridge.health_status(force=force)
+    carla_status = dict(carla_bridge.health_status(force=force))
+    # D3: the probe above builds a fresh client and asks it for the world, so it
+    # can say "a new client reads the world fine" while the *long-lived* client
+    # the sessions borrow is wedged -- which is exactly the state that made every
+    # load_world time out for minutes while /health stayed green. Report that
+    # client's own last world query (bounded, cached, refreshed off-thread) and
+    # let a wedged one turn `connected` false instead of repeating a handshake
+    # that no longer means anything.
+    shared = session_runner.shared_client_health()
+    carla_status["shared_client"] = shared
+    connected = bool(carla_status.get("connected"))
+    if shared["usable"] is False:
+        connected = False
+        detail = shared.get("error") or ""
+        carla_status["shared_client_error"] = (
+            "会话共用的 CARLA 客户端已失效（读不到世界），下一次预览会重建它"
+            + (f"：{detail}" if detail else ""))
+    if not connected and shared.get("usable") is True:
+        # One answer, not two (live run v5: `connected=false` next to
+        # `shared_client.usable=true` during a suspension, because the borrowed
+        # client's handshake is answered from its cached version string and the
+        # probe's own world query is what timed out). If this backend could not
+        # confirm the world within its budget, it may not advertise the shared
+        # client as usable -- the very pairing D3 was about.
+        shared = dict(shared)
+        shared["world_ok"] = False
+        shared["usable"] = False
+        shared["error"] = (carla_status.get("error")
+                           or "世界查询无应答，无法确认共享客户端可用")
+        carla_status["shared_client"] = shared
+    carla_status["connected"] = connected
     return {
         "backend": {"ok": True, "host": paths.API_HOST, "port": paths.API_PORT},
         "carla": carla_status,
-        # `carla.connected` alone cannot see a wedged long-lived client (D1), and
-        # the RPC counters alone cannot see the tick thread itself stopping (D3,
-        # a suspended editor: no call completes, so nothing increments). This
+        # `carla.connected` alone cannot see a wedged long-lived client (D3), and
+        # the RPC counters alone cannot see the tick thread itself stopping (a
+        # suspended editor: no call completes, so nothing increments). This
         # reports recent-call outcomes *and* the age of the last tick of the
         # session that is supposed to be ticking, so a hang is not green.
-        "carla_rpc": carla_bridge.rpc_health(connected=carla_status.get("connected")),
+        "carla_rpc": carla_bridge.rpc_health(connected=connected),
         "maps_dir": str(paths.MAPS_DIR),
         "routes_dir": str(paths.ROUTES_DIR),
     }
@@ -106,14 +141,28 @@ def get_maps():
     return {"count": len(items), "maps": items}
 
 
+def _require_allowed_map(value: str) -> str:
+    """Reject any map the picker does not offer, and return the canonical id.
+
+    These routes used to compare against ``EXCLUDED_MAPS`` only, so a map that
+    was merely commented out of ``ALLOWED_MAPS`` (Town01 until this round,
+    Town03 today) still answered 200 with presets and artwork the UI never
+    shows. One allow-list, one resolver: exactly what
+    ``POST /sessions`` uses, so the picker and the API cannot disagree.
+    """
+    try:
+        return resolve_map_id(value)
+    except SessionError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.get("/maps/{map_name}/routes")
 def get_routes(map_name: str):
-    if map_name in paths.EXCLUDED_MAPS:
-        raise HTTPException(status_code=404, detail=f"{map_name} 不在可选地图列表中")
-    data = catalog.routes_for(map_name)
+    map_id = _require_allowed_map(map_name)
+    data = catalog.routes_for(map_id)
     if data is None:
         raise HTTPException(status_code=404,
-                            detail=f"没有 {map_name} 的路线预设，请先运行 tools/gen_route_presets.py")
+                            detail=f"没有 {map_id} 的路线预设，请先运行 tools/gen_route_presets.py")
     return data
 
 
@@ -125,10 +174,9 @@ def map_thumb(
     preset: str | None = Query(None),
 ):
     """Rasterised map card art for the native UI (Slate cannot draw SVG)."""
-    if map_name in paths.EXCLUDED_MAPS:
-        raise HTTPException(status_code=404, detail=f"{map_name} 不在可选地图里")
+    map_id = _require_allowed_map(map_name)
     try:
-        data = thumbs.thumb_png(map_name, w, h, preset)
+        data = thumbs.thumb_png(map_id, w, h, preset)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return Response(content=data, media_type="image/png",
@@ -155,18 +203,19 @@ def get_map_preview(
     height: int = Query(520, ge=120, le=1600),
     routes_only: bool = Query(False, description="透明背景，只画路线与起终点（叠加到 3D 画面上）"),
 ):
-    routes = catalog.routes_for(map_name) if preset else None
+    map_id = _require_allowed_map(map_name)
+    routes = catalog.routes_for(map_id) if preset else None
     if preset and routes is None:
-        raise HTTPException(status_code=404, detail=f"没有 {map_name} 的路线预设")
+        raise HTTPException(status_code=404, detail=f"没有 {map_id} 的路线预设")
     chosen = None
     if preset:
         chosen = next((p for p in routes.get("presets", []) if p["id"] == preset), None)
         if chosen is None:
             raise HTTPException(status_code=404,
-                                detail=f"{map_name} 没有名为 {preset} 的预设")
+                                detail=f"{map_id} 没有名为 {preset} 的预设")
     focus = (focus_x, focus_y) if focus_x is not None and focus_y is not None else None
     try:
-        svg = preview.preview_svg(map_name, chosen, focus, half, width, height,
+        svg = preview.preview_svg(map_id, chosen, focus, half, width, height,
                                   routes_only=routes_only)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

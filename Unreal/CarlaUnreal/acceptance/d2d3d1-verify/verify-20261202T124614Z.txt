@@ -1,0 +1,34 @@
+20:46:17.974 launch: G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe "C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject" -game -windowed -ResX=1280 -ResY=720 -nosound "-TestPlatformBackend=http://127.0.0.1:8765" "-ABSLOG=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\d2d3d1-verify\editor-20261202T124614Z.log"
+20:46:18.055 editor pid 22368
+20:47:10.414 backend answered /health after 52.4 s
+20:47:14.985 FAIL: start /health reports not connected: {"connected":false,"host":"127.0.0.1","port":2000,"client_version":"1.0","client_package_version":"1.0","port_open":true,"server_version":"1.0-a3d22b5f7-dirty","version_compatible":true,"version_error":null,"rpc_handshake":"ok","world_query":"ok","world_query_ms":63.0,"last_known_connected":true,"pending":true,"probe_timeout":true,"error":"模拟器 1.5 秒内没有应答（世界查询未在预算内返回），无法确认连接","shared_client":{"present":true,"handshake_ok":true,"world_ok":false,"fresh":true,"probing":false,"inflight_s":null,"generation":1,"seconds_since_check":3.63,"duration_s":0.125,"error":"模拟器 1.5 秒内没有应答（世界查询未在预算内返回），无法确认连接","usable":false}}
+20:47:16.470 preview Town10HD -> HTTP 200 in 1477 ms state=preview_loading
+20:47:16.776 ok: D1 second preview during load: HTTP 409 '正在加载地图 Town10HD（已 6 秒），请稍候再切换地图' in 18 ms
+20:47:58.045 D1-load reached state=preview after 41.3 s (health polls=72 misses=0 max=1736ms)
+20:47:58.061 ok: D1: Town10HD loaded, session state=preview map=Town10HD
+20:47:58.073 ok: engine log has no \
+20:47:58.084 LoadMap calls seen: /Game/TestPlatform/Maps/L_TestPlatformEntry | C:/GameProject/CarlaUE5/carla/Unreal/CarlaUnreal/Content/Carla/Maps/Town10HD_Opt.umap
+20:47:58.248 D3 round 1: preview Town01 -> HTTP 200 in 162 ms state=preview_loading
+20:48:21.941 D3-round1 reached state=preview after 23.7 s (health polls=41 misses=0 max=1525ms)
+20:48:21.949 ok: D3 round 1: loaded in 23.7 s (health polls=41, max 1525 ms)
+20:48:21.973 D3 round 2: preview Town10HD -> HTTP 200 in 22 ms state=preview_loading
+20:49:15.938 D3-round2 reached state=preview after 54 s (health polls=90 misses=0 max=2236ms)
+20:49:15.946 ok: D3 round 2: loaded in 54 s (health polls=90, max 2236 ms)
+20:49:16.013 preview Town01 -> HTTP 200 ms=64 state=preview_loading
+20:49:16.226 ok: D1 duplicate preview: HTTP 200 duplicate_request, 3 ms
+20:49:46.187 D1-duplicate-load reached state=preview after 30 s (health polls=46 misses=0 max=2638ms)
+20:49:46.188 ok: D1 duplicate path settled: preview after 30 s
+20:49:46.971 suspending editor pid 22368 for 10 s (a world query then cannot answer)
+20:49:54.914 ok: D3 while world unreadable: carla.connected=false (probe took 1520 ms)
+20:49:54.915 ok: D3 while world unreadable: shared_client.usable=false error=time-out of 2000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000
+20:49:54.916 resumed editor
+20:49:58.941 D3 after resume: connected=False (a stall may need a rebuild)
+20:49:58.953 D3 recovery: preview Town10HD -> HTTP 200 ms=10 state=preview_loading
+20:50:41.906 D3-recovery reached state=preview after 43 s (health polls=72 misses=0 max=1795ms)
+20:50:41.910 ok: D3 recovery: rebuilt client loaded Town10HD in 43 s
+20:50:41.962 ok: D2: no HttpConnectionPool/InheritedContext assertion in C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\d2d3d1-verify\editor-20261202T124614Z.log
+20:50:41.966 editor alive at the end: True
+20:50:41.976 stopped editor 22368
+20:50:48.710 stopped pid 14484 on port 8765
+20:50:53.749 ports 2000/2001/2002/8765 are free
+20:50:53.753 failures: 1

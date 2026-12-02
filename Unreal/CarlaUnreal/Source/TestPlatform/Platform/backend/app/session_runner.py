@@ -20,6 +20,7 @@ import threading
 import time
 import traceback
 import uuid
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,19 @@ RUN_FALLBACK_HZ = 20.0    # used when a *running* tick cannot keep its budget.
 # no evidence about the other (see _note_tick_overrun).
 DEGRADE_AFTER_OVERRUNS = 5
 OVERRUN_BUDGET_FACTOR = 2.5
+# ---- measured tick throughput (not the pacing target) ----------------------
+# `tick_hz` used to be `round(self._target_hz, 3)` -- the rate the loop *aims*
+# at. On a host that could not keep up, the panel therefore announced
+# "同步模式 · 20 Hz" while an independent carla client saw 5.4 Hz on the same
+# session whose health chip honestly said "5.4 fps". The status now also reports
+# what really happened: the timestamps of the last MEASURE_TICK_HZ_WINDOW_S
+# seconds of ticks, so a frequency can be counted instead of assumed.
+MEASURE_TICK_HZ_WINDOW_S = 2.0
+# Below this many stamps there is nothing to divide by yet.
+MEASURE_TICK_HZ_MIN_SAMPLES = 3
+# A span shorter than this is jitter, not a rate (3 stamps 5 ms apart would
+# otherwise read as 400 Hz).
+MEASURE_TICK_HZ_MIN_SPAN_S = 0.2
 # Steps the clock with this delta when the simulator will not say what the tick
 # advanced (its fixed delta is gone: synchronous mode was lost). The loop keeps
 # running and the loss is recorded in the session status and events; it is not a
@@ -223,19 +237,436 @@ def _carla():
 # session only borrows it (``self.client = _acquire_client()``) and drops its
 # reference on release; the singleton lives for the process. All sessions share the
 # one server episode anyway, so this is the natural ownership.
+#
+# The singleton must not be immortal, though: killing the editor leaves the
+# stored client holding a socket that belongs to a dead process, and because
+# every session borrows it, every later preview_map waited out the 300 s
+# load_world timeout (a brand-new client connected to the restarted editor in
+# ~3 s). It is therefore a cache with a liveness check -- see
+# _client_still_connected -- and a rebuild that is rate-limited so a crashing
+# editor cannot make every request pay for a reconnect.
 _shared_client = None
 _shared_client_lock = threading.Lock()
 
+# Longest a liveness probe may block. The pybind11 binding does not release the
+# GIL, so this number is also the longest /health and the tick loop freeze while
+# a probe runs; 2 s is enough for a RPC to a live editor and far below the 30 s
+# client timeout that used to hide the dead connection.
+_CLIENT_PROBE_TIMEOUT_S = 2.0
+# At most one replacement per this many seconds. An editor restarted in a loop
+# gets a clear "try again" error instead of a reconnect storm.
+_CLIENT_REBUILD_MIN_INTERVAL_S = 5.0
+_last_client_rebuild = 0.0
+
+# What the last shared-client probe saw, and which client it saw it on. /health
+# reports this (D3): the question "can this backend still read the world" is
+# answered by the client the sessions actually use, not by a throwaway one that
+# would succeed while the shared client is wedged.
+#
+# Two separate facts are recorded, because they fail at different times and
+# conflating them is how /health lied in the D3 report:
+#   * ``handshake_ok`` -- port + ``get_server_version()`` on the cached client.
+#     Cheap and safe to run repeatedly, but it keeps answering on a client whose
+#     streams are stuck (that is exactly the D3 state).
+#   * ``world_ok`` -- one real world query (version validation + Listen + tick)
+#     run on a *newly built* client. It cannot be repeated on an established
+#     client: ``get_world()`` returns a cached proxy, and poking an established
+#     client with a call that can block froze the whole backend during
+#     verification (see ``_client_still_connected``).
+_SHARED_PROBE_TTL_S = 5.0
+_shared_probe_lock = threading.Lock()
+_shared_probe: dict = {
+    "generation": -1,      # which _shared_client this result belongs to
+    "handshake_ok": None,  # True / False / None (never probed)
+    "world_ok": None,      # True / False / None (never validated)
+    "error": None,
+    "duration_s": None,
+    "checked_at": 0.0,     # time.time()
+}
+# Bumped whenever the cached client is replaced or dropped, so a result from the
+# previous client can never be read as evidence about the current one.
+_shared_client_generation = 0
+_shared_probe_refreshing = False
+# When the in-flight probe started (0.0 = none). A world query that does not
+# come back within the probe's own timeout is the D3 symptom seen from /health:
+# the client is frozen, no error was raised, and nothing else would ever notice.
+_shared_probe_started_at = 0.0
+_SHARED_PROBE_STUCK_S = _CLIENT_PROBE_TIMEOUT_S + 1.0
+# A CARLA call that timed out this recently is reason enough to replace the
+# cached client: rebuilds are cheap, a 300 s load on a dead socket is not.
+_STALE_CLIENT_TIMEOUT_WINDOW_S = 120.0
+
+
+def _replace_shared_client(client) -> None:
+    """Install (or drop, with ``None``) the cached client and invalidate probes."""
+    global _shared_client, _shared_client_generation
+    _shared_client = client
+    _shared_client_generation += 1
+
+
+def _record_shared_probe(ok: bool, error=None, duration: float | None = None) -> None:
+    """Record a handshake probe of the cached client (never a world verdict)."""
+    with _shared_probe_lock:
+        _shared_probe.update(
+            generation=_shared_client_generation,
+            handshake_ok=bool(ok),
+            error=None if ok else (str(error)[:300] if error is not None else None),
+            duration_s=None if duration is None else round(duration, 3),
+            checked_at=time.time(),
+        )
+
+
+def _record_shared_world(ok: bool, error=None, duration: float | None = None) -> None:
+    """Record a real world query, run on a client that was just built."""
+    with _shared_probe_lock:
+        _shared_probe.update(
+            generation=_shared_client_generation,
+            handshake_ok=True if ok else _shared_probe.get("handshake_ok"),
+            world_ok=bool(ok),
+            error=None if ok else (str(error)[:300] if error is not None else None),
+            duration_s=None if duration is None else round(duration, 3),
+            checked_at=time.time(),
+        )
+
+
+
+def _shared_probe_snapshot() -> dict:
+    with _shared_probe_lock:
+        return dict(_shared_probe)
+
+
+def shared_client_health() -> dict:
+    """What /health reports about the client the sessions borrow.
+
+    Never blocks on a CARLA call: when the cached answer is older than
+    ``_SHARED_PROBE_TTL_S`` (or belongs to a previous client) one probe is
+    started in the background and the caller gets the current knowledge, marked
+    ``fresh: false``. That keeps /health under the panel's patience while still
+    turning red on the D3 wedge instead of repeating "connected" forever.
+    """
+    global _shared_probe_refreshing
+    client = _shared_client
+    probe = _shared_probe_snapshot()
+    same_client = probe["generation"] == _shared_client_generation
+    now = time.time()
+    age = None if not probe["checked_at"] else round(now - probe["checked_at"], 2)
+    fresh = bool(
+        client is not None
+        and same_client
+        and probe["world_ok"] is not None
+        and (now - probe["checked_at"]) < _SHARED_PROBE_TTL_S
+    )
+    if client is not None and not fresh:
+        with _shared_probe_lock:
+            start = not _shared_probe_refreshing
+            if start:
+                _shared_probe_refreshing = True
+        if start:
+            threading.Thread(target=_refresh_shared_probe, name="carla-shared-probe",
+                             daemon=True).start()
+    world_ok = probe["world_ok"] if same_client else None
+    handshake_ok = probe["handshake_ok"] if same_client else None
+    with _shared_probe_lock:
+        inflight_s = (round(now - _shared_probe_started_at, 2)
+                      if _shared_probe_refreshing and _shared_probe_started_at else None)
+    stuck = bool(inflight_s is not None and inflight_s > _SHARED_PROBE_STUCK_S)
+    error = probe["error"] if same_client else None
+    if stuck:
+        # No result and the query is past its own timeout: the client is wedged.
+        # Report that instead of the last green answer, which is what made D3's
+        # /health actively misleading.
+        handshake_ok = False
+        world_ok = False
+        error = f"世界查询超过 {_SHARED_PROBE_STUCK_S:.0f} 秒仍未返回，客户端可能卡死"
+    # Evidence beats a green memory: a CARLA call that timed out after the last
+    # validated world query means the borrowed client's "ok" is stale. (Live run
+    # #3 reported usable=true through a suspension because a cached
+    # get_server_version() still answered.)
+    evidence = carla_bridge.rpc_evidence(_STALE_CLIENT_TIMEOUT_WINDOW_S)
+    timeout_age = evidence["timeout_age"]
+    timed_out_and_unrecovered = bool(timeout_age is not None
+                                     and not evidence["success_after_timeout"])
+    if timed_out_and_unrecovered and not stuck:
+        world_ok = False
+        # Keep a probe's own error text when there is one: it says what CARLA
+        # actually reported, which the timeout age cannot.
+        if not error:
+            error = f"{timeout_age:.0f} 秒前有 CARLA 调用超时，客户端可能已卡死"
+    if handshake_ok is False and world_ok is None:
+        # A client that cannot even complete the handshake has no usable world.
+        world_ok = False
+    return {
+        "present": client is not None,
+        "handshake_ok": handshake_ok,
+        "world_ok": world_ok,
+        "fresh": fresh,
+        "probing": inflight_s is not None,
+        "inflight_s": inflight_s,
+        "generation": _shared_client_generation,
+        "seconds_since_check": age,
+        "duration_s": probe["duration_s"] if same_client else None,
+        "error": error,
+        # "usable" is the /health verdict for the borrowed client: False as soon
+        # as either fact is known bad (D3: green health while every preview timed
+        # out), True only once a real world query succeeded, None while unknown.
+        "usable": (False if (world_ok is False or handshake_ok is False)
+                   else (True if world_ok is True else None)),
+    }
+
+
+def _refresh_shared_probe() -> None:
+    """Probe the borrowed client once, in the background (never on /health)."""
+    global _shared_probe_refreshing, _shared_probe_started_at
+    try:
+        client = _shared_client
+        if client is None:
+            return
+        with _shared_probe_lock:
+            _shared_probe_started_at = time.time()
+        _client_still_connected(client)
+    except Exception:  # noqa: BLE001 - a probe must never kill its thread's owner
+        pass
+    finally:
+        with _shared_probe_lock:
+            _shared_probe_refreshing = False
+            _shared_probe_started_at = 0.0
+
+
+def acquire_client_after_reset():  # pragma: no cover - thin test seam
+    """Drop the cached client (used by tests and by an explicit reconnect)."""
+    with _shared_client_lock:
+        _replace_shared_client(None)
+
+
+class WorldLoadLease:
+    """Proof that one request owns the world-load slot of this process."""
+
+    __slots__ = ("token", "map_id", "label", "started_at")
+
+    def __init__(self, map_id: str, label: str) -> None:
+        self.token = uuid.uuid4().hex[:12]
+        self.map_id = map_id
+        self.label = label
+        self.started_at = time.monotonic()
+
+    @property
+    def elapsed_s(self) -> float:
+        return time.monotonic() - self.started_at
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"WorldLoadLease({self.map_id}, {self.elapsed_s:.1f}s)"
+
+
+class WorldLoadGate:
+    """Serialises ``load_world`` across the whole backend (D1).
+
+    There is one editor, and ``load_world`` blocks it for tens of seconds while
+    the Python interpreter inside the editor is frozen. Two requests in that
+    window used to fight: the second one destroyed the session of the first
+    *while its worker thread sat inside* ``load_world``, then its own load timed
+    out after 30.4 s and left ``state=error`` -- or, when the destroy landed
+    between two steps, the world name never got resolved and a bare catalogue id
+    reached the engine ("Map 'Town01' not found").
+
+    The gate is a *reservation*, not a queue, because the panel has no state to
+    show a queued load in: a second request for a different map is refused with
+    a readable "loading X, please wait" (409) that the panel already prints, and
+    a second request for the *same* map answers with the in-flight session
+    instead of starting a rival load. Both are better than a 30 s timeout that
+    looks like a broken simulator.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._lease: WorldLoadLease | None = None
+
+    def reserve(self, map_id: str, label: str = "") -> WorldLoadLease | None:
+        with self._lock:
+            if self._lease is not None:
+                return None
+            lease = WorldLoadLease(map_id, label)
+            self._lease = lease
+            return lease
+
+    def release(self, lease: WorldLoadLease | None) -> None:
+        if lease is None:
+            return
+        with self._lock:
+            current = self._lease
+            if current is not None and current.token == lease.token:
+                self._lease = None
+
+    def holder(self) -> dict | None:
+        with self._lock:
+            lease = self._lease
+        if lease is None:
+            return None
+        return {
+            "map": lease.map_id,
+            "label": lease.label,
+            "seconds": round(lease.elapsed_s, 1),
+        }
+
+    def busy_message(self, requested_map: str) -> str:
+        holder = self.holder()
+        if holder is None:
+            return "正在加载地图，请稍候"
+        seconds = holder["seconds"]
+        if holder["map"] == requested_map:
+            return (f"地图 {holder['map']} 正在加载（已 {seconds:.0f} 秒），"
+                    "加载完成后会自动进入预览")
+        return (f"正在加载地图 {holder['map']}（已 {seconds:.0f} 秒），"
+                "请稍候再切换地图")
+
+    def reset(self) -> None:  # pragma: no cover - test seam
+        with self._lock:
+            self._lease = None
+
+
+# One editor, one load at a time. Imported by sessions_api to reserve before it
+# destroys anything and released by the worker that actually loads.
+world_load_gate = WorldLoadGate()
+
+
+def _client_still_connected(client) -> bool:
+    """Does ``client`` still answer a *handshake* on the RPC port?
+
+    The socket is asked first: a closed port means the editor process is gone
+    and costs no CARLA call at all. That alone is not enough -- the editor may
+    already have been restarted, so the port is open again while this client's
+    socket still points at the dead process.
+
+    This is deliberately the cheap half of liveness (port + version handshake,
+    ~2 s worst case) and it is NOT trusted to detect the D3 wedge, because it
+    cannot: the handshake kept answering while every ``load_world`` timed out
+    (126 s / 30 s / 47 s in a row). ``client.get_world()`` cannot see it either
+    -- once a client has an episode, ``cc::Client::GetWorld`` ->
+    ``Simulator::GetCurrentEpisode`` -> ``GetReadyCurrentEpisode`` returns the
+    cached proxy without touching the network (LibCarla/source/carla/client/
+    Client.h:124, detail/Simulator.cpp:145-159).
+
+    So the wedge is detected by *evidence it leaves behind* rather than by
+    poking a client that may hang: see ``_client_rebuild_reason`` (a recent
+    timeout, the /health world probe) and ``_validate_client_world`` (a real
+    world query, run only on a client that was just built and therefore has no
+    episode yet). Poking an existing client with a call that can block is what
+    froze the whole backend during verification -- a CARLA call holds the GIL
+    for its entire timeout, so a probe that misjudges must never sit in the
+    request path of a client that may already be wedged.
+    """
+    if not carla_bridge.port_open():
+        _record_shared_probe(False, "端口未监听")
+        return False
+    client.set_timeout(_CLIENT_PROBE_TIMEOUT_S)
+    started = time.monotonic()
+    try:
+        client.get_server_version()
+    except Exception as exc:  # noqa: BLE001  (any RPC failure means "rebuild")
+        carla_bridge.record_rpc(False, exc)
+        _record_shared_probe(False, exc, time.monotonic() - started)
+        return False
+    else:
+        # No record_rpc(True) here: the version handshake is answered from the
+        # client's cached version string, so calling it a success would erase the
+        # timeout evidence that is the only signal D3 has (live run #3: the
+        # handshake answered while every real call timed out).
+        _record_shared_probe(True, None, time.monotonic() - started)
+        return True
+    finally:
+        # Every session sets 30 s in _connect(); restore it so a probe can
+        # never leave the shared client on a timeout nobody asked for.
+        client.set_timeout(30.0)
+
+
+def _validate_client_world(client) -> bool:
+    """Ask a *newly built* client for the world -- a real RPC, once per rebuild.
+
+    A client without an episode has to validate versions, start listening and
+    wait for a tick (``Simulator::GetReadyCurrentEpisode``), so this call talks
+    to the server and honours the 2 s timeout. That makes it a genuine "the
+    simulator can be read" check, which is why the result is what /health
+    reports as the shared client's ``world_ok``.
+    """
+    client.set_timeout(_CLIENT_PROBE_TIMEOUT_S)
+    started = time.monotonic()
+    try:
+        client.get_world()
+    except Exception as exc:  # noqa: BLE001
+        carla_bridge.record_rpc(False, exc)
+        _record_shared_world(False, exc, time.monotonic() - started)
+        return False
+    else:
+        carla_bridge.record_rpc(True)
+        _record_shared_world(True, None, time.monotonic() - started)
+        return True
+    finally:
+        client.set_timeout(30.0)
+
+
+def _client_rebuild_reason(client) -> str | None:
+    """Why the cached client must not be handed to a session (None = fine).
+
+    D3 left a client that answered the handshake and then timed out every real
+    operation. The evidence of that is recorded by ``carla_bridge.record_rpc``:
+    within ``_STALE_CLIENT_TIMEOUT_WINDOW_S`` of a timeout, the cached client is
+    replaced instead of reused. A replacement costs one ``carla.Client()`` and
+    one validated world query, so being a little aggressive here is much cheaper
+    than another 300 s ``load_world`` on a dead socket.
+    """
+    if not carla_bridge.port_open():
+        return "端口未监听"
+    evidence = carla_bridge.rpc_evidence(_STALE_CLIENT_TIMEOUT_WINDOW_S)
+    age = evidence["timeout_age"]
+    if age is not None and not evidence["success_after_timeout"]:
+        return f"{age:.0f} 秒前有 CARLA 调用超时，客户端可能已卡死"
+    if not _client_still_connected(client):
+        return "握手失败"
+    return None
+
 
 def _acquire_client():
-    """Return the process-wide shared ``carla.Client``, creating it once."""
-    global _shared_client
+    """Return the process-wide shared ``carla.Client``, rebuilding it when dead."""
+    global _last_client_rebuild
     with _shared_client_lock:
-        if _shared_client is None:
-            client = _carla().Client(paths.CARLA_HOST, paths.CARLA_PORT)
-            client.set_timeout(30.0)
-            _shared_client = client
-        return _shared_client
+        client = _shared_client
+        if client is not None:
+            reason = _client_rebuild_reason(client)
+            if reason is None:
+                return client
+            _replace_shared_client(None)
+            now = time.monotonic()
+            if now - _last_client_rebuild < _CLIENT_REBUILD_MIN_INTERVAL_S:
+                raise SessionError(
+                    "CARLA 连接刚刚中断，模拟器可能正在重启；请稍后重试"
+                    f"（{paths.CARLA_HOST}:{paths.CARLA_PORT}）：{reason}")
+            _last_client_rebuild = now
+            carla_bridge.record_rpc(False, RuntimeError(reason))
+
+        # A rebuild is only worth doing when something is listening; asking the
+        # socket (0.3 s, no CARLA call) keeps the "editor is down" path cheap
+        # and turns it into the same explicit error a fresh backend gives.
+        if not carla_bridge.port_open():
+            raise SessionError(
+                f"CARLA 未运行：{paths.CARLA_HOST}:{paths.CARLA_PORT} 上没有监听"
+                "（先启动 CarlaUnreal）")
+
+        client = _carla().Client(paths.CARLA_HOST, paths.CARLA_PORT)
+        client.set_timeout(30.0)
+        _replace_shared_client(client)
+        _last_client_rebuild = time.monotonic()
+        # D3: a fresh socket is not a working client. Ask it for the world once
+        # (2 s) before handing it out: when the simulator itself is wedged, the
+        # alternative is a load_world that burns its full 300 s timeout and looks
+        # like a broken backend. A readable error now is strictly better, and the
+        # cost on a healthy editor is one RPC (~0.2 s) on a rebuild only.
+        if not _validate_client_world(client):
+            _replace_shared_client(None)
+            probe = _shared_probe_snapshot()
+            reason = probe.get("error") or "world query failed"
+            raise SessionError(
+                "模拟器连上了，但读不到世界（世界查询失败："
+                f"{reason}）；模拟器可能卡死，请重启 CarlaUnreal")
+        return client
 
 
 def _positive_float(value: Any) -> float | None:
@@ -683,6 +1114,11 @@ class Session:
         self._stop_evt = threading.Event()
         self._lock = threading.Lock()
         self._target_hz = PREVIEW_HZ
+        # Timestamps (perf_counter) of the ticks this loop completed, kept only
+        # as far back as MEASURE_TICK_HZ_WINDOW_S: `tick_hz` is counted from
+        # these instead of echoing `_target_hz` (see measured_tick_hz).
+        self._tick_stamps: deque[float] = deque(maxlen=512)
+        self._tick_stamps_lock = threading.Lock()
         self._running_metrics = False
         self._recording = False
         self._stalled_ticks = 0
@@ -703,6 +1139,10 @@ class Session:
         self._auto_stop_started = False
         self._teardown_lock = threading.Lock()
         self._torn_down = False
+        # The world-load slot this session holds while loading (D1); set by
+        # sessions_api.preview_map before the worker starts, released by
+        # preview()/destroy() whichever comes first.
+        self._load_lease = None
         self.stop_reason: str | None = None
         self._route_draw_error: str | None = None
         # Set when the drawn line no longer matches what should be on screen (a
@@ -842,6 +1282,28 @@ class Session:
         self._requested_delta = delta
         self._fixed_delta = delta
         self._settings_changed_at = time.time()
+
+    def _world_step_seconds(self) -> float | None:
+        """The *simulated* step the world is stepping at, or None if unknown.
+
+        Read-only and side-effect free (unlike ``_tick_delta``, which records a
+        lost synchronous mode): this exists so the export can say what the world
+        really advanced per tick instead of assuming the request was honoured.
+        ``None`` when there is no world, or when the simulator reports no fixed
+        delta (synchronous mode gone).
+        """
+        world = getattr(self, "world", None)
+        if world is None:
+            return None
+        try:
+            delta = world.get_settings().fixed_delta_seconds
+        except Exception:  # noqa: BLE001
+            return None
+        try:
+            delta = float(delta)
+        except (TypeError, ValueError):
+            return None
+        return delta if delta > 0.0 else None
 
     def _tick_delta(self) -> float:
         """Seconds this tick advanced; never ``None``.
@@ -1802,20 +2264,38 @@ class Session:
     # lifecycle
     # ------------------------------------------------------------------ #
     def _resolve_world_name(self) -> str:
-        """Map our catalog id (Town03) onto what this simulator actually ships (Town03_Opt)."""
+        """The name the simulator itself lists for this map (Town01 -> Town01_Opt).
+
+        ``load_world`` wants a map name the *server* knows, and the server's own
+        answer to "which maps do you have" is ``get_available_maps()``: base
+        asset names without any ``/Game/`` prefix (``UCarlaStatics::GetAllMapNames``
+        returns ``FPaths::GetBaseFilename``, and ``CarlaEpisode::LoadNewEpisode``
+        matches it by base filename through ``UCarlaStatics::FindMapPath``).
+
+        This used to fall back to the catalogue id when the list could not be
+        read, which is how a naked ``Town01`` reached the engine and came back as
+        ``Map 'Town01' not found`` from CarlaServer.cpp:451 after a 30 s wait --
+        no asset of that name exists (the map is ``Town01_Opt``). There is no
+        fallback any more: an unreadable list or a missing entry raises a
+        readable SessionError *before* the engine is asked to load anything.
+        """
         try:
-            available = [m.split("/")[-1] for m in self.client.get_available_maps()]
+            available = [str(name) for name in self.client.get_available_maps()]
             carla_bridge.record_rpc(True)
         except Exception as exc:  # noqa: BLE001
             carla_bridge.record_rpc(False, exc)
-            return self.map_name
+            raise SessionError(
+                f"读不到模拟器的可用地图列表（{exc}）；确认模拟器仍在运行后重试") from exc
+        if not available:
+            raise SessionError("模拟器报告没有任何可用地图（get_available_maps 为空）")
         wanted = map_key(self.map_name)
         for candidate in available:
             if map_key(candidate) == wanted:
                 return candidate
+        shown = ", ".join(sorted(available)[:8])
+        more = "…" if len(available) > 8 else ""
         raise SessionError(
-            f"地图 {self.map_name} 在当前模拟器中不存在"
-            f"（可用：{', '.join(available[:8])}…）")
+            f"地图 {self.map_name} 在当前模拟器中不存在（可用：{shown}{more}）")
 
     def preview_async(self) -> dict:
         """Start loading in a worker thread and answer at once.
@@ -1825,6 +2305,8 @@ class Session:
         button (and lets the user click another map, which supersedes this one).
         """
         if self.state in ("preview", "running"):
+            # This request did not start a load, so it must not hold the slot.
+            self._release_load_lease()
             return self.status()
         self.state = "preview_loading"
         self.error = None
@@ -1836,9 +2318,27 @@ class Session:
                     return
             except Exception:  # noqa: BLE001  (preview() already recorded state)
                 pass
+            finally:
+                # preview() releases too; this covers a crash before it started.
+                self._release_load_lease()
 
         threading.Thread(target=worker, name=f"preview-{self.id}", daemon=True).start()
         return self.status()
+
+    # ------------------------------------------------------------------ #
+    # world-load slot (D1)
+    # ------------------------------------------------------------------ #
+    def adopt_load_lease(self, lease) -> None:
+        """Take ownership of the slot reserved by the request that created us."""
+        self._release_load_lease()
+        self._load_lease = lease
+
+    def _release_load_lease(self) -> None:
+        lease = getattr(self, "_load_lease", None)
+        if lease is None:
+            return
+        self._load_lease = None
+        world_load_gate.release(lease)
 
     def _is_current(self) -> bool:
         from . import session_runner as runner  # noqa: PLC0415
@@ -1848,7 +2348,16 @@ class Session:
     def preview(self) -> dict:
         """Load the world for the selected map and park everything (no loading later)."""
         if self.state not in ("created", "stopped", "finished", "error", "preview_loading"):
+            self._release_load_lease()
             return self.status()
+        # A preview reached directly (POST /sessions/{id}/preview) has to claim
+        # the world-load slot itself; the /sessions/preview_map path already
+        # reserved it before it destroyed the previous session.
+        if getattr(self, "_load_lease", None) is None:
+            lease = world_load_gate.reserve(self.map_name, f"session {self.id}")
+            if lease is None:
+                raise SessionError(world_load_gate.busy_message(self.map_name))
+            self._load_lease = lease
         self.state = "preview_loading"
         self.error = None
         self._closing = False
@@ -1915,6 +2424,9 @@ class Session:
             self._route_clear_pending = False
             self._stop_evt.clear()
             self._target_hz = PREVIEW_HZ
+            # The stamps predate this phase's rate, so the measured rate would
+            # describe a loop that is no longer running.
+            self._reset_tick_pace()
             # A fresh preview gets a fresh watchdog: this is what makes the
             # slowdown happen once *per phase* rather than once per process.
             self.preview_degraded = False
@@ -1929,6 +2441,10 @@ class Session:
                 self.error = str(exc)
                 self.last_error = traceback.format_exc()
             raise SessionError(str(exc)) from exc
+        finally:
+            # Whatever the outcome, the world-load slot is free again: a load
+            # that raised must not lock every later preview out (D1).
+            self._release_load_lease()
         return self.status()
 
     def plan_polyline(self) -> list[dict]:
@@ -2128,6 +2644,9 @@ class Session:
             run = self.config.get("run", {})
             hz = 1.0 / max(0.01, float(run.get("fixed_delta_seconds", 0.05)))
             self._target_hz = max(1.0, min(hz, 100.0))
+            # Preview stamps (0.5 Hz at the end of a degraded preview) describe
+            # a different loop: start the run's measurement from scratch.
+            self._reset_tick_pace()
             # A new phase starts with clean watchdog counters: the preview's
             # streak said nothing about this run, and a run may only be slowed
             # down once (see _note_tick_overrun).
@@ -2504,6 +3023,15 @@ class Session:
         threading.Thread(target=worker, name=f"auto-stop-{self.id}", daemon=True).start()
 
     def destroy(self) -> dict:
+        # A destroy can land while this session's worker still owns the
+        # world-load slot (the D1 case: the panel asks for another map during a
+        # load). If nothing is loading right now the slot is ours to free, or the
+        # next preview would be refused forever; during "preview_loading" the
+        # worker is inside load_world, so the slot stays reserved until that call
+        # returns and preview() releases it -- otherwise the next request could
+        # start a second load on the same editor.
+        if self.state != "preview_loading":
+            self._release_load_lease()
         if self.state == "running":
             self.stop()
         elif self.state == "stopping":
@@ -2566,6 +3094,10 @@ class Session:
                 # Stamping here is what lets /health tell "hung" from "idle" (D3).
                 carla_bridge.note_tick(self.id, self.state, self._tick_period())
                 self.tick += 1
+                # ...and stamp it here too, so the rate the panel prints is the
+                # rate this loop was *seen* to run at, not the rate it asked for
+                # (see measured_tick_hz).
+                self._note_tick_pace()
                 # Never `+= None`: a lost synchronous mode must degrade the run,
                 # not end it (see _tick_delta).
                 self.sim_time += self._tick_delta()
@@ -2672,18 +3204,104 @@ class Session:
         return (1.0 / hz) if hz > 0 else None
 
     def _pace_hz(self) -> float | None:
-        """Hz the tick loop spaces its ticks at; None when it is not pacing.
+        """Ticks per wall second the loop was actually observed running at.
 
-        This is the phase's *rate*, which is not always ``1/fixed_delta``: a
-        degraded preview keeps the engine's small step and only ticks less
-        often (see _degrade_rate), so a display that wants to be true in both
-        phases reads this one.
+        Counted from the ticks themselves (see ``measured_tick_hz``), *not* from
+        ``_target_hz``: the target is what the loop asks for, and a host that
+        cannot keep up runs several times slower than that. This used to return
+        the target, which is how the panel came to print "同步模式 · 20 Hz" next
+        to a health chip reading "5.4 fps" for the same session.
+
+        Before the first measurement window closes there is nothing to count, so
+        the pacing target stands in for it -- ``/sessions/current`` also carries
+        ``target_tick_hz`` and ``measured_tick_hz``, so a reader that must not be
+        fooled by that stand-in can take the measured value alone.
+        """
+        measured = self.measured_tick_hz()
+        if measured is not None:
+            return measured
+        return self._target_pace_hz()
+
+    def _target_pace_hz(self) -> float | None:
+        """The rate the loop paces its ticks at; None when it is not pacing.
+
+        This is the phase's *target*, which is not always ``1/fixed_delta``: a
+        degraded preview keeps the engine's small step and only ticks less often
+        (see _degrade_rate). Reported alongside the measured rate so a display
+        can show both when they disagree.
         """
         try:
             hz = float(self._target_hz)
         except (AttributeError, TypeError, ValueError):
             return None
         return round(hz, 3) if hz > 0.0 else None
+
+    def _measured_window_s(self) -> float:
+        """Window wide enough to hold MEASURE_TICK_HZ_MIN_SAMPLES ticks.
+
+        Two seconds at 20 Hz, but six at the 0.5 Hz preview fallback: a fixed
+        2 s window there would hold one stamp and report nothing at all.
+        """
+        try:
+            target = float(self._target_hz)
+        except (AttributeError, TypeError, ValueError):
+            target = 0.0
+        if target <= 0.0:
+            return MEASURE_TICK_HZ_WINDOW_S
+        return max(MEASURE_TICK_HZ_WINDOW_S, MEASURE_TICK_HZ_MIN_SAMPLES / target)
+
+    def _reset_tick_pace(self) -> None:
+        """Forget the measured rate (the phase or its rate is changing).
+
+        Stamps taken at one rate describe a world that no longer exists once the
+        phase switches (0.5 Hz preview -> 20 Hz run) or the watchdog lowers the
+        rate: mixing them would report a rate nobody is running at.
+        """
+        stamps = getattr(self, "_tick_stamps", None)
+        if stamps is None:
+            return
+        with self._tick_stamps_lock:
+            stamps.clear()
+
+    def _note_tick_pace(self) -> None:
+        """Record the wall-clock time of a tick that just completed."""
+        stamps = getattr(self, "_tick_stamps", None)
+        if stamps is None:
+            return
+        now = time.perf_counter()
+        window = self._measured_window_s()
+        with self._tick_stamps_lock:
+            stamps.append(now)
+            # Keep at least MIN_SAMPLES stamps whatever their age: at 0.5 Hz the
+            # newest one is older than a 2 s window by itself.
+            while len(stamps) > MEASURE_TICK_HZ_MIN_SAMPLES and now - stamps[0] > window:
+                stamps.popleft()
+
+    def measured_tick_hz(self) -> float | None:
+        """Ticks per wall second over the recent window, or None if unmeasurable.
+
+        ``(n - 1) / (t_last - t_first)`` over the retained stamps: intervals, not
+        ticks, because the gap between the first and the last stamp spans
+        ``n - 1`` of them.
+        """
+        stamps = getattr(self, "_tick_stamps", None)
+        if not stamps:
+            return None
+        with self._tick_stamps_lock:
+            recent = list(stamps)
+        if len(recent) < MEASURE_TICK_HZ_MIN_SAMPLES:
+            return None
+        span = recent[-1] - recent[0]
+        if span < MEASURE_TICK_HZ_MIN_SPAN_S:
+            return None
+        return round((len(recent) - 1) / span, 3)
+
+    def actual_tick_interval_seconds(self) -> float | None:
+        """Mean wall-clock seconds between two ticks (1 / measured rate)."""
+        hz = self.measured_tick_hz()
+        if not hz:
+            return None
+        return round(1.0 / hz, 5)
 
     def _note_tick_overrun(self, elapsed: float, budget: float) -> None:
         """Count a slow tick and slow the phase down when they keep coming.
@@ -2705,8 +3323,12 @@ class Session:
 
         What "slower" is applied afterwards is _degrade_rate's business: it
         lowers the pacing rate, reports the value that actually took effect, and
-        for a run re-applies the world settings so the reported rate is also the
-        one the world steps at.
+        for a run re-applies the world settings, so ``fixed_delta`` -- the
+        *simulated* step -- really becomes 1/rate. That is a different number
+        from the throughput the loop achieves: the world steps 0.05 s per tick
+        even when only 5 ticks happen in a wall second, which is why the status
+        publishes the measured rate separately (``tick_hz`` /
+        ``measured_tick_hz``) instead of deriving it from the step.
         """
         slow = elapsed > budget * OVERRUN_BUDGET_FACTOR
         if self.state == "preview":
@@ -2768,6 +3390,10 @@ class Session:
         if not changed:
             return
         self._target_hz = applied_hz
+        # Stamps taken at the old rate would keep the reported rate at the value
+        # that was just given up (a 30 Hz window mixed into a 0.5 Hz preview is
+        # nonsense in both directions).
+        self._reset_tick_pace()
         if apply_world:
             self._apply_rate(applied_hz, kind)
 
@@ -2932,8 +3558,49 @@ class Session:
 
     def _export(self) -> None:
         out = self.output_dir
+        # config.json keeps the *requested* values under their original names
+        # (`fixed_delta_seconds`); beside them it records what actually ran. A
+        # run that had to be degraded steps at a coarser delta than requested,
+        # so a reader who only sees this file can tell the two apart. A
+        # preview's fallback only stretches the tick interval, not the world
+        # step, and is deliberately not counted as a run degradation.
+        config = dict(self.config)
+        run_cfg = config.get("run")
+        requested_delta = None
+        if isinstance(run_cfg, dict):
+            try:
+                requested_delta = float(run_cfg.get("fixed_delta_seconds"))
+            except (TypeError, ValueError):
+                requested_delta = None
+        degraded = bool(self.run_degraded)
+        # `effective_fixed_delta_seconds` is the *simulated* step the world
+        # really advanced per tick -- one quantity, one name. What the loop
+        # achieved in wall time is a different quantity (a run can step 0.05 s
+        # per tick and still manage only 5 ticks a wall second), so it gets its
+        # own fields below rather than being smuggled into this one. Prefer what
+        # the world reports; fall back to the request when there is no world to
+        # ask (an export before a connection, or a unit test).
+        effective_delta = self._world_step_seconds()
+        if effective_delta is None:
+            if degraded and self._target_hz:
+                effective_delta = 1.0 / float(self._target_hz)
+            else:
+                effective_delta = requested_delta
+        if effective_delta is not None:
+            effective_delta = round(effective_delta, 5)
+        measured_hz = self.measured_tick_hz()
+        actual_interval = self.actual_tick_interval_seconds()
+        target_hz = self._target_pace_hz()
+        config["effective_fixed_delta_seconds"] = effective_delta
+        config["degraded"] = degraded
+        # What the loop was *seen* to do, beside the step it was asked for:
+        # mean wall-clock seconds between two ticks, and the same thing as a
+        # rate. Null when the session was too short to measure (< 3 ticks).
+        config["actual_tick_interval_seconds"] = actual_interval
+        config["measured_tick_hz"] = measured_hz
+        config["target_tick_hz"] = target_hz
         (out / "config.json").write_text(
-            json.dumps(self.config, ensure_ascii=False, indent=1), encoding="utf-8")
+            json.dumps(config, ensure_ascii=False, indent=1), encoding="utf-8")
         (out / "route.json").write_text(
             json.dumps({"waypoints": self.route_waypoints}, ensure_ascii=False, indent=1),
             encoding="utf-8")
@@ -2953,6 +3620,17 @@ class Session:
             "duration_s": round(self.sim_time, 2),
             "ticks": self.tick,
             "samples": len(self.metrics),
+            # Same pair as config.json: the request and what the run actually
+            # stepped at. Kept here too so a summary read on its own cannot
+            # mistake a degraded run for the requested pace. `..._fixed_delta`
+            # is the simulated step; `actual_tick_interval_seconds` /
+            # `measured_tick_hz` are the wall-clock reality beside it.
+            "fixed_delta_seconds": requested_delta,
+            "effective_fixed_delta_seconds": effective_delta,
+            "actual_tick_interval_seconds": actual_interval,
+            "measured_tick_hz": measured_hz,
+            "target_tick_hz": target_hz,
+            "degraded": degraded,
             "speed_kmh": {
                 "avg": round(sum(speeds) / len(speeds), 2) if speeds else 0.0,
                 "max": round(max(speeds), 2) if speeds else 0.0,
@@ -3028,6 +3706,10 @@ class Session:
         # are the same three RPCs, and asking twice doubled the cost of a poll
         # exactly when the simulator was too slow to afford it.
         ego_pose = self._ego_pose()
+        # Read the measurement once and derive both fields below from it: a chip
+        # that polls between the two reads must not see `tick_hz` from one
+        # measurement and the flag from another.
+        measured_hz = self.measured_tick_hz()
         return {
             "id": self.id,
             "state": self.state,
@@ -3079,12 +3761,33 @@ class Session:
             # dropped synchronous mode.
             "sync_mode": bool(delta is not None and delta > 0.0),
             "fixed_delta": round(delta, 5) if delta else None,
-            # The pace the loop is pacing to. Equal to 1 / fixed_delta except for
-            # a degraded preview, which keeps the engine's small step on purpose;
+            # Ticks per wall second the loop was *observed* running at, counted
+            # over the last MEASURE_TICK_HZ_WINDOW_S seconds. Not the pacing
+            # target: on a host that cannot keep up those differ by 4x, and the
+            # chip that printed the target contradicted the fps chip beside it.
+            "tick_hz": (measured_hz if measured_hz is not None
+                        else self._target_pace_hz()),
+            # Is `tick_hz` above a measurement? Until the first window closes it
+            # is the target standing in for one, and a reader that prints it as
+            # observed (the sync chip did) states 20 Hz for a second and then
+            # revises itself. The flag lets such a reader say 「测量中」 instead.
+            # Absent on older backends -- those fall back to 1 / fixed_delta.
+            "tick_hz_measured": measured_hz is not None,
+            # The rate the loop is *aiming* at, always present, so a display can
+            # print both and a reader can tell them apart (the chip does exactly
+            # that when they disagree). Equal to 1 / fixed_delta except for a
+            # degraded preview, which keeps the engine's small step on purpose;
             # after a degraded run the two agree, because the run re-applies its
-            # world settings (see _degrade_rate). A display that reads this one
-            # is true in both phases.
-            "tick_hz": self._pace_hz(),
+            # world settings (see _degrade_rate).
+            "target_tick_hz": self._target_pace_hz(),
+            # Same measurement as `tick_hz`, but None before the first window
+            # exists -- `tick_hz` falls back to the target there, and a reader
+            # that must not be fooled by a fallback reads this one.
+            "measured_tick_hz": measured_hz,
+            # Mean wall-clock seconds between two ticks (1 / measured), i.e. how
+            # long a tick really took; `fixed_delta` is the *simulated* step and
+            # the two are different quantities (0.05 s step, 0.187 s real).
+            "actual_tick_interval_seconds": self.actual_tick_interval_seconds(),
             "sync_lost": self.sync_lost,
             "sync_lost_detail": self.sync_lost_detail,
             "sync_reasserts": self.sync_reasserts,

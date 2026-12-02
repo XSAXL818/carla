@@ -1,0 +1,1 @@
+POST /sessions/preview_map {"map":"Town01"} -> 400 {"detail":"未知地图 'Town01'；可选地图：Town10HD"}

@@ -1,0 +1,44 @@
+=== UECC-Windows-A14108AD4A6EDFFE9CA83291FB178FF6_0000  2026/11/28 0:48:16 ===
+CrashType: Assert
+ErrorMessage: Assertion failed: RefCount.load(std::memory_order_relaxed) == 0 [File:G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Async\InheritedContext.cpp] [Line: 130] 
+
+
+CommandLine: C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject -game -windowed -ResX=1600 -ResY=900 -nosound -nologtimes -TestPlatformBackend=http://127.0.0.1:8765 -ExecCmds=sg.ViewDistanceQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 0,sg.EffectsQuality 0,sg.FoliageQuality 0,sg.ShadingQuality 0,sg.AntiAliasingQuality 0,r.DynamicGlobalIlluminationMethod 0,r.ReflectionMethod 0,r.Shadow.Virtual.Enable 0,r.AntiAliasingMethod 0,r.SSR.Quality 0,r.AmbientOcclusionLevels 0,r.BloomQuality 0,r.MotionBlurQuality 0,r.DepthOfFieldQuality 0,t.MaxFPS 30,r.ScreenPercentage 50
+Stack:
+
+
+=== UECC-Windows-14EFFBDF4F79C5F1BDBC139B85BB8BDE_0000  2026/11/28 9:27:11 ===
+CrashType: Assert
+ErrorMessage: Assertion failed: RefCount.load(std::memory_order_relaxed) == 0 [File:G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Async\InheritedContext.cpp] [Line: 130] 
+
+
+CommandLine: C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject -game -windowed -ResX=1280 -ResY=720 -nosound -nologtimes -TestPlatformBackend=http://127.0.0.1:8765 -ExecCmds="TestPlatform.BackendAutoStart 0,r.ScreenPercentage 50"
+Stack:
+
+
+=== UECC-Windows-307BDAC9484E82B0A7B838A6E5998A44_0000  2026/12/2 15:54:08 ===
+CrashType: Assert
+ErrorMessage: Assertion failed: RefCount.load(std::memory_order_relaxed) == 0 [File:G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Async\InheritedContext.cpp] [Line: 130] 
+
+
+CommandLine: C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject -game -windowed -ResX=1600 -ResY=900 -nosound -nologtimes -TestPlatformBackend=http://127.0.0.1:8765 -TestPlatformForceUI -ExecCmds=r.ScreenPercentage 60,t.MaxFPS 20,r.Shadow.Virtual.Enable 0 -ABSLOG=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\2026-12-02T1515Z-readme-client\editor-2.log
+Stack:
+
+
+=== UECC-Windows-B49137C74867FF8BF645B5A16A6F069D_0000  2026/12/2 21:09:07 ===
+CrashType: Ensure
+ErrorMessage: Ensure condition failed: OriginX <= OriginMax && OriginY <= OriginMax && OriginZ <= OriginMax [File:G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Math\DoubleFloat.cpp] [Line: 19] 
+Found precision loss while converting matrix to GPU format, verify the input transforms. This error usually indicates the view transform is invalid, or the PreViewTranslation/ViewOrigin was not set up correctly.
+Stack: 
+0x00007ff8a8878af9 UnrealEditor-Core.dll!`CheckMatrixPrecision'::`2'::<lambda_1>::operator()() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Math\DoubleFloat.cpp:19]
+0x00007ff8a7d86a20 UnrealEditor-Core.dll!FDFMatrix::MakeToRelativeWorldMatrixDouble() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Math\DoubleFloat.cpp:34]
+0x00007ff8a7d868a2 UnrealEditor-Core.dll!FDFMatrix::MakeToRelativeWorldMatrix() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Math\DoubleFloat.cpp:39]
+0x00007ff834767d2b UnrealEditor-Renderer.dll!`FDistanceFieldSceneData::UpdateDistanceFieldObjectBuffers'::`57'::<lambda_2>::operator()() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Renderer\Private\DistanceFieldObjectManagement.cpp:625]
+0x00007ff83475702f UnrealEditor-Renderer.dll!ParallelForImpl::ParallelForInternal<TFunctionRef<void __cdecl(int)>,`ParallelFor'::`2'::<lambda_1>,std::nullptr_t>() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Public\Async\ParallelFor.h:150]
+0x00007ff8347bb875 UnrealEditor-Renderer.dll!FDistanceFieldSceneData::UpdateDistanceFieldObjectBuffers() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Renderer\Private\DistanceFieldObjectManagement.cpp:713]
+0x00007ff834796073 UnrealEditor-Renderer.dll!PrepareDistanceFieldScene() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Renderer\Private\DistanceFieldObjectManagement.cpp:1030]
+0x00007ff8347151dd UnrealEditor-Renderer.dll!FDeferredShadingSceneRenderer::Render() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\S
+CommandLine: CommandLineRemoved
+Stack:
+
+

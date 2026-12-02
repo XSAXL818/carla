@@ -1,0 +1,59 @@
+{
+  "backend": {
+    "ok": true,
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "carla": {
+    "connected": true,
+    "host": "127.0.0.1",
+    "port": 2000,
+    "client_version": "1.0",
+    "client_package_version": "1.0",
+    "port_open": true,
+    "server_version": "1.0-a3d22b5f7-dirty",
+    "version_compatible": true,
+    "version_error": null,
+    "rpc_handshake": "ok",
+    "world_query": "ok",
+    "world_query_ms": 1078.0,
+    "shared_client": {
+      "present": true,
+      "handshake_ok": true,
+      "world_ok": true,
+      "fresh": false,
+      "probing": true,
+      "inflight_s": -0.0,
+      "generation": 1,
+      "seconds_since_check": 5.83,
+      "duration_s": 0.0,
+      "error": null,
+      "usable": true
+    }
+  },
+  "carla_rpc": {
+    "healthy": true,
+    "reason": null,
+    "reasons": [],
+    "connected": true,
+    "consecutive_timeouts": 0,
+    "timeout_streak_broken": false,
+    "total_timeouts": 4,
+    "total_calls": 8,
+    "seconds_since_last_success": 5.83,
+    "seconds_since_last_timeout": 11.0,
+    "last_success_at": 1796215984.7314534,
+    "last_timeout_at": 1796215979.564251,
+    "last_error": "time-out of 2000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "tick_state": "idle",
+    "stalled": false,
+    "seconds_since_last_tick": null,
+    "last_tick_at": null,
+    "expected_tick_period": null,
+    "tick_stall_threshold": null,
+    "session_id": null,
+    "session_state": null
+  },
+  "maps_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Content\\Carla\\Maps",
+  "routes_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\backend\\data\\routes"
+}

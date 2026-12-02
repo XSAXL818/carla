@@ -1,0 +1,111 @@
+{
+ "id": "20261202-140950-f27dda",
+ "state": "preview",
+ "error": null,
+ "map": "Town01",
+ "tick": 14,
+ "sim_time": 0.467,
+ "traffic": 0,
+ "traffic_detail": {
+  "requested": 0,
+  "spawn_points": 0,
+  "blueprints": 0,
+  "skipped_clearance": 0,
+  "skipped_gap": 0,
+  "attempted": 0,
+  "spawned": 0,
+  "failed": 0,
+  "reasons": [],
+  "ego_clearance_m": 25.0,
+  "min_gap_m": 25.0
+ },
+ "walkers": 0,
+ "route": {
+  "visible": true,
+  "points": 517,
+  "draw_error": null,
+  "width_px_overview": 12.0,
+  "width_px_follow": 26.0,
+  "width_assumed": false,
+  "plan": {
+   "points": 517,
+   "length_m": 1028.7,
+   "preset_waypoints": 38,
+   "unresolved_waypoints": 0,
+   "hops": 37,
+   "walked": 19,
+   "traced": 18,
+   "failed": 0
+  },
+  "spawn": {
+   "x": 80.38,
+   "y": 1.96,
+   "z": 0.02,
+   "yaw": -0.02,
+   "plan_yaw": -0.02,
+   "plan_first_waypoint": {
+    "road_id": 117,
+    "lane_id": 1,
+    "s": 22.31
+   },
+   "source": "plan_start",
+   "requested_distance_to_plan_start_m": 0.3,
+   "measured": true,
+   "distance_to_plan_start_m": 0.02,
+   "yaw_delta_deg": 0.0
+  }
+ },
+ "preview_degraded": true,
+ "run_degraded": false,
+ "algorithm": {
+  "id": "carla.behavior",
+  "params": {}
+ },
+ "sync_mode": true,
+ "fixed_delta": 0.03333,
+ "tick_hz": 0.498,
+ "target_tick_hz": 0.5,
+ "measured_tick_hz": 0.498,
+ "actual_tick_interval_seconds": 2.00803,
+ "sync_lost": false,
+ "sync_lost_detail": null,
+ "sync_reasserts": 0,
+ "ego": {
+  "x": 80.38066101074219,
+  "y": 1.9573745727539062,
+  "z": 0.02533530443906784,
+  "yaw": -0.018579624593257904,
+  "speed_kmh": 0.44293192327105263,
+  "control": {
+   "throttle": 0.0,
+   "brake": 0.0,
+   "steer": 0.0,
+   "hand_brake": false,
+   "gear": 0
+  }
+ },
+ "cameras": {
+  "preview": {
+   "x": 19715.774857997894,
+   "y": 16428.005623817444,
+   "z": 114190.73701902876,
+   "pitch": -89.5,
+   "yaw": 0.0,
+   "roll": 0.0
+  },
+  "follow": {
+   "x": 6838.066164167026,
+   "y": 196.12658801609504,
+   "z": 1802.5335304439068,
+   "pitch": -62.0,
+   "yaw": -0.018579624593257904,
+   "roll": 0.0
+  }
+ },
+ "events": 4,
+ "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261202-140950-f27dda",
+ "stop_reason": null,
+ "max_duration_s": null,
+ "arrival_stop_s": 3.0,
+ "arrived": false
+}

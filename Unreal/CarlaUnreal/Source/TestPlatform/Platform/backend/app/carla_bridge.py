@@ -30,7 +30,13 @@ _probe_lock = threading.Lock()
 _client = None
 _status: dict | None = None
 _status_at = 0.0
+_probe_started_at = 0.0
 _TTL = 5.0
+# D3: how long one world query may block. It is also the longest this process
+# can freeze (a CARLA call holds the GIL for its whole timeout), so it stays
+# under the 2 s the panel is willing to wait; a live editor answers in a few ms,
+# a wedged client cannot answer at all and is reported as wedged instead.
+WORLD_PROBE_TIMEOUT_S = 1.5
 
 # Watchdog that notices a simulator appearing after the backend is already up.
 # The cheap TCP precheck runs on every tick; a full handshake runs at most once
@@ -129,7 +135,7 @@ def _probe() -> dict:
     result["port_open"] = True
     try:
         client = carla.Client(paths.CARLA_HOST, paths.CARLA_PORT)
-        client.set_timeout(1.0)
+        client.set_timeout(WORLD_PROBE_TIMEOUT_S)
         try:
             result["client_version"] = client.get_client_version()
         except Exception:  # noqa: BLE001
@@ -141,6 +147,34 @@ def _probe() -> dict:
         })
         result.update(version_check(result["client_version"], version,
                                     result["client_package_version"]))
+        # D3: a handshake is not a world. `get_server_version()` answers on a
+        # client whose world stream is stuck, which is how a backend reported
+        # "connected" while every load_world timed out (126 s / 30 s / 47 s) and
+        # a brand-new client in another process read the world in 0.0 s. So the
+        # probe asks the same question a session asks -- give me the world -- and
+        # only a world that answers keeps `connected` true.
+        world_started = time.monotonic()
+        try:
+            client.get_world()
+        except Exception as exc:  # noqa: BLE001
+            result.update({
+                "connected": False,
+                "rpc_handshake": "ok",
+                "world_query": "failed",
+                "world_query_ms": round(
+                    (time.monotonic() - world_started) * 1000.0, 1),
+                "world_query_error": str(exc),
+                "error": (
+                    "模拟器握手正常，但读不到世界（世界查询失败："
+                    f"{exc}）；客户端已失效，需要重建"),
+            })
+            _client = None
+            return result
+        result.update({
+            "rpc_handshake": "ok",
+            "world_query": "ok",
+            "world_query_ms": round((time.monotonic() - world_started) * 1000.0, 1),
+        })
         _client = client
         return result
     except Exception as exc:
@@ -205,28 +239,56 @@ def _status_stamp() -> float:
         return _status_at
 
 
+def _unconfirmed(reason: str) -> dict:
+    """The previous status, downgraded to "could not confirm just now".
+
+    Keeps ``last_known_connected`` so a UI can say "was connected" without
+    pretending the connection is still good (D3).
+    """
+    stale = dict(_last() or _unknown())
+    stale["last_known_connected"] = stale.get("connected")
+    stale["connected"] = False
+    stale["pending"] = True
+    stale["probe_timeout"] = True
+    stale["error"] = reason
+    return stale
+
+
+def _probe_inflight_s() -> float:
+    """How long the probe that holds the lock has been running (0 when none)."""
+    started = _probe_started_at
+    return 0.0 if not started else time.time() - started
+
+
 def status(force: bool = False) -> dict:
-    global _status, _status_at
+    global _status, _status_at, _probe_started_at
     if not force:
         cached = _fresh()
         if cached is not None:
             return cached
     # Whoever is already probing owns the answer. Queueing behind it would put
     # the SIMULATOR's latency on /health, which is exactly how a hanging CARLA
-    # turned into a hanging backend.
+    # turned into a hanging backend. But an overdue probe means the cached
+    # answer is stale evidence, not a current fact -- so downgrade it rather
+    # than repeat "connected" while the world is unreadable (D3).
     if not _probe_lock.acquire(blocking=False):
+        if _probe_inflight_s() > HEALTH_PROBE_BUDGET_S:
+            return _unconfirmed(
+                f"世界查询已进行 {_probe_inflight_s():.1f} 秒仍未返回，无法确认连接")
         return _last() or _unknown()
     try:
         if not force:
             cached = _fresh()
             if cached is not None:
                 return cached
+        _probe_started_at = time.time()
         result = _probe()
         with _lock:
             _status = result
             _status_at = time.time()
         return result
     finally:
+        _probe_started_at = 0.0
         _probe_lock.release()
 
 
@@ -251,10 +313,14 @@ def status_bounded(budget: float = 2.0) -> dict:
     threading.Thread(target=run, name="carla-probe-bounded", daemon=True).start()
     if done.wait(budget):
         return _fresh() or _last() or _unknown()
-    # Not answered in time: report what we know and let the thread finish in the
-    # background. A previous "connected" stays visible rather than flapping to
-    # false just because a probe is slow.
-    return _last() or _unknown()
+    # Not answered in time. The probe keeps running and will fill the cache for
+    # the next request, but *this* answer may not repeat the previous "connected":
+    # D3's failure mode was exactly that -- /health kept saying connected (and the
+    # panel kept showing 已连接) while every preview timed out, because a stale
+    # green answer was preferred over "we could not confirm". A probe that cannot
+    # read the world within `budget` means the world is not readable right now.
+    return _unconfirmed(
+        f"模拟器 {budget:.1f} 秒内没有应答（世界查询未在预算内返回），无法确认连接")
 
 
 # Ceiling for one HTTP request's CARLA probe. Long enough for a healthy
@@ -421,6 +487,42 @@ def record_rpc(success: bool, error=None) -> None:
             _rpc_state["consecutive_timeouts"] += 1
             _rpc_state["total_timeouts"] += 1
             _rpc_state["last_timeout_at"] = now
+
+
+def rpc_evidence(window: float = 120.0) -> dict:
+    """What the recent CARLA calls say about the client, as of now.
+
+    D3's wedged client left exactly one piece of durable evidence: calls it made
+    timed out. Everything else kept looking healthy -- ``get_server_version()``
+    is answered from the client's cached version string, and ``get_world()``
+    returns a proxy the client already holds -- so the timing of failures, not
+    another probe, is what tells the runtime to rebuild.
+
+    Returns ``timeout_age`` (seconds since the last timeout, None when there is
+    none or it is older than ``window``) and ``success_after_timeout`` (True when
+    a *real* call succeeded after that timeout, which is what makes the timeout
+    stale evidence rather than a current verdict).
+    """
+    with _rpc_lock:
+        timeout_at = _rpc_state.get("last_timeout_at")
+        success_at = _rpc_state.get("last_success_at")
+    if not timeout_at:
+        return {"timeout_age": None, "success_after_timeout": False}
+    age = time.time() - timeout_at
+    return {
+        "timeout_age": age if 0.0 <= age <= window else None,
+        "success_after_timeout": bool(success_at and success_at > timeout_at),
+    }
+
+
+def recent_timeout_window(window: float = 120.0) -> float | None:
+    """Seconds since the last CARLA timeout, when it falls inside ``window``."""
+    return rpc_evidence(window)["timeout_age"]
+
+
+def last_status() -> dict | None:
+    """The cached probe result, whatever its age — never probes, never blocks."""
+    return _last()
 
 
 # --------------------------------------------------------------------------- #

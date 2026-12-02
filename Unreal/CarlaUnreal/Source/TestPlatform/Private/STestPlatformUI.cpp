@@ -42,6 +42,17 @@ namespace
 	const FLinearColor ColDim(0.392f, 0.459f, 0.522f, 1.f);
 	const FLinearColor ColInk(0.020f, 0.055f, 0.047f, 1.f);
 
+	// A tick rate as few glyphs as possible: 20.0 -> "20", 5.327 -> "5.3". Used by
+	// the sync chip's measured / target pair, where a long string would push the
+	// chip out of the top bar.
+	FString FormatHz(float Hz)
+	{
+		const float Rounded = FMath::RoundToFloat(Hz);
+		return FMath::IsNearlyEqual(Hz, Rounded, 0.05f)
+			? FString::Printf(TEXT("%d"), FMath::RoundToInt(Rounded))
+			: FString::Printf(TEXT("%.1f"), Hz);
+	}
+
 	const FSlateBrush& Brush(const FLinearColor& Color)
 	{
 		static TMap<FString, TSharedPtr<FSlateColorBrush>> Cache;
@@ -3352,12 +3363,80 @@ void STestPlatformUI::UpdateChrome()
 				? TEXT("模拟器已退出同步模式，仿真仍在运行（按最后已知步长计时）")
 				: Session.SyncLostDetail;
 		}
-		else if (Session.IsActive() && Session.bSyncMode && Session.FixedDelta > 0.f)
+		else if (Session.IsActive() && Session.bSyncMode && (Session.TickHz > 0.f || Session.FixedDelta > 0.f))
 		{
-			const int32 Hz = FMath::Max(1, FMath::RoundToInt(1.f / Session.FixedDelta));
-			SyncText = FString::Printf(TEXT("同步模式 · %d Hz"), Hz);
-			SyncColor = ColMuted;
-			SyncTip = FString::Printf(TEXT("固定步长 %.4f s（由后端报告）"), Session.FixedDelta);
+			// The chip prints the rate the loop was *measured* running at, which is
+			// neither 1/FixedDelta nor the target: a degraded preview keeps the
+			// engine's small step and only ticks less often (0.5 Hz on a 0.03333 s
+			// step), and a host that cannot keep up runs several times slower than
+			// the rate the backend asked for -- an independently observed session
+			// stepped 5.4 times a second while the backend wanted 20, and this chip
+			// used to print the 20 next to a health chip reading "5.4 fps".
+			// tick_hz is 0 on backends from before the measurement existed -- fall
+			// back to the step then. A backend that does measure sends its target
+			// until the first window closes, which is the 测量中 branch below.
+			// Both branches below need these two: the simulated step (1/FixedDelta)
+			// and the rate the backend is aiming at.
+			const float StepHz = Session.FixedDelta > 0.f ? 1.f / Session.FixedDelta : 0.f;
+			// The target, 0 when this backend does not report it (then the step is
+			// the only rate it knows and there is nothing to compare against).
+			const float TargetHz = Session.TargetTickHz > 0.f ? Session.TargetTickHz : 0.f;
+			// The rate has not been measured yet: until the first window closes the
+			// backend sends its *target* in tick_hz, and printing that as observed
+			// made the chip state 20 Hz for a second and then silently revise itself
+			// (see ETestPlatformTickRate). Say what is actually known instead.
+			if (Session.TickRate == ETestPlatformTickRate::Measuring)
+			{
+				SyncText = TargetHz > 0.f
+					? FString::Printf(TEXT("同步模式 · 测量中（目标 %s）"), *FormatHz(TargetHz))
+					: TEXT("同步模式 · 测量中");
+				SyncColor = ColMuted;
+				SyncTip = (StepHz > 0.f && TargetHz > 0.f)
+					? FString::Printf(
+						TEXT("刚启动，实测频率还在统计（固定步长 %.4f s，目标 %s Hz）"),
+						Session.FixedDelta, *FormatHz(TargetHz))
+					: TEXT("刚启动，实测频率还在统计");
+			}
+			else
+			{
+				const float RateHz = Session.TickHz > 0.f ? Session.TickHz : StepHz;
+				// "Noticeably different" means the difference is more than 5% (and never
+				// less than 0.15 Hz, or a 0.5 Hz preview would flash two numbers over a
+				// rounding wobble). Within that, one number is the honest, uncluttered
+				// answer.
+				const bool bTargetDiffers = TargetHz > 0.f
+					&& !FMath::IsNearlyEqual(RateHz, TargetHz, FMath::Max(0.15f, TargetHz * 0.05f));
+				const FString RateText = FormatHz(RateHz);
+				SyncText = bTargetDiffers
+					? FString::Printf(TEXT("同步模式 · %s Hz（目标 %s）"), *RateText, *FormatHz(TargetHz))
+					: FString::Printf(TEXT("同步模式 · %s Hz"), *RateText);
+				// A shortfall is the thing an operator must not miss, so the chip stops
+				// looking neutral when the host cannot hold the pace it asked for.
+				SyncColor = bTargetDiffers ? ColWarn : ColMuted;
+				// The tooltip always carries all three numbers, whatever the label had
+				// room for: step (simulated), measured (wall clock), target.
+				if (Session.FixedDelta > 0.f && TargetHz > 0.f)
+				{
+					SyncTip = FString::Printf(
+						TEXT("固定步长 %.4f s · 实测 %s Hz（目标 %s Hz，由后端报告）"),
+						Session.FixedDelta, *RateText, *FormatHz(TargetHz));
+				}
+				else if (Session.FixedDelta > 0.f && !FMath::IsNearlyEqual(RateHz, StepHz, 0.05f))
+				{
+					SyncTip = FString::Printf(
+						TEXT("固定步长 %.4f s · 实测 %s Hz（由后端报告）"),
+						Session.FixedDelta, *RateText);
+				}
+				else if (Session.FixedDelta > 0.f)
+				{
+					SyncTip = FString::Printf(
+						TEXT("固定步长 %.4f s（由后端报告）"), Session.FixedDelta);
+				}
+				else
+				{
+					SyncTip = FString::Printf(TEXT("实测 %s Hz（由后端报告）"), *RateText);
+				}
+			}
 		}
 		SyncChipText->SetText(FText::FromString(SyncText));
 		SyncChipText->SetColorAndOpacity(FSlateColor(SyncColor));

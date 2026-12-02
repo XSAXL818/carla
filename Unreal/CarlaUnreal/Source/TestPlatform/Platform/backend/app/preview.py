@@ -73,6 +73,19 @@ def roads_for(map_name: str) -> dict:
     return roads
 
 
+def route_polyline(roads: dict, preset: dict) -> list[tuple[float, float]]:
+    """World-space centre line for a preset, in the same metres as ``roads``.
+
+    ``roads_for`` returns planView geometry keyed by road; turning a preset's
+    waypoints into one continuous polyline is the offline renderer's job, and
+    the PNG thumbnails need exactly that so a card's route overlay lines up with
+    its road network.  Thin wrapper so callers do not reach into ``_render()``
+    (``thumbs.py`` used to call a non-existent ``preview.renderer`` and silently
+    drew no route at all).
+    """
+    return _render().route_polyline(roads, preset["waypoints"])
+
+
 def preview_svg(
     map_name: str,
     preset: dict | None = None,

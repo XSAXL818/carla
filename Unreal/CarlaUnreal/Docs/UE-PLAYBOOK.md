@@ -48,7 +48,7 @@
   两者不等，所以 capture 像素**不能**直接当 client 像素用。
 - 做法：验证 -game 面板的点击，用真实注入输入，并且**坐标一律实测**：
   先截图，再按 fill 颜色量出目标控件的 bbox（本项目的 `停止并导出` 是唯一的
-  accent teal 填充，量到 `x 1187..1270, y 47..70`），点其中心。
+  accent teal 填充——当时文案，现已改名「停止」；量到 `x 1187..1270, y 47..70`），点其中心。
   不要照着肉眼估计的 y 去点——本轮 y 猜 33/45 全落空，实测 52/58 才命中。
   更稳的办法：照 `TestPlatform.Panel` / `TestPlatform.StartBackend` 的既有模式
   加一个控制台命令，让它调用按钮处理函数本身（本轮加了
@@ -152,3 +152,57 @@
 - 证据：`Unreal/CarlaUnreal/acceptance/panel-stop-and-outage/build-editor-20261201-*.log`
   （`CarlaUnrealEditor` → `[3/4] Link UnrealEditor-TestPlatform.dll`、`Result: Succeeded` 15.65 s）、
   `s2-editor.log`（`IsLoopbackUrl` 崩溃的完整 callstack）。
+
+- 日期：2026-12-02
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`
+- 现象：给 `/sessions/current` 新增 `tick_hz` 并在 `TestPlatformApi.cpp::ParseStatus` 与面板 chip 都读它，
+  build 成功、DLL 也确认是新的，面板 chip 仍显示旧的 `30 Hz`（preview 实际 0.5 Hz）。
+- 根因：面板的 0.2 s 轮询**不走** `FTestPlatformApi::ParseStatus`。`FTestPlatformModule::TickSessionPoll`
+  → `RequestSessionState()` GET `/sessions/current` → `OnSessionStateResponse` → `HandleSessionState`
+  在 `TestPlatformModule.cpp` 里**手工 `FSessionStatus Status` 逐字段解析**再 `UI->SetSessionStatus`；
+  这里没解析的字段永远是默认值。同一份 JSON 有两个解析点，改一个不够。
+- 做法：改 `/sessions/current` 的字段时，同时改 `ParseStatus`（`TestPlatformApi.cpp`）和
+  `HandleSessionState`（`TestPlatformModule.cpp`）；用 `UE_LOG` 打一次 `had_tick_hz` 就能立刻定位是哪条路径。
+- 另一坑：`run-editor-lowquality.ps1` 是 **UTF-8 无 BOM**，用 Windows PowerShell 5.1 的 `-File` 启动会
+  在第 350 行报 `The string is missing the terminator: '`（中文把引号吃进多字节序列）；改用 `pwsh -File` 即正常。
+- 证据：`Source/TestPlatform/acceptance/finish-display-and-export/preview-final-0.5hz-b.png`（chip `0.5 Hz`，
+  同时刻 `tick_hz:0.5`/`fixed_delta:0.03333`）、`run-final-20hz-top.png`；日志 `TPDEBUG poll … had_tick_hz=1 tick_hz=0.500`。
+
+- 日期：2026-12-02
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`
+- 现象：想截「运行态同步模式 chip」的图，于是直接用 HTTP `POST /sessions/preview_map` 驱动后端换图；
+  后端一切正常（`/sessions/current` 是 `preview`、`/health` 已连接），但 PrintWindow 截到的 `-game`
+  窗口里**没有任何面板**（只有 3D 画面）。
+- 根因：面板有反劫持门（`LogTestPlatform: panel gate:`）：世界一旦变成「面板没有请求过」的地图，
+  就 `test platform UI removed: … the panel stays off for the rest of this run` —— 整个编辑器进程里
+  不再回来。所以验面板必须让面板自己发起加载，不能用裸 HTTP 绕过去。
+- 做法：(1) 面板只在后端**没有** current session（`state:none`）时才会在启动时自己 preview 默认地图；
+  要重来就先 `run-platform.ps1 -Stop` 再起后端，然后起编辑器，日志里会看到 `panel gate … the panel is armed`。
+  (2) 之后对同一个 session `POST /sessions/{id}/start`（不换地图）不会触发门，面板会自己切布局
+  （`panel layout: minimal run state`），chip 也随之进入运行态。
+  (3) `-game` 窗口即使被别的全屏程序整个盖住，`PrintWindow(PW_RENDERFULLCONTENT)` 也能截到完整 Slate
+  面板（含顶栏 chip）——不需要抢前台、不需要注入点击，只按 `GetWindowRect` 定位即可。
+- 证据：`C:\Temp\tp-refix\chip-preview-05hz.png`、`C:\Temp\tp-refix\chip-run-20hz.png`
+  （后者 chip 读 `同步模式 · 0.9 Hz（目标 20）`）；`Saved/Logs/CarlaUnreal.log` 的 `panel gate:` /
+  `panel layout:` 行。
+
+- 日期：2026-12-02
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`（`Platform/backend`，python `carla` 1.0 wheel）
+- 现象：想验证「后端握着死连接能否自愈」，做法是杀编辑器再 `POST /sessions/preview_map`。第一次实测
+  后端**进程直接消失**（`/health` 连接被拒），日志最后一行是
+  `ERROR: failed to update the lights for the new snapshot: time-out of 30000ms while waiting for the simulator`；
+  没有 traceback、没有 WER 事件、`%LOCALAPPDATA%\CrashDumps` 也没有当天的 dump。
+- 根因：（1）`carla` 的 pybind11 绑定**不释放 GIL**，进程里任何一个线程在等 30 s 的 RPC，其它线程
+  （含 FastAPI 的 `/health`）全都进不去——所以「后端活着」不能靠 HTTP 判据，只能靠 socket 探端口；
+  （2）更关键的是**旧 `carla.Client` 的 Episode / snapshot 流线程不随 `_shared_client = None` 一起消失**
+  （旧 session 记录还持有引用），编辑器重启后这些线程自己重连到新进程，**约 60 s 后把后端带崩**。
+  用「重启编辑器后 90 s 内不发任何请求」的对照实验可以把这个和「新建 client」彻底分开：
+  `total_calls=2`、一个请求都没有，进程照样死在 +60 s。
+- 做法：验自愈时，编辑器重启后**尽快**发一次请求（新 client 一建立，旧 Episode 才被释放，实测能活下来）；
+  别把「后端能自愈」写死成"永远能"——这条自愈只是把"用户必须重启后端"变成"重启后几秒内会自己恢复"，
+  而 60 s 空窗期仍是崩溃窗口。判死活用 `carla_bridge.port_open()`（纯 socket，不碰 CARLA API），
+  别用长超时的 CARLA 调用探活。
+- 证据：`C:\Temp\tp-refix2\selfheal3.log`（`STEP 4 backend DIED on its own at +60s after the restart,
+  with no request issued`、`FINAL backend pid=31644 alive=False`）、`selfheal2.log`
+  （`STEP 4 preview after the editor came back: state=preview in 276.7s`、`last_error='shared CARLA client
+  lost its simulator'` → 恢复）、`selfheal-backend.err.log`（`failed to destroy actor 170 …` 那几行）。

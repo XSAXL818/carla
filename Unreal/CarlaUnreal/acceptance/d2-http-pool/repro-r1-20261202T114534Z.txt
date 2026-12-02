@@ -1,0 +1,14 @@
+round=1 editor_pid=27916 log=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\d2-http-pool\editor-r1-20261202T114534Z.log
+launched=2026-12-02T19:45:34.8431500+08:00
+t=20.4 POST /sessions/preview failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=25.0 POST /sessions/preview failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=29.6 POST /sessions/preview failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=34.3 POST /sessions/preview failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=38.9 POST /sessions/preview failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=43.4 POST /sessions/preview failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=48.0 POST /sessions/preview failed: 响应状态代码未指示成功: 405 (Method Not Allowed)。
+t=60.2 killing backend pid=25184 (8765 listener)
+t=150.0 editor_alive=True health_polls=148 health_misses=28 health_max_ms=1,051
+no assertion in C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\d2-http-pool\editor-r1-20261202T114534Z.log
+editor survived the window
+teardown: killing pid=22524 on 8765

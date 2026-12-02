@@ -175,6 +175,24 @@ struct FPlatformSelection
 	TMap<FString, float> WeatherCustomParams;
 };
 
+/**
+ * Whether `FSessionStatus::TickHz` is something the backend observed or the rate
+ * it is aiming at.
+ *
+ * The backend cannot measure the loop's real rate until its first window closes
+ * (~1.1 s at 20 Hz), and until then it sends the pacing target in `tick_hz` so
+ * the number is never absent. That stand-in used to reach the sync chip, which
+ * therefore stated "同步模式 · 20 Hz" for a second and then quietly revised
+ * itself. `Unknown` is the compat case: a backend old enough not to send the
+ * flag at all, where the chip keeps its previous fallback (1/FixedDelta).
+ */
+enum class ETestPlatformTickRate : uint8
+{
+	Unknown,
+	Measuring,
+	Measured,
+};
+
 /** Live session state polled from the backend. */
 struct FSessionStatus
 {
@@ -197,6 +215,30 @@ struct FSessionStatus
 	bool bSyncMode = false;
 	bool bSyncLost = false;
 	float FixedDelta = 0.f;
+	/**
+	 * The rate the backend's tick loop was *observed* running at, in Hz -- counted
+	 * from the ticks themselves over a short window, not derived from the step it
+	 * asked for. It is not always 1/FixedDelta (a degraded preview keeps the
+	 * engine's small step on purpose and only ticks less often), and on a host
+	 * that cannot keep up it is far below the target: an independently observed
+	 * session stepped 5.4 times a wall second while the backend wanted 20, and
+	 * this field used to carry the 20.
+	 *
+	 * 0 means the backend did not report it (older builds, or before the first
+	 * measurement window closed); callers then fall back to 1/FixedDelta.
+	 */
+	float TickHz = 0.f;
+	/**
+	 * The rate the backend wants, in Hz. Equal to TickHz when the host keeps up;
+	 * printed beside it when it does not, so the chip cannot claim 20 Hz while the
+	 * same panel row says "5.4 fps". 0 for older backends.
+	 */
+	float TargetTickHz = 0.f;
+	/**
+	 * Is TickHz measured, or is it the target standing in for a measurement the
+	 * backend has not finished taking yet? See ETestPlatformTickRate.
+	 */
+	ETestPlatformTickRate TickRate = ETestPlatformTickRate::Unknown;
 	FString SyncLostDetail;
 
 	bool IsRunning() const { return State == TEXT("running"); }

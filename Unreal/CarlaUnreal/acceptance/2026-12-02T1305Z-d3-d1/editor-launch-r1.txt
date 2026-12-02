@@ -1,0 +1,10 @@
+"C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject"
+-game
+-windowed
+-ResX=1280
+-ResY=720
+-nosound
+-nologtimes
+-TestPlatformBackend=http://127.0.0.1:8765
+-ABSLOG="C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\2026-12-02T1305Z-d3-d1\editor-r1-20261202T210654.log"
+-ExecCmds="TestPlatform.BackendAutoStart 0,sg.ViewDistanceQuality 0,sg.ShadowQuality 0,sg.PostProcessQuality 0,sg.TextureQuality 0,sg.EffectsQuality 0,sg.FoliageQuality 0,sg.ShadingQuality 0,sg.AntiAliasingQuality 0,r.DynamicGlobalIlluminationMethod 0,r.ReflectionMethod 0,r.Shadow.Virtual.Enable 0,r.AntiAliasingMethod 0,r.SSR.Quality 0,r.AmbientOcclusionLevels 0,r.BloomQuality 0,r.MotionBlurQuality 0,r.DepthOfFieldQuality 0,r.ScreenPercentage 70"

@@ -1181,6 +1181,25 @@ FSessionStatus FTestPlatformApi::ParseStatus(const TSharedPtr<FJsonObject>& Root
 	bool bSyncLost = false;
 	Status.bSyncLost = Root->TryGetBoolField(TEXT("sync_lost"), bSyncLost) && bSyncLost;
 	Status.FixedDelta = static_cast<float>(NumberField(Root, TEXT("fixed_delta")));
+	// The measured rate, not the step: a degraded preview keeps its small fixed
+	// delta and only lengthens the tick interval, and a host that cannot keep up
+	// runs several times below the rate it asked for (see FSessionStatus::TickHz).
+	// 0 when the backend is older and does not send it, or before the first
+	// measurement window has closed.
+	Status.TickHz = static_cast<float>(NumberField(Root, TEXT("tick_hz")));
+	// Whether the number above is measured or is the target standing in for a
+	// measurement that has not closed its window yet (see ETestPlatformTickRate).
+	// A backend that does not send the flag leaves this Unknown, and the chip
+	// keeps its old fallback to 1/FixedDelta.
+	bool bTickHzMeasured = false;
+	if (Root->TryGetBoolField(TEXT("tick_hz_measured"), bTickHzMeasured))
+	{
+		Status.TickRate = bTickHzMeasured ? ETestPlatformTickRate::Measured
+		                                  : ETestPlatformTickRate::Measuring;
+	}
+	// What the backend is aiming at, so the chip can print both when they
+	// disagree instead of silently repeating the target.
+	Status.TargetTickHz = static_cast<float>(NumberField(Root, TEXT("target_tick_hz")));
 	Status.SyncLostDetail = StringField(Root, TEXT("sync_lost_detail"));
 
 	const TSharedPtr<FJsonObject>* Ego = nullptr;

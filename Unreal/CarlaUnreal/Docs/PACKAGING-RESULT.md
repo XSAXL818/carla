@@ -94,7 +94,7 @@ cmd /c "$env:TEMP\pkg.bat"
 
 ## 下一步（如果要全量包）
 
-当前只 cook 了 Town10HD_Opt。要出九张图的完整包：
+当前只 cook 了 Town10HD_Opt。要出九张图的完整包（当时的 cook 口径；当前面板只服务 `Town01`、`Town10HD` 两张）：
 
 1. 恢复 `Config/DefaultGame.ini` 的完整 cook 列表（文件里已注释保留）
 2. 重跑打包，预计 **3–5 小时**

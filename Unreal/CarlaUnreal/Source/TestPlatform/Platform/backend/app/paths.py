@@ -66,9 +66,26 @@ PYTHON_API_CARLA = CARLA_ROOT / "PythonAPI" / "carla"
 EXCLUDED_MAPS = {"Town11", "Town12", "Town13", "EmptyMap"}
 
 # The selection UI offers exactly these (the simulator ships them as *_Opt).
+# Two are verified end to end right now:
+#   * Town10HD -- all 4 presets preview to state=preview.
+#   * Town01   -- all 4 presets (loop 18 / arterial 36 / cross 38 / turns 48
+#     waypoints) preview to state=preview on Content/Carla/Maps/Town01_Opt.umap,
+#     each resolving a spawn pose. Verified live, preset by preset, not just by
+#     the static xodr check.
+# Town03 stays out until its presets match the shipped Town03_Opt.umap topology
+# (the xodr has 369 roads, the umap 248, so entering it fails at "路线计划为空");
+# the others have not been checked one by one. Each disabled map keeps its own
+# comment line: uncommenting one line brings that map back to the picker.
 ALLOWED_MAPS = [
-    "Town01", "Town02", "Town03", "Town04", "Town05",
-    "Town06", "Town07", "Town10HD", "Town_C",
+    "Town01",
+    # "Town02",
+    # "Town03",  # xodr 369 条路 vs Town03_Opt.umap 248 条：点进去失败在「路线计划为空」
+    # "Town04",
+    # "Town05",
+    # "Town06",
+    # "Town07",
+    "Town10HD",
+    # "Town_C",
 ]
 
 CARLA_HOST = os.environ.get("CARLA_HOST", "127.0.0.1")

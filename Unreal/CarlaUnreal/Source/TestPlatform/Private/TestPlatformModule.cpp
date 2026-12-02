@@ -2476,6 +2476,31 @@ void FTestPlatformModule::HandleSessionState(
 		{
 			Status.FixedDelta = static_cast<float>(FixedDelta);
 		}
+		// The measured rate, not the step: a degraded preview keeps its small fixed
+		// delta and only ticks less often, and a host that cannot keep up runs
+		// several times below the rate it asked for. This poll is the one that
+		// feeds the panel, so it has to carry tick_hz as well as /sessions/current
+		// does -- and target_tick_hz beside it, so the chip can print both when the
+		// two disagree (see FSessionStatus::TargetTickHz).
+		double TickHz = 0.0;
+		if (Root->TryGetNumberField(TEXT("tick_hz"), TickHz))
+		{
+			Status.TickHz = static_cast<float>(TickHz);
+		}
+		double TargetTickHz = 0.0;
+		if (Root->TryGetNumberField(TEXT("target_tick_hz"), TargetTickHz))
+		{
+			Status.TargetTickHz = static_cast<float>(TargetTickHz);
+		}
+		// Measured, or the target standing in for a measurement whose window has
+		// not closed yet? This poll is what paints the sync chip, so it has to
+		// carry that distinction too (see ETestPlatformTickRate).
+		bool bTickHzMeasured = false;
+		if (Root->TryGetBoolField(TEXT("tick_hz_measured"), bTickHzMeasured))
+		{
+			Status.TickRate = bTickHzMeasured ? ETestPlatformTickRate::Measured
+			                                  : ETestPlatformTickRate::Measuring;
+		}
 		Root->TryGetStringField(TEXT("sync_lost_detail"), Status.SyncLostDetail);
 		const TSharedPtr<FJsonObject>* Ego = nullptr;
 		if (Root->TryGetObjectField(TEXT("ego"), Ego) && Ego && Ego->IsValid())

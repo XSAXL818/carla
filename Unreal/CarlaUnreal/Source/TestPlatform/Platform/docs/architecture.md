@@ -43,7 +43,7 @@
 |---|---|---|
 | GET | `/` | 后端自述（名称、版本、`/docs` 地址、CARLA 连接状态） |
 | GET | `/health` | 后端存活（含它实际绑定的 `backend.host` / `backend.port`）、`carla.Client` 连接状态、地图/路线目录 |
-| GET | `/maps` | 界面可选地图 + 各图预设摘要（`ALLOWED_MAPS` 这 9 张各 4 条，别的图不是，见 §6） |
+| GET | `/maps` | 界面可选地图 + 各图预设摘要（`ALLOWED_MAPS` 现为 Town01、Town10HD 两张，各 4 条，别的图 404，见 §6） |
 | GET | `/maps/{map}/routes` | 该图完整预设（`road_id/lane_id/s` 路点 + 长度） |
 | GET | `/maps/{map}/preview.svg` | 俯视路网 SVG，可叠加预设路线（`preset` / `focus_x` / `focus_y` / `half` / `routes_only`） |
 | GET | `/maps/{map}/thumb.png` | 地图卡片位图（Slate 不能画 SVG） |
@@ -189,9 +189,12 @@
   | Eixample | 0.59 | — | — | 0.49 |
 
   条数与覆盖面：`data/routes/` 共 15 张图、58 条预设，**不是每图都 4 条** —— `Eixample` 只生成出
-  `loop` 与 `turns` 两条，其余 14 张各 4 条。界面只展示 `ALLOWED_MAPS` 的 9 张（Town01–Town07、
-  Town10HD、Town_C，即上表前 9 行），这 9 张都是 4 条；`EXCLUDED_MAPS` 里的 Town11–13 有预设但不进界面，
-  `EmptyMap` 没有预设；`Mine_01` 与 `Town15` 各 4 条，也不在界面里。
+  `loop` 与 `turns` 两条，其余 14 张各 4 条。界面只展示 `ALLOWED_MAPS` 的 **2 张：Town01、Town10HD**
+  （2026-12-02 起；此前只留 Town10HD 是为了收缩验证范围），这两张都是 4 条，且逐条 preview 验证过
+  —— Town03 的教训是"有预设、有 umap"不等于能跑：它的预设路号在 `Town03_Opt.umap` 拓扑里不存在
+  （xodr 369 条路 vs umap 248 条），点进去只会得到"路线计划为空"。`EXCLUDED_MAPS` 里的 Town11–13
+  有预设但不进界面，`EmptyMap` 没有预设；`Mine_01` 与 `Town15` 各 4 条，也不在界面里，它们与
+  Town02–07、Town_C 一样只是没开，不是没有预设。
 
   每图 JSON 的单条预设除 `length_m` 外还记 `roads`（途经路段数，重复经过同一段路会重复计）与 `waypoints`。
   序列化时每段路记入点、出点两个点，所以现有 58 条预设都满足 `waypoints = 2 × roads`，换路次数都是
@@ -298,6 +301,7 @@ UE 侧 C++ 负责：把 Slate 面板挂到 game viewport、按后端状态驱动
 - 窗口里跑 `cmd /k "chcp 65001>nul && <python> run.py"`：`cmd /k` 让 python 退出后窗口还留着，traceback 不会跟着一起消失；
 - stdout/stderr 就是这个窗口的实时输出（面板不再持有管道），`TESTPLATFORM_HOST` / `TESTPLATFORM_PORT` 照旧在拉起前写进环境，后端仍绑面板探测的那个端点；
 - 关掉窗口 = 停掉后端：控制台一关，python 随之结束，8765 不再监听，面板下一次 `/health` 探不到就显示“配置后端未运行”（顶部服务器小条此时是 `未知`，因为探测本身没有应答，见 `STestPlatformUI::UpdateChrome` 里 未知/未连接 的区分）；会话条与同步条也随之变中性（`会话 · 未知` / `同步模式 · —`），不再重复最后一次应答；
+- 会话刚启动时后端还没有实测频率（首窗在 20 Hz 下约 1.1 s 才关）：这段时间 `/sessions/current` 的 `tick_hz` 仍是"目标顶着"，同步条因此显示 `同步模式 · 测量中（目标 20）`，不把目标当成实测印出来再自纠。判断依据是同一次应答里的 `tick_hz_measured`（`false` = 还在统计，`true` = 真测量）；老后端不发这个字段，面板仍退回 `1 / fixed_delta`；
 - 关窗时预览会话正把世界置于同步模式也不会永久卡死：`FCarlaEngine::OnPreTick` 的同步等待有两个上限，都是控制台变量、都能用 `0` 关掉。`carla.SyncCueGrace`（默认 60 s）只在**确实没有连接**、且等待超过它时才回退到异步模式；进程被挂起/调试器暂停的活客户端连接仍是 ESTABLISHED，因此照旧等它，这与同步模式的语义一致。但「还有连接」不等于「发 tick cue 的那个客户端还活着」——监控脚本、第二个工具、调试用的笔记本都会占住 RPC 端口，所以新增 `carla.SyncCueCeiling`（默认 300 s，`0` = 永不）：**不管还有没有连接**，等待超过它就回退到异步模式。这条才是保证：carla 后端被杀后，即使另一个空闲客户端仍连着 2000，编辑器也会在 ceiling 到点时恢复，而不会无限冻结（上一版正是这样：只有所有客户端都断开才恢复）。两个阈值都设 0（或沿用旧名 `carla.SyncCueTimeout=0`，它被保留为 grace 的别名并同时关掉两者）就是上游 CARLA 的永久等待。回退时打 Error，说明原因（已无客户端连接，或 ceiling 到点、连接可能仍在）与后果（客户端会读到 `synchronous_mode=false`、`fixed_delta_seconds=None`）；grace 到点但客户端还连着时只打 Warning，人就能区分「暂停」和「卡死」。后端照旧把这次丢失记成 `sync_mode_lost` 事件并写进指标，面板的 `同步模式` 条也照旧转成 `已失去`。**已知代价**：进程被挂起/调试器暂停的活客户端连接是 ESTABLISHED，不会被 grace 踢；但非 Windows 平台、或拿不到 TCP 表时这个信号不可用（`Unknown`），那时只靠 grace 判定，一个**只是慢**的活客户端也会在 grace 后被切到异步模式——把 `carla.SyncCueGrace` 调大，或依赖 ceiling 兜底；
 - 手动关窗之后不会被重拉：一次性闩锁 `bBackendSpawnAttempted` 仍然只在第一次拉发起前置位，没有任何重试路径；
 - 编辑器退出**不杀**这个进程（`ShutdownModule` 不碰它，也不放 job object 里），窗口留在操作员手里。
@@ -394,15 +398,18 @@ Source/TestPlatform/
 - 只跑单主车；交通车/行人按 §7 预设。
 - 主车驾驶由后端算法执行（默认 CARLA `BehaviorAgent`），UE 侧只显示。
 - 录制、指标、导出都在后端完成；UE 只轮询状态并显示，不提供回放入口。
-- 路线以 `(road_id, lane_id, s)` 为准；预设条数按图而定（界面展示的 9 张图各 4 条，`Eixample` 只有 2 条），并非每图都是 4 条。自定义路线后端已接受 `route.source=custom`，界面入口尚未接入。
+- 路线以 `(road_id, lane_id, s)` 为准；预设条数按图而定（界面展示的 2 张图各 4 条，`Eixample` 只有 2 条），并非每图都是 4 条。自定义路线后端已接受 `route.source=custom`，界面入口尚未接入。
 
 ## 14. 当前测试范围与未验证项
 
-**范围（2026-11-28 起）**：测试只对 **Town10HD** 负责；界面上另外 8 张图（Town01–07、Town_C）保留可选，但**不作为验收要求**。因此“部分地图主车 0 km/h”这类问题在 Town10 上不出现即视为达标。
+**范围（2026-12-02 起）**：界面列 **Town01** 与 **Town10HD** 两张图。Town01 的四条预设（`loop` / `arterial` /
+`cross` / `turns`）已逐条 preview 验证：航点全部解析、出生位姿算得出、每条都落到 `state=preview`。但**实车行驶
+仍只对 Town10HD 负责**；Town01 只验证到 preview 为止。其余 8 张图（Town02–07、Town_C，以及 `EXCLUDED_MAPS`
+里的 Town11–13）不在界面里，也不作为验收要求。因此"部分地图主车 0 km/h"这类问题在 Town10 上不出现即视为达标。
 
 **已验证（截至 2026-11-28）**：
 
-- 配置页可加载、默认地图 Town10HD、9 图 × 4 条预设与 18 个车型的缩略图可用；
+- 配置页可加载、默认地图 Town10HD、2 图 × 4 条预设与 18 个车型的缩略图可用；
 - 后端在模拟器未启动时仍可服务（`/health` 200，`carla.connected:false`），配置类接口不受影响；
 - 模块在 Editor / Game 两个 target 下均可编译并用无头方式验证过；
 - 面板状态（已连接 / 未连接 / 未知）、探测地址、加载期行为均有截图与原始日志证据（见 `acceptance/`）；
@@ -413,7 +420,7 @@ Source/TestPlatform/
 
 **未验证**：
 
-- 其余 8 张界面地图的主车行驶（范围只对 Town10HD 负责，见上）；
+- Town01 的主车行驶（四条预设的 preview 已过，实车行驶未跑）；
 - `arterial` / `cross` / `turns` 三条预设的**实车**行驶（计划构建已逐条验证：0 失败、全部 Driving 车道、
   0 非行驶车道、0 逆行路点，但没有各跑一遍）；
 - `rec.log` 回放。

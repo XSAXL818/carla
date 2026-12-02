@@ -1,0 +1,60 @@
+{
+  "backend": {
+    "ok": true,
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "carla": {
+    "connected": false,
+    "host": "127.0.0.1",
+    "port": 2000,
+    "client_version": "1.0",
+    "client_package_version": "1.0",
+    "port_open": true,
+    "error": "模拟器 1.5 秒内没有应答（世界查询未在预算内返回），无法确认连接",
+    "watch_probe_at": 1796216108.1272185,
+    "last_known_connected": false,
+    "pending": true,
+    "probe_timeout": true,
+    "shared_client": {
+      "present": true,
+      "handshake_ok": true,
+      "world_ok": false,
+      "fresh": false,
+      "probing": true,
+      "inflight_s": 0.0,
+      "generation": 1,
+      "seconds_since_check": 9.43,
+      "duration_s": 0.89,
+      "error": "模拟器 1.5 秒内没有应答（世界查询未在预算内返回），无法确认连接",
+      "usable": false
+    }
+  },
+  "carla_rpc": {
+    "healthy": false,
+    "reason": "not connected to the simulator: time-out of 1500ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "reasons": [
+      "not connected to the simulator: time-out of 1500ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000"
+    ],
+    "connected": false,
+    "consecutive_timeouts": 0,
+    "timeout_streak_broken": false,
+    "total_timeouts": 12,
+    "total_calls": 54,
+    "seconds_since_last_success": 7.97,
+    "seconds_since_last_timeout": 23.78,
+    "last_success_at": 1796216105.4419212,
+    "last_timeout_at": 1796216089.6253111,
+    "last_error": "time-out of 2000ms while waiting for the simulator, make sure the simulator is ready and connected to 127.0.0.1:2000",
+    "tick_state": "preview",
+    "stalled": false,
+    "seconds_since_last_tick": 7.97,
+    "last_tick_at": 1796216105.4419212,
+    "expected_tick_period": 0.0333,
+    "tick_stall_threshold": 5.0,
+    "session_id": "20261202-205429-056f90",
+    "session_state": "preview"
+  },
+  "maps_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Content\\Carla\\Maps",
+  "routes_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\backend\\data\\routes"
+}

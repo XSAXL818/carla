@@ -1,0 +1,79 @@
+{
+ "count": 2,
+ "maps": [
+  {
+   "id": "Town01",
+   "name": "Town01",
+   "roads": 122,
+   "junctions": 20,
+   "presets": [
+    {
+     "id": "loop",
+     "name": "城市环线",
+     "kind": "loop",
+     "length_km": 0.74,
+     "waypoints": 18
+    },
+    {
+     "id": "arterial",
+     "name": "干道直行",
+     "kind": "arterial",
+     "length_km": 1.12,
+     "waypoints": 36
+    },
+    {
+     "id": "cross",
+     "name": "跨图长途",
+     "kind": "cross",
+     "length_km": 1.0,
+     "waypoints": 38
+    },
+    {
+     "id": "turns",
+     "name": "路口穿行",
+     "kind": "turns",
+     "length_km": 1.51,
+     "waypoints": 48
+    }
+   ],
+   "preview": "/maps/Town01/preview.svg"
+  },
+  {
+   "id": "Town10HD",
+   "name": "Town10HD",
+   "roads": 108,
+   "junctions": 18,
+   "presets": [
+    {
+     "id": "loop",
+     "name": "城市环线",
+     "kind": "loop",
+     "length_km": 0.4,
+     "waypoints": 24
+    },
+    {
+     "id": "arterial",
+     "name": "干道直行",
+     "kind": "arterial",
+     "length_km": 0.63,
+     "waypoints": 32
+    },
+    {
+     "id": "cross",
+     "name": "跨图长途",
+     "kind": "cross",
+     "length_km": 0.75,
+     "waypoints": 48
+    },
+    {
+     "id": "turns",
+     "name": "路口穿行",
+     "kind": "turns",
+     "length_km": 0.91,
+     "waypoints": 48
+    }
+   ],
+   "preview": "/maps/Town10HD/preview.svg"
+  }
+ ]
+}

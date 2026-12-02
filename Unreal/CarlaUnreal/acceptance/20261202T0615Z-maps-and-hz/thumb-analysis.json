@@ -1,0 +1,974 @@
+[
+ {
+  "file": "Town01-arterial-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 420,
+  "bg_frac": 0.8075,
+  "road_exact_px": 4,
+  "road_tol_px": 442,
+  "route_exact_px": 0,
+  "route_tol_px": 651,
+  "start_px": 26,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    91,
+    4,
+    180,
+    79
+   ],
+   "centroid": [
+    134.5,
+    40.3
+   ],
+   "grid4x4": [
+    [
+     0,
+     129,
+     124,
+     0
+    ],
+    [
+     0,
+     42,
+     42,
+     0
+    ],
+    [
+     0,
+     42,
+     42,
+     0
+    ],
+    [
+     0,
+     123,
+     107,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town01-arterial-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 444,
+  "bg_frac": 0.81,
+  "road_exact_px": 8,
+  "road_tol_px": 320,
+  "route_exact_px": 0,
+  "route_tol_px": 813,
+  "start_px": 30,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    88,
+    5,
+    199,
+    98
+   ],
+   "centroid": [
+    142.3,
+    50.2
+   ],
+   "grid4x4": [
+    [
+     0,
+     162,
+     153,
+     0
+    ],
+    [
+     0,
+     52,
+     52,
+     0
+    ],
+    [
+     0,
+     52,
+     52,
+     0
+    ],
+    [
+     0,
+     154,
+     136,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town01-cross-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 542,
+  "bg_frac": 0.8186,
+  "road_exact_px": 5,
+  "road_tol_px": 679,
+  "route_exact_px": 1,
+  "route_tol_px": 464,
+  "start_px": 28,
+  "end_px": 12,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    109,
+    4,
+    180,
+    79
+   ],
+   "centroid": [
+    161.9,
+    34.3
+   ],
+   "grid4x4": [
+    [
+     0,
+     80,
+     128,
+     0
+    ],
+    [
+     0,
+     0,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     84,
+     0
+    ],
+    [
+     0,
+     0,
+     88,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town01-cross-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 623,
+  "bg_frac": 0.8223,
+  "road_exact_px": 3,
+  "road_tol_px": 724,
+  "route_exact_px": 1,
+  "route_tol_px": 578,
+  "start_px": 39,
+  "end_px": 12,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    111,
+    5,
+    199,
+    98
+   ],
+   "centroid": [
+    176.5,
+    42.4
+   ],
+   "grid4x4": [
+    [
+     0,
+     99,
+     161,
+     0
+    ],
+    [
+     0,
+     0,
+     104,
+     0
+    ],
+    [
+     0,
+     0,
+     104,
+     0
+    ],
+    [
+     0,
+     0,
+     110,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town01-loop-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 411,
+  "bg_frac": 0.8234,
+  "road_exact_px": 11,
+  "road_tol_px": 873,
+  "route_exact_px": 1,
+  "route_tol_px": 324,
+  "start_px": 24,
+  "end_px": 12,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    110,
+    48,
+    168,
+    79
+   ],
+   "centroid": [
+    138.9,
+    64.4
+   ],
+   "grid4x4": [
+    [
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     69,
+     79,
+     0
+    ],
+    [
+     0,
+     80,
+     96,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town01-loop-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 469,
+  "bg_frac": 0.826,
+  "road_exact_px": 12,
+  "road_tol_px": 918,
+  "route_exact_px": 0,
+  "route_tol_px": 409,
+  "start_px": 29,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    113,
+    60,
+    184,
+    98
+   ],
+   "centroid": [
+    147.6,
+    79.8
+   ],
+   "grid4x4": [
+    [
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     89,
+     101,
+     0
+    ],
+    [
+     0,
+     100,
+     119,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town01-none-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 211,
+  "bg_frac": 0.8329,
+  "road_exact_px": 14,
+  "road_tol_px": 1063,
+  "route_exact_px": 0,
+  "route_tol_px": 0,
+  "start_px": 0,
+  "end_px": 0,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": null
+ },
+ {
+  "file": "Town01-none-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 220,
+  "bg_frac": 0.8339,
+  "road_exact_px": 22,
+  "road_tol_px": 1091,
+  "route_exact_px": 0,
+  "route_tol_px": 0,
+  "start_px": 0,
+  "end_px": 0,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": null
+ },
+ {
+  "file": "Town01-turns-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 512,
+  "bg_frac": 0.8083,
+  "road_exact_px": 2,
+  "road_tol_px": 416,
+  "route_exact_px": 0,
+  "route_tol_px": 724,
+  "start_px": 46,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    91,
+    4,
+    179,
+    79
+   ],
+   "centroid": [
+    131.1,
+    37.2
+   ],
+   "grid4x4": [
+    [
+     0,
+     176,
+     161,
+     0
+    ],
+    [
+     0,
+     42,
+     42,
+     0
+    ],
+    [
+     0,
+     42,
+     42,
+     0
+    ],
+    [
+     0,
+     123,
+     96,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town01-turns-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 583,
+  "bg_frac": 0.813,
+  "road_exact_px": 0,
+  "road_tol_px": 419,
+  "route_exact_px": 0,
+  "route_tol_px": 896,
+  "start_px": 51,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    88,
+    5,
+    197,
+    98
+   ],
+   "centroid": [
+    138.1,
+    46.3
+   ],
+   "grid4x4": [
+    [
+     0,
+     214,
+     201,
+     0
+    ],
+    [
+     0,
+     52,
+     52,
+     0
+    ],
+    [
+     0,
+     52,
+     52,
+     0
+    ],
+    [
+     0,
+     154,
+     119,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town10HD-arterial-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 944,
+  "bg_frac": 0.8343,
+  "road_exact_px": 54,
+  "road_tol_px": 664,
+  "route_exact_px": 0,
+  "route_tol_px": 598,
+  "start_px": 91,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    96,
+    5,
+    175,
+    79
+   ],
+   "centroid": [
+    134.4,
+    42.0
+   ],
+   "grid4x4": [
+    [
+     0,
+     112,
+     84,
+     0
+    ],
+    [
+     0,
+     55,
+     48,
+     0
+    ],
+    [
+     0,
+     45,
+     53,
+     0
+    ],
+    [
+     0,
+     103,
+     98,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town10HD-arterial-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 1173,
+  "bg_frac": 0.8339,
+  "road_exact_px": 48,
+  "road_tol_px": 949,
+  "route_exact_px": 1,
+  "route_tol_px": 723,
+  "start_px": 68,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    94,
+    6,
+    193,
+    98
+   ],
+   "centroid": [
+    142.3,
+    52.5
+   ],
+   "grid4x4": [
+    [
+     0,
+     128,
+     118,
+     0
+    ],
+    [
+     0,
+     56,
+     55,
+     0
+    ],
+    [
+     0,
+     58,
+     52,
+     0
+    ],
+    [
+     0,
+     133,
+     123,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town10HD-cross-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 1196,
+  "bg_frac": 0.8367,
+  "road_exact_px": 50,
+  "road_tol_px": 586,
+  "route_exact_px": 4,
+  "route_tol_px": 614,
+  "start_px": 84,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    96,
+    5,
+    175,
+    79
+   ],
+   "centroid": [
+    132.3,
+    46.2
+   ],
+   "grid4x4": [
+    [
+     0,
+     95,
+     0,
+     0
+    ],
+    [
+     0,
+     153,
+     41,
+     0
+    ],
+    [
+     0,
+     51,
+     114,
+     0
+    ],
+    [
+     0,
+     62,
+     98,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town10HD-cross-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 1446,
+  "bg_frac": 0.8358,
+  "road_exact_px": 34,
+  "road_tol_px": 818,
+  "route_exact_px": 3,
+  "route_tol_px": 750,
+  "start_px": 78,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    95,
+    7,
+    192,
+    98
+   ],
+   "centroid": [
+    139.5,
+    57.6
+   ],
+   "grid4x4": [
+    [
+     0,
+     118,
+     0,
+     0
+    ],
+    [
+     0,
+     186,
+     49,
+     0
+    ],
+    [
+     0,
+     59,
+     137,
+     0
+    ],
+    [
+     0,
+     78,
+     123,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town10HD-loop-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 927,
+  "bg_frac": 0.8416,
+  "road_exact_px": 42,
+  "road_tol_px": 776,
+  "route_exact_px": 2,
+  "route_tol_px": 330,
+  "start_px": 50,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    96,
+    4,
+    120,
+    77
+   ],
+   "centroid": [
+    105.5,
+    32.8
+   ],
+   "grid4x4": [
+    [
+     0,
+     101,
+     0,
+     0
+    ],
+    [
+     0,
+     144,
+     0,
+     0
+    ],
+    [
+     0,
+     49,
+     0,
+     0
+    ],
+    [
+     0,
+     36,
+     0,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town10HD-loop-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 1094,
+  "bg_frac": 0.8412,
+  "road_exact_px": 42,
+  "road_tol_px": 1120,
+  "route_exact_px": 1,
+  "route_tol_px": 418,
+  "start_px": 58,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    94,
+    5,
+    124,
+    96
+   ],
+   "centroid": [
+    106.2,
+    41.5
+   ],
+   "grid4x4": [
+    [
+     0,
+     131,
+     0,
+     0
+    ],
+    [
+     0,
+     168,
+     0,
+     0
+    ],
+    [
+     0,
+     67,
+     0,
+     0
+    ],
+    [
+     0,
+     52,
+     0,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town10HD-none-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 401,
+  "bg_frac": 0.8471,
+  "road_exact_px": 112,
+  "road_tol_px": 1031,
+  "route_exact_px": 0,
+  "route_tol_px": 0,
+  "start_px": 0,
+  "end_px": 0,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": null
+ },
+ {
+  "file": "Town10HD-none-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 485,
+  "bg_frac": 0.8464,
+  "road_exact_px": 81,
+  "road_tol_px": 1432,
+  "route_exact_px": 0,
+  "route_tol_px": 0,
+  "start_px": 0,
+  "end_px": 0,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": null
+ },
+ {
+  "file": "Town10HD-turns-272x84.png",
+  "size": [
+   272,
+   84
+  ],
+  "unique_colours": 1119,
+  "bg_frac": 0.8322,
+  "road_exact_px": 27,
+  "road_tol_px": 506,
+  "route_exact_px": 0,
+  "route_tol_px": 767,
+  "start_px": 125,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    96,
+    4,
+    175,
+    79
+   ],
+   "centroid": [
+    133.1,
+    41.1
+   ],
+   "grid4x4": [
+    [
+     0,
+     134,
+     92,
+     0
+    ],
+    [
+     0,
+     109,
+     54,
+     0
+    ],
+    [
+     0,
+     104,
+     73,
+     0
+    ],
+    [
+     0,
+     103,
+     98,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "file": "Town10HD-turns-288x104.png",
+  "size": [
+   288,
+   104
+  ],
+  "unique_colours": 1371,
+  "bg_frac": 0.8317,
+  "road_exact_px": 30,
+  "road_tol_px": 759,
+  "route_exact_px": 1,
+  "route_tol_px": 933,
+  "start_px": 102,
+  "end_px": 11,
+  "contrast_road_vs_bg": 3.92,
+  "contrast_route_vs_bg": 13.05,
+  "contrast_route_vs_road": 3.33,
+  "route_sig": {
+   "bbox": [
+    94,
+    5,
+    193,
+    98
+   ],
+   "centroid": [
+    140.1,
+    51.1
+   ],
+   "grid4x4": [
+    [
+     0,
+     163,
+     124,
+     0
+    ],
+    [
+     0,
+     121,
+     61,
+     0
+    ],
+    [
+     0,
+     130,
+     78,
+     0
+    ],
+    [
+     0,
+     133,
+     123,
+     0
+    ]
+   ]
+  }
+ }
+]

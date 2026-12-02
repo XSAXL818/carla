@@ -1,0 +1,18 @@
+CrashDir: UECC-Windows-B49137C74867FF8BF645B5A16A6F069D_0000
+When: 12/02/2026 21:09:07
+CrashType: Ensure
+ErrorMessage: Ensure condition failed: OriginX <= OriginMax && OriginY <= OriginMax && OriginZ <= OriginMax [File:G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Math\DoubleFloat.cpp] [Line: 19] 
+Found precision loss while converting matrix to GPU format, verify the input transforms. This error usually indicates the view transform is invalid, or the PreViewTranslation/ViewOrigin was not set up correctly.
+Stack: 
+0x00007ff8a8878af9 UnrealEditor-Core.dll!`CheckMatrixPrecision'::`2'::<lambda_1>::operator()() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Math\DoubleFloat.cpp:19]
+0x00007ff8a7d86a20 UnrealEditor-Core.dll!FDFMatrix::MakeToRelativeWorldMatrixDouble() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Math\DoubleFloat.cpp:34]
+0x00007ff8a7d868a2 UnrealEditor-Core.dll!FDFMatrix::MakeToRelativeWorldMatrix() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Math\DoubleFloat.cpp:39]
+0x00007ff834767d2b UnrealEditor-Renderer.dll!`FDistanceFieldSceneData::UpdateDistanceFieldObjectBuffers'::`57'::<lambda_2>::operator()() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Renderer\Private\DistanceFieldObjectManagement.cpp:625]
+0x00007ff83475702f UnrealEditor-Renderer.dll!ParallelForImpl::ParallelForInternal<TFunctionRef<void __cdecl(int)>,`ParallelFor'::`2'::<lambda_1>,std::nullptr_t>() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Public\Async\ParallelFor.h:150]
+0x00007ff8347bb875 UnrealEditor-Renderer.dll!FDistanceFieldSceneData::UpdateDistanceFieldObjectBuffers() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Renderer\Private\DistanceFieldObjectManagement.cpp:713]
+0x00007ff834796073 UnrealEditor-Renderer.dll!PrepareDistanceFieldScene() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Renderer\Private\DistanceFieldObjectManagement.cpp:1030]
+0x00007ff8347151dd UnrealEditor-Renderer.dll!FDeferredShadingSceneRenderer::Render() [G:\Epic\EpicApps\UnrealEngine5_carla\Engine\S
+ThreadName: 
+CommandLine: CommandLineRemoved
+PortableCallStack:
+

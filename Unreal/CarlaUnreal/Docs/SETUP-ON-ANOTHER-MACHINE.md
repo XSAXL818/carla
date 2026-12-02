@@ -386,9 +386,9 @@ pwsh -NoProfile -File ...\run-platform.ps1 -NoClient
 # 停止：pwsh -NoProfile -File ...\run-platform.ps1 -Stop
 ```
 
-**成功标志**：配置面板出现 → 顶栏 `已连接` → 中间显示 Town10HD 俯瞰 → 地图选择列表有 **9 张**
-（面板只列 `Platform/backend/app/paths.py` 的 `ALLOWED_MAPS`：Town01–07、Town10HD、Town_C；
-模拟器 `get_available_maps` 会更多，属正常）。
+**成功标志**：配置面板出现 → 顶栏 `已连接` → 中间显示 Town10HD 俯瞰 → 地图选择列表有 **2 张**
+（`Town01`、`Town10HD`；面板只列 `Platform/backend/app/paths.py` 的 `ALLOWED_MAPS`，这两张的四条预设
+都逐条验证过；`/maps/<不在名单里的图>/routes` 之类会直接 404。模拟器 `get_available_maps` 会更多，属正常）。
 
 UE 面板也会自动拉起后端：它把解析结果写到 `Unreal\CarlaUnreal\Saved\TestPlatform\backend.json`，再调用同一个 `launch.ps1`。所以「终端入口」和「面板入口」共用一条启动路径。
 

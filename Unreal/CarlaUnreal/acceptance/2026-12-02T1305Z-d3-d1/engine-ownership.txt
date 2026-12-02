@@ -1,0 +1,70 @@
+Engine thread is DevHttp's: G:\Epic\EpicApps\UE_5.8_Carla\Engine\Source\Developer\DevHttp\Private\CurlHttpClient.cpp:502
+	if (ThreadCommands.ProduceItem(FThreadCommand{Response, EThreadCommandType::Begin}) == EConsumeAllMpmcQueueResult::WasEmpty)
+	{
+		AssertMultiCodeOk(curl_multi_wakeup(CurlMulti));
+	}
+	if (!bThreadStarting.load(std::memory_order_relaxed) && !bThreadStarting.exchange(true, std::memory_order_relaxed))
+	{
+		Thread = FThread(TEXT("HttpConnectionPool"), [this] { ThreadLoop(); }, 128 * 1024);
+	}
+	return true;
+}
+
+void FCurlHttpConnectionPool::CancelAsyncRequest(FCurlHttpResponse* Response)
+{
+	if (ThreadCommands.ProduceItem(FThreadCommand{Response, EThreadCommandType::Cancel}) == EConsumeAllMpmcQueueResult::WasEmpty)
+	{
+		AssertMultiCodeOk(curl_multi_wakeup(CurlMulti)); 
+=== assert site InheritedContext.cpp:120-135 ===
+		{
+			new (&DstEntries[i]) FEntry(SrcEntries[i]);
+		}
+
+		return Data;
+	}
+
+	// Call Destroy on each entry's data and free the allocation.
+	void DestroyAndFree()
+	{
+#if DO_CHECK
+		check(RefCount.load(std::memory_order_relaxed) == 0);
+#endif
+		FEntry* Entries = GetEntries();
+		for (int32 i = 0; i < NumEntries; ++i)
+		{
+			if (Entries[i].Ext.Impl->Destroy) 
+=== who links DevHttp ===
+D: 		PrivateDependencyModuleNames.Add("Core");
+		PrivateDependencyModuleNames.Add("DevHttp");
+		PrivateDependencyModuleNames.Add("Zen");
+		 
+Zen: 
+		PrivateDependencyModuleNames.AddRange(new string[] { "Core", "Sockets", "SSL", "Json", "DevHttp",  "StudioTelemetry", "HTTP" });
+		PrivateIncludePathModuleNames.AddRange(new string[] { "DesktopPlatform", "Analytics" });
+		 
+IoStoreUtilities: 			"DeveloperToolSettings",
+			"DevHttp",
+			"Json",
+			"PakFile", 
+=== HttpManagerThread (FHttpModule worker) ===
+		if (FGenericPlatformProcess::SupportsMultithreading() == false)
+		{
+			bIsSingleThread = true;
+		}
+
+		Thread = FRunnableThread::Create(this, TEXT("HttpManagerThread"), 128 * 1024, CurrentThreadPriority);
+	}
+
+	bIsStopped = false;
+}
+ 
+=== TestPlatform deps ===
+			"InputCore",
+			"Slate",
+			"SlateCore",
+			"ApplicationCore",
+			"HTTP",
+			"Json",
+			"JsonUtilities",
+			"Projects",
+			// UTestPlatformSettings: the entry-map whitelist in Project Settings

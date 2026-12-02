@@ -1,0 +1,13 @@
+round=1 editor_pid=26404 log=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\d2-http-pool\editor-r1-20261202T114849Z.log
+launched=2026-12-02T19:48:49.8577706+08:00
+t=20.4 POST /sessions/preview_map failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=27.5 POST /sessions/preview_map failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=34.6 POST /sessions/preview_map failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=41.6 POST /sessions/preview_map failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=48.7 POST /sessions/preview_map failed: 由于目标计算机积极拒绝，无法连接。 (127.0.0.1:8765)
+t=53.9 POST /sessions/preview_map map=Town10HD -> 200 in 0.01s {"id":"20261202-194943-af8f5e","state":"preview_loading","error":null,"map":"Town10HD","tick":0,"sim_time":0.0,"traffic":0,"traffic_detail":{},"walkers":0,"route":{"visible":false,"points":0,"draw_error":null,"width_px_overview":12.0,"width_px_follow":26.0,"width_assumed":false,"plan":{"points":0,"length_m":null,"preset_waypoints":0,"unresolved_waypoints":null,"hops":null,"walked":null,"traced":null,"failed":null},"spawn":null},"preview_degraded":false,"run_degraded":false,"algorithm":{"id":"carla.behavior","params":{}},"sync_mode":false,"fixed_delta":null,"tick_hz":30.0,"tick_hz_measured":false,"target_tick_hz":30.0,"measured_tick_hz":null,"actual_tick_interval_seconds":null,"sync_lost":false,"sync_lost_detail":null,"sync_reasserts":0,"ego":null,"cameras":{"preview":null,"follow":null},"events":0,"output_dir":"C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261202-194943-af8f5e","stop_reason":null,"max_duration_s":120.0,"arrival_stop_s":3.0,"arrived":false}
+t=110.1 killing backend pid=29376 (8765 listener)
+t=185.3 editor_alive=True health_polls=256 health_misses=19 health_max_ms=1,590
+no assertion in C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\d2-http-pool\editor-r1-20261202T114849Z.log
+editor survived the window
+teardown: killing pid=24612 on 8765

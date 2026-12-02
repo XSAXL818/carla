@@ -1,0 +1,10 @@
+CrashDir: UECC-Windows-307BDAC9484E82B0A7B838A6E5998A44_0000
+When: 12/02/2026 15:54:08
+CrashType: Assert
+ErrorMessage: Assertion failed: RefCount.load(std::memory_order_relaxed) == 0 [File:G:\Epic\EpicApps\UnrealEngine5_carla\Engine\Source\Runtime\Core\Private\Async\InheritedContext.cpp] [Line: 130] 
+
+
+ThreadName: 
+CommandLine: C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject -game -windowed -ResX=1600 -ResY=900 -nosound -nologtimes -TestPlatformBackend=http://127.0.0.1:8765 -TestPlatformForceUI -ExecCmds=r.ScreenPercentage 60,t.MaxFPS 20,r.Shadow.Virtual.Enable 0 -ABSLOG=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\acceptance\2026-12-02T1515Z-readme-client\editor-2.log
+PortableCallStack:
+

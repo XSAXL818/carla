@@ -1,0 +1,353 @@
+[
+ {
+  "dt": 0.02,
+  "state": "running",
+  "tick": 8,
+  "tick_hz": 20.0,
+  "measured": null,
+  "target": 20.0,
+  "interval": null
+ },
+ {
+  "dt": 0.55,
+  "state": "running",
+  "tick": 8,
+  "tick_hz": 20.0,
+  "measured": null,
+  "target": 20.0,
+  "interval": null
+ },
+ {
+  "dt": 1.06,
+  "state": "running",
+  "tick": 9,
+  "tick_hz": 0.54,
+  "measured": 0.54,
+  "target": 20.0,
+  "interval": 1.85185
+ },
+ {
+  "dt": 1.58,
+  "state": "running",
+  "tick": 9,
+  "tick_hz": 0.54,
+  "measured": 0.54,
+  "target": 20.0,
+  "interval": 1.85185
+ },
+ {
+  "dt": 2.11,
+  "state": "running",
+  "tick": 9,
+  "tick_hz": 0.54,
+  "measured": 0.54,
+  "target": 20.0,
+  "interval": 1.85185
+ },
+ {
+  "dt": 2.61,
+  "state": "running",
+  "tick": 9,
+  "tick_hz": 0.54,
+  "measured": 0.54,
+  "target": 20.0,
+  "interval": 1.85185
+ },
+ {
+  "dt": 3.14,
+  "state": "running",
+  "tick": 10,
+  "tick_hz": 0.557,
+  "measured": 0.557,
+  "target": 20.0,
+  "interval": 1.79533
+ },
+ {
+  "dt": 3.64,
+  "state": "running",
+  "tick": 11,
+  "tick_hz": 0.739,
+  "measured": 0.739,
+  "target": 20.0,
+  "interval": 1.35318
+ },
+ {
+  "dt": 4.16,
+  "state": "running",
+  "tick": 11,
+  "tick_hz": 0.739,
+  "measured": 0.739,
+  "target": 20.0,
+  "interval": 1.35318
+ },
+ {
+  "dt": 4.67,
+  "state": "running",
+  "tick": 12,
+  "tick_hz": 1.087,
+  "measured": 1.087,
+  "target": 20.0,
+  "interval": 0.91996
+ },
+ {
+  "dt": 5.19,
+  "state": "running",
+  "tick": 12,
+  "tick_hz": 1.087,
+  "measured": 1.087,
+  "target": 20.0,
+  "interval": 0.91996
+ },
+ {
+  "dt": 5.72,
+  "state": "running",
+  "tick": 13,
+  "tick_hz": 1.088,
+  "measured": 1.088,
+  "target": 20.0,
+  "interval": 0.91912
+ },
+ {
+  "dt": 6.23,
+  "state": "running",
+  "tick": 13,
+  "tick_hz": 1.088,
+  "measured": 1.088,
+  "target": 20.0,
+  "interval": 0.91912
+ },
+ {
+  "dt": 6.75,
+  "state": "running",
+  "tick": 14,
+  "tick_hz": 1.101,
+  "measured": 1.101,
+  "target": 20.0,
+  "interval": 0.90827
+ },
+ {
+  "dt": 7.26,
+  "state": "running",
+  "tick": 14,
+  "tick_hz": 1.101,
+  "measured": 1.101,
+  "target": 20.0,
+  "interval": 0.90827
+ },
+ {
+  "dt": 7.8,
+  "state": "running",
+  "tick": 15,
+  "tick_hz": 1.067,
+  "measured": 1.067,
+  "target": 20.0,
+  "interval": 0.93721
+ },
+ {
+  "dt": 8.32,
+  "state": "running",
+  "tick": 16,
+  "tick_hz": 1.044,
+  "measured": 1.044,
+  "target": 20.0,
+  "interval": 0.95785
+ },
+ {
+  "dt": 8.85,
+  "state": "running",
+  "tick": 16,
+  "tick_hz": 1.044,
+  "measured": 1.044,
+  "target": 20.0,
+  "interval": 0.95785
+ },
+ {
+  "dt": 9.37,
+  "state": "running",
+  "tick": 17,
+  "tick_hz": 1.038,
+  "measured": 1.038,
+  "target": 20.0,
+  "interval": 0.96339
+ },
+ {
+  "dt": 9.88,
+  "state": "running",
+  "tick": 17,
+  "tick_hz": 1.038,
+  "measured": 1.038,
+  "target": 20.0,
+  "interval": 0.96339
+ },
+ {
+  "dt": 10.39,
+  "state": "running",
+  "tick": 18,
+  "tick_hz": 1.034,
+  "measured": 1.034,
+  "target": 20.0,
+  "interval": 0.96712
+ },
+ {
+  "dt": 10.92,
+  "state": "running",
+  "tick": 18,
+  "tick_hz": 1.034,
+  "measured": 1.034,
+  "target": 20.0,
+  "interval": 0.96712
+ },
+ {
+  "dt": 11.45,
+  "state": "running",
+  "tick": 19,
+  "tick_hz": 1.027,
+  "measured": 1.027,
+  "target": 20.0,
+  "interval": 0.97371
+ },
+ {
+  "dt": 11.97,
+  "state": "running",
+  "tick": 19,
+  "tick_hz": 1.027,
+  "measured": 1.027,
+  "target": 20.0,
+  "interval": 0.97371
+ },
+ {
+  "dt": 12.49,
+  "state": "running",
+  "tick": 20,
+  "tick_hz": 1.033,
+  "measured": 1.033,
+  "target": 20.0,
+  "interval": 0.96805
+ },
+ {
+  "dt": 13.02,
+  "state": "running",
+  "tick": 20,
+  "tick_hz": 1.033,
+  "measured": 1.033,
+  "target": 20.0,
+  "interval": 0.96805
+ },
+ {
+  "dt": 13.54,
+  "state": "running",
+  "tick": 21,
+  "tick_hz": 1.073,
+  "measured": 1.073,
+  "target": 20.0,
+  "interval": 0.93197
+ },
+ {
+  "dt": 14.05,
+  "state": "running",
+  "tick": 22,
+  "tick_hz": 1.155,
+  "measured": 1.155,
+  "target": 20.0,
+  "interval": 0.8658
+ },
+ {
+  "dt": 14.57,
+  "state": "running",
+  "tick": 22,
+  "tick_hz": 1.155,
+  "measured": 1.155,
+  "target": 20.0,
+  "interval": 0.8658
+ },
+ {
+  "dt": 15.08,
+  "state": "running",
+  "tick": 23,
+  "tick_hz": 1.03,
+  "measured": 1.03,
+  "target": 20.0,
+  "interval": 0.97087
+ },
+ {
+  "dt": 15.61,
+  "state": "running",
+  "tick": 23,
+  "tick_hz": 1.03,
+  "measured": 1.03,
+  "target": 20.0,
+  "interval": 0.97087
+ },
+ {
+  "dt": 16.11,
+  "state": "running",
+  "tick": 24,
+  "tick_hz": 0.922,
+  "measured": 0.922,
+  "target": 20.0,
+  "interval": 1.0846
+ },
+ {
+  "dt": 16.63,
+  "state": "running",
+  "tick": 24,
+  "tick_hz": 0.922,
+  "measured": 0.922,
+  "target": 20.0,
+  "interval": 1.0846
+ },
+ {
+  "dt": 17.14,
+  "state": "running",
+  "tick": 24,
+  "tick_hz": 0.922,
+  "measured": 0.922,
+  "target": 20.0,
+  "interval": 1.0846
+ },
+ {
+  "dt": 17.66,
+  "state": "running",
+  "tick": 25,
+  "tick_hz": 0.874,
+  "measured": 0.874,
+  "target": 20.0,
+  "interval": 1.14416
+ },
+ {
+  "dt": 18.17,
+  "state": "running",
+  "tick": 25,
+  "tick_hz": 0.874,
+  "measured": 0.874,
+  "target": 20.0,
+  "interval": 1.14416
+ },
+ {
+  "dt": 18.69,
+  "state": "running",
+  "tick": 26,
+  "tick_hz": 0.804,
+  "measured": 0.804,
+  "target": 20.0,
+  "interval": 1.24378
+ },
+ {
+  "dt": 19.21,
+  "state": "running",
+  "tick": 26,
+  "tick_hz": 0.804,
+  "measured": 0.804,
+  "target": 20.0,
+  "interval": 1.24378
+ },
+ {
+  "dt": 19.73,
+  "state": "running",
+  "tick": 26,
+  "tick_hz": 0.804,
+  "measured": 0.804,
+  "target": 20.0,
+  "interval": 1.24378
+ }
+]

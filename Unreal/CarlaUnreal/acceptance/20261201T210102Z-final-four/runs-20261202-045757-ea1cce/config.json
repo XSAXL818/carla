@@ -1,0 +1,33 @@
+{
+ "map": "Town10HD",
+ "weather": {
+  "preset": "ClearNoon"
+ },
+ "traffic": {
+  "preset": "light",
+  "autopilot": true
+ },
+ "run": {
+  "sync_mode": true,
+  "fixed_delta_seconds": 0.033333,
+  "record": true,
+  "max_duration_s": 90
+ },
+ "schema_version": 1,
+ "ego": {
+  "blueprint": "vehicle.tesla.model3",
+  "spawn": {
+   "mode": "route_start"
+  }
+ },
+ "route": {
+  "source": "preset",
+  "preset_id": "loop"
+ },
+ "algorithm": {
+  "id": "carla.behavior",
+  "params": {}
+ },
+ "effective_fixed_delta_seconds": 0.05,
+ "degraded": true
+}

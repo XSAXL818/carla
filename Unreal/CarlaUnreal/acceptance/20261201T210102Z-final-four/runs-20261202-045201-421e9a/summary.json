@@ -1,0 +1,21 @@
+{
+ "session_id": "20261202-045201-421e9a",
+ "map": "Town10HD",
+ "state": "stopped",
+ "duration_s": 1.37,
+ "ticks": 41,
+ "samples": 0,
+ "fixed_delta_seconds": 0.05,
+ "effective_fixed_delta_seconds": 0.05,
+ "degraded": false,
+ "speed_kmh": {
+  "avg": 0.0,
+  "max": 0.0
+ },
+ "events": 5,
+ "sync_lost": false,
+ "sync_lost_at_s": null,
+ "stop_reason": "manual",
+ "max_duration_s": 300.0,
+ "wall_clock_s": 118.16
+}

@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CARLA 测试平台 · 单次运行配置",
+  "version": 1,
+  "type": "object",
+  "required": [
+    "schema_version",
+    "map",
+    "ego",
+    "route",
+    "weather",
+    "traffic",
+    "algorithm",
+    "run"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "map": {
+      "type": "string",
+      "description": "地图 id，例如 Town10HD"
+    },
+    "ego": {
+      "type": "object",
+      "required": [
+        "blueprint"
+      ],
+      "properties": {
+        "blueprint": {
+          "type": "string"
+        },
+        "spawn": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": "route_start explicit auto"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "route": {
+      "type": "object",
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "preset",
+            "custom"
+          ]
+        },
+        "preset_id": {
+          "type": "string"
+        },
+        "waypoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "road_id",
+              "lane_id",
+              "s"
+            ],
+            "properties": {
+              "road_id": "@{type=integer; minimum=0}",
+              "lane_id": "@{type=integer}",
+              "s": "@{type=number; minimum=0}"
+            },
+            "additionalProperties": false
+          },
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false
+    },
+    "weather": {
+      "type": "object",
+      "required": [
+        "preset"
+      ],
+      "properties": {
+        "preset": {
+          "type": "string"
+        },
+        "custom": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "traffic": {
+      "type": "object",
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": [
+            "none",
+            "light",
+            "standard",
+            "dense"
+          ]
+        },
+        "vehicles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
+        },
+        "walkers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
+        },
+        "autopilot": {
+          "type": "boolean"
+        },
+        "seed": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "algorithm": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "sync_mode": {
+          "type": "boolean",
+          "default": true
+        },
+        "fixed_delta_seconds": {
+          "type": "number",
+          "default": 0.05,
+          "minimum": 0.01,
+          "maximum": 0.5
+        },
+        "record": {
+          "type": "boolean",
+          "default": true
+        },
+        "export": {
+          "type": "object",
+          "properties": {
+            "metrics_csv": {
+              "type": "boolean",
+              "default": true
+            },
+            "events_json": {
+              "type": "boolean",
+              "default": true
+            },
+            "config_json": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "max_duration_s": {
+          "type": "number",
+          "default": 120
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

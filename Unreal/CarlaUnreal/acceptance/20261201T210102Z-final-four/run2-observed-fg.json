@@ -1,0 +1,42 @@
+{
+  "wall_start": 39266.89,
+  "wall_end": 39278.906,
+  "wall_seconds": 12.016,
+  "tick_count": 140,
+  "measured_hz": 11.651,
+  "interval_median_s": 0.079,
+  "interval_min_s": 0.046,
+  "interval_max_s": 0.14,
+  "world_settings_start": {
+    "synchronous_mode": true,
+    "fixed_delta_seconds": 0.05,
+    "no_rendering_mode": false
+  },
+  "world_settings_end": {
+    "synchronous_mode": true,
+    "fixed_delta_seconds": 0.05,
+    "no_rendering_mode": false
+  },
+  "world_frame_start": 4588,
+  "world_frame_end": 4728,
+  "backend_before": {
+    "state": "running",
+    "tick": 103,
+    "sim_time": 4.583,
+    "tick_hz": 20.0,
+    "fixed_delta": 0.05,
+    "preview_degraded": true,
+    "run_degraded": true,
+    "sync_mode": true
+  },
+  "backend_after": {
+    "state": "running",
+    "tick": 244,
+    "sim_time": 11.633,
+    "tick_hz": 20.0,
+    "fixed_delta": 0.05,
+    "preview_degraded": true,
+    "run_degraded": true,
+    "sync_mode": true
+  }
+}

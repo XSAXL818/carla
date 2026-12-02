@@ -36,6 +36,15 @@ def create_session(config: dict = Body(...)):
         # or weather block must be a clean 400, not a session stuck in "created"
         # that only fails once preview loads the world.
         session_runner.validate_new_session_config(cfg)
+        # Creating a session destroys the current one, so it must not land in the
+        # middle of another session's map load (D1: that destroy is what left the
+        # first worker inside load_world while its world was being swapped).
+        holder = session_runner.world_load_gate.holder()
+        if holder is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"正在加载地图 {holder['map']}（已 {holder['seconds']:.0f} 秒），"
+                       "请等它加载完再新建会话")
         session = session_runner.manager.create(cfg)
     except session_runner.SessionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -72,6 +81,13 @@ def preview_map(config: dict = Body(...)):
     The load itself runs in the backend's worker thread and this answers
     immediately with ``state=preview_loading`` so the UI stays alive; the panel
     polls ``/sessions/current`` and re-points the camera once the world is up.
+
+    D1: ``load_world`` blocks the one editor for tens of seconds, so the slot is
+    reserved *before* the current session is torn down. A second request for a
+    different map is refused with a readable 409 (the panel prints it) instead of
+    racing the first load and dying on a 30 s timeout; a second request for the
+    map that is already loading gets the in-flight session back, so double
+    clicking the same tile is harmless.
     """
     try:
         cfg = _payload(config)
@@ -80,14 +96,32 @@ def preview_map(config: dict = Body(...)):
         # discovered only after that would cost the operator a running preview;
         # validating first means an invalid request leaves it exactly as it was.
         session_runner.validate_new_session_config(cfg)
-        current = session_runner.manager.current()
-        if current is not None and current.state in (
-                "preview", "preview_loading", "running", "error", "created"):
-            try:
-                current.destroy()
-            except Exception:  # noqa: BLE001  (never block the new map on cleanup)
-                pass
-        session = session_runner.manager.create(cfg)
+        map_id = cfg["map"]
+        lease = session_runner.world_load_gate.reserve(map_id, "preview_map")
+        if lease is None:
+            holder = session_runner.world_load_gate.holder() or {}
+            current = session_runner.manager.current()
+            if holder.get("map") == map_id and current is not None and \
+                    current.state == "preview_loading":
+                # Same map, already on its way: follow that load instead of
+                # starting a rival one.
+                return {**current.status(), "duplicate_request": True}
+            raise HTTPException(
+                status_code=409,
+                detail=session_runner.world_load_gate.busy_message(map_id))
+        try:
+            current = session_runner.manager.current()
+            if current is not None and current.state in (
+                    "preview", "preview_loading", "running", "error", "created"):
+                try:
+                    current.destroy()
+                except Exception:  # noqa: BLE001  (never block the new map on cleanup)
+                    pass
+            session = session_runner.manager.create(cfg)
+            session.adopt_load_lease(lease)
+        except Exception:
+            session_runner.world_load_gate.release(lease)
+            raise
     except session_runner.SessionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return session.preview_async()

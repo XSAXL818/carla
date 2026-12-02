@@ -72,8 +72,13 @@ class SlowProbeTest(unittest.TestCase):
                         f"status_bounded blocked for {elapsed:.2f} s")
         self.assertFalse(status["connected"])
         self.assertTrue(status.get("pending"),
-                        "an unfinished probe must report pending, not an error")
-        self.assertIsNone(status.get("error"))
+                        "an unfinished probe must report pending")
+        # D3 changed what the timeout may say. It used to keep the previous
+        # "connected" and no error, which is what let /health stay green while
+        # every preview timed out. An unfinished probe is now an explicit "could
+        # not confirm" with a readable reason.
+        self.assertTrue(status.get("probe_timeout"))
+        self.assertIn("没有应答", status.get("error") or "")
 
     def test_second_caller_does_not_queue_behind_a_probe(self):
         """The whole point: /health answers while a probe is stuck."""

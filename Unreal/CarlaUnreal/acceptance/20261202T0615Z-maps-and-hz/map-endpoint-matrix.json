@@ -1,0 +1,138 @@
+[
+ {
+  "path": "/maps/Town01/routes",
+  "status": 200,
+  "expected": 200,
+  "bytes": 5880,
+  "detail": "",
+  "ms": 21
+ },
+ {
+  "path": "/maps/Town10HD/routes",
+  "status": 200,
+  "expected": 200,
+  "bytes": 6292,
+  "detail": "",
+  "ms": 32
+ },
+ {
+  "path": "/maps/town01/routes",
+  "status": 200,
+  "expected": 200,
+  "bytes": 5880,
+  "detail": "",
+  "ms": 4
+ },
+ {
+  "path": "/maps/Town03/routes",
+  "status": 404,
+  "expected": 404,
+  "bytes": 69,
+  "detail": "未知地图 'Town03'；可选地图：Town01、Town10HD",
+  "ms": 25
+ },
+ {
+  "path": "/maps/Town11/routes",
+  "status": 404,
+  "expected": 404,
+  "bytes": 47,
+  "detail": "Town11 不在可选地图列表里",
+  "ms": 3
+ },
+ {
+  "path": "/maps/Town02/routes",
+  "status": 404,
+  "expected": 404,
+  "bytes": 69,
+  "detail": "未知地图 'Town02'；可选地图：Town01、Town10HD",
+  "ms": 29
+ },
+ {
+  "path": "/maps/Town05/routes",
+  "status": 404,
+  "expected": 404,
+  "bytes": 69,
+  "detail": "未知地图 'Town05'；可选地图：Town01、Town10HD",
+  "ms": 3
+ },
+ {
+  "path": "/maps/EmptyMap/routes",
+  "status": 404,
+  "expected": 404,
+  "bytes": 49,
+  "detail": "EmptyMap 不在可选地图列表里",
+  "ms": 26
+ },
+ {
+  "path": "/maps/Town13/routes",
+  "status": 404,
+  "expected": 404,
+  "bytes": 47,
+  "detail": "Town13 不在可选地图列表里",
+  "ms": 4
+ },
+ {
+  "path": "/maps/Nope/routes",
+  "status": 404,
+  "expected": 404,
+  "bytes": 67,
+  "detail": "未知地图 'Nope'；可选地图：Town01、Town10HD",
+  "ms": 72
+ },
+ {
+  "path": "/maps/..%2f..%2fetc/routes",
+  "status": 404,
+  "expected": 404,
+  "bytes": 22,
+  "detail": "Not Found",
+  "ms": 3
+ },
+ {
+  "path": "/maps/Town03/preview.svg",
+  "status": 404,
+  "expected": 404,
+  "bytes": 69,
+  "detail": "未知地图 'Town03'；可选地图：Town01、Town10HD",
+  "ms": 6
+ },
+ {
+  "path": "/maps/Town11/thumb.png",
+  "status": 404,
+  "expected": 404,
+  "bytes": 47,
+  "detail": "Town11 不在可选地图列表里",
+  "ms": 27
+ },
+ {
+  "path": "/maps/Town03/thumb.png",
+  "status": 404,
+  "expected": 404,
+  "bytes": 69,
+  "detail": "未知地图 'Town03'；可选地图：Town01、Town10HD",
+  "ms": 2
+ },
+ {
+  "path": "/maps/Town01/thumb.png",
+  "status": 200,
+  "expected": 200,
+  "bytes": 2684,
+  "detail": "",
+  "ms": 30
+ },
+ {
+  "path": "/maps/Town10HD/thumb.png",
+  "status": 200,
+  "expected": 200,
+  "bytes": 7440,
+  "detail": "",
+  "ms": 5
+ },
+ {
+  "path": "/maps",
+  "status": 200,
+  "expected": 200,
+  "bytes": 920,
+  "detail": "",
+  "ms": 26
+ }
+]

@@ -1,0 +1,114 @@
+{
+ "label": "Town01 arterial preview",
+ "wall_span_s": 20.235,
+ "independent_frame_start": 968,
+ "independent_frame_end": 978,
+ "independent_frames_advanced": 10,
+ "independent_hz": 0.494,
+ "backend_before": {
+  "state": "preview",
+  "tick": 10,
+  "tick_hz": 0.497,
+  "target_tick_hz": 0.5,
+  "measured_tick_hz": 0.497,
+  "actual_tick_interval_seconds": 2.01207,
+  "sim_time": 0.333,
+  "map": "Town01"
+ },
+ "backend_after": {
+  "state": "preview",
+  "tick": 20,
+  "tick_hz": 0.497,
+  "target_tick_hz": 0.5,
+  "measured_tick_hz": 0.497,
+  "actual_tick_interval_seconds": 2.01207,
+  "sim_time": 0.667,
+  "map": "Town01"
+ },
+ "backend_hz_midpoint_estimate": 0.497,
+ "backend_tick_delta": 10,
+ "samples": [
+  [
+   1.01,
+   968
+  ],
+  [
+   2.02,
+   969
+  ],
+  [
+   3.03,
+   969
+  ],
+  [
+   4.04,
+   970
+  ],
+  [
+   5.05,
+   970
+  ],
+  [
+   6.06,
+   971
+  ],
+  [
+   7.08,
+   971
+  ],
+  [
+   8.09,
+   972
+  ],
+  [
+   9.1,
+   972
+  ],
+  [
+   10.12,
+   973
+  ],
+  [
+   11.12,
+   973
+  ],
+  [
+   12.13,
+   974
+  ],
+  [
+   13.14,
+   974
+  ],
+  [
+   14.15,
+   975
+  ],
+  [
+   15.16,
+   975
+  ],
+  [
+   16.18,
+   976
+  ],
+  [
+   17.19,
+   976
+  ],
+  [
+   18.21,
+   977
+  ],
+  [
+   19.22,
+   977
+  ],
+  [
+   20.23,
+   978
+  ]
+ ],
+ "started_at": "2026-12-02T13:29:52",
+ "finished_at": "2026-12-02T13:29:52"
+}

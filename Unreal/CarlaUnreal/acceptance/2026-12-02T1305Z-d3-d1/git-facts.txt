@@ -1,0 +1,21 @@
+HEAD: 8b98c0073e9dbd90b39290fed55db6a7c6136322 
+=== diffstat (TestPlatform, ws-insensitive) ===  .../Platform/backend/app/carla_bridge.py           | 116 +++-
+ .../TestPlatform/Platform/backend/app/main.py      |  85 ++-
+ .../TestPlatform/Platform/backend/app/paths.py     |  21 +-
+ .../TestPlatform/Platform/backend/app/preview.py   |  13 +
+ .../Platform/backend/app/session_runner.py         | 751 ++++++++++++++++++++-
+ .../Platform/backend/app/sessions_api.py           |  34 +
+ .../TestPlatform/Platform/backend/app/thumbs.py    | 180 ++++-
+ .../backend/tests/test_backend_start_recovery.py   |   9 +-
+ .../TestPlatform/Private/STestPlatformUI.cpp       |  89 ++-
+ .../TestPlatform/Private/TestPlatformApi.cpp       |  19 +
+ .../TestPlatform/Private/TestPlatformModule.cpp    |  25 +
+ .../Source/TestPlatform/Public/TestPlatformApi.h   |  42 ++
+ 12 files changed, 1305 insertions(+), 79 deletions(-) 
+=== first commits touching TestPlatform === 46db58250 2026-11-27 02:40:12 +0800 docs(testplatform): 把四处失真描述在所有出现位置改准，并补后端依赖清单
+00e368a54 2026-11-27 02:08:07 +0800 feat(testplatform): 纳入车辆素材与界面证据图片
+c9d2b7c42 2026-11-27 02:06:19 +0800 feat(testplatform): 纳入测试平台源码、后端与工具链 
+=== working tree accounting (acceptance time) ===
+modified: 18 tracked files (of which 12 are TestPlatform source/test/doc)
+untracked: 16 paths before this report (+2 added by this acceptance: the report .md and its evidence dir)
+NO product file was modified by the acceptance run itself.

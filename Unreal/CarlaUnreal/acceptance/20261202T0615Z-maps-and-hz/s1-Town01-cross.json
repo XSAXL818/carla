@@ -1,0 +1,912 @@
+{
+ "map": "Town01",
+ "preset": "cross",
+ "started_at": "2026-12-02T13:24:11",
+ "preview_post": {
+  "at": "2026-12-02T13:24:11",
+  "status": 200,
+  "json": {
+   "id": "20261202-132411-73534e",
+   "state": "preview_loading",
+   "error": null,
+   "map": "Town01",
+   "tick": 0,
+   "sim_time": 0.0,
+   "traffic": 0,
+   "traffic_detail": {},
+   "walkers": 0,
+   "route": {
+    "visible": false,
+    "points": 0,
+    "draw_error": null,
+    "width_px_overview": 12.0,
+    "width_px_follow": 26.0,
+    "width_assumed": false,
+    "plan": {
+     "points": 0,
+     "length_m": null,
+     "preset_waypoints": 0,
+     "unresolved_waypoints": null,
+     "hops": null,
+     "walked": null,
+     "traced": null,
+     "failed": null
+    },
+    "spawn": null
+   },
+   "preview_degraded": false,
+   "run_degraded": false,
+   "algorithm": {
+    "id": "carla.behavior",
+    "params": {
+     "behavior": "normal",
+     "target_speed_kmh": 50
+    }
+   },
+   "sync_mode": false,
+   "fixed_delta": null,
+   "tick_hz": 30.0,
+   "target_tick_hz": 30.0,
+   "measured_tick_hz": null,
+   "actual_tick_interval_seconds": null,
+   "sync_lost": false,
+   "sync_lost_detail": null,
+   "sync_reasserts": 0,
+   "ego": null,
+   "cameras": {
+    "preview": null,
+    "follow": null
+   },
+   "events": 0,
+   "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261202-132411-73534e",
+   "stop_reason": null,
+   "max_duration_s": 120.0,
+   "arrival_stop_s": 3.0,
+   "arrived": false
+  }
+ },
+ "preview_trace": [
+  {
+   "at": "2026-12-02T13:24:11",
+   "elapsed_s": 0.0,
+   "state": "preview_loading",
+   "tick": 0,
+   "error": null
+  },
+  {
+   "at": "2026-12-02T13:24:23",
+   "elapsed_s": 12.1,
+   "state": "preview",
+   "tick": 0,
+   "error": null
+  }
+ ],
+ "preview_status": {
+  "id": "20261202-132411-73534e",
+  "state": "preview",
+  "error": null,
+  "map": "Town01",
+  "tick": 0,
+  "sim_time": 0.0,
+  "traffic": 4,
+  "traffic_detail": {
+   "requested": 4,
+   "spawn_points": 255,
+   "blueprints": 18,
+   "skipped_clearance": 0,
+   "skipped_gap": 4,
+   "attempted": 4,
+   "spawned": 4,
+   "failed": 0,
+   "reasons": [],
+   "ego_clearance_m": 25.0,
+   "min_gap_m": 25.0
+  },
+  "walkers": 0,
+  "route": {
+   "visible": true,
+   "points": 517,
+   "draw_error": null,
+   "width_px_overview": 12.0,
+   "width_px_follow": 26.0,
+   "width_assumed": false,
+   "plan": {
+    "points": 517,
+    "length_m": 1028.7,
+    "preset_waypoints": 38,
+    "unresolved_waypoints": 0,
+    "hops": 37,
+    "walked": 19,
+    "traced": 18,
+    "failed": 0
+   },
+   "spawn": {
+    "x": null,
+    "y": null,
+    "z": null,
+    "yaw": null,
+    "plan_yaw": -0.02,
+    "plan_first_waypoint": {
+     "road_id": 117,
+     "lane_id": 1,
+     "s": 22.31
+    },
+    "source": "plan_start",
+    "requested_distance_to_plan_start_m": 0.3,
+    "measured": false
+   }
+  },
+  "preview_degraded": false,
+  "run_degraded": false,
+  "algorithm": {
+   "id": "carla.behavior",
+   "params": {
+    "behavior": "normal",
+    "target_speed_kmh": 50
+   }
+  },
+  "sync_mode": true,
+  "fixed_delta": 0.03333,
+  "tick_hz": 30.0,
+  "target_tick_hz": 30.0,
+  "measured_tick_hz": null,
+  "actual_tick_interval_seconds": null,
+  "sync_lost": false,
+  "sync_lost_detail": null,
+  "sync_reasserts": 0,
+  "ego": {
+   "x": 80.38064575195312,
+   "y": 1.9577022790908813,
+   "z": 0.012128811329603195,
+   "yaw": -0.018502257764339447,
+   "speed_kmh": 1.2994373910364718,
+   "control": {
+    "throttle": 0.0,
+    "brake": 0.0,
+    "steer": 0.0,
+    "hand_brake": false,
+    "gear": 0
+   }
+  },
+  "cameras": {
+   "preview": {
+    "x": 19715.774857997894,
+    "y": 16428.005623817444,
+    "z": 114190.73701902876,
+    "pitch": -89.5,
+    "yaw": 0.0,
+    "roll": 0.0
+   },
+   "follow": {
+    "x": 6838.064637763769,
+    "y": 196.15773828280163,
+    "z": 1801.2128811329603,
+    "pitch": -62.0,
+    "yaw": -0.018502257764339447,
+    "roll": 0.0
+   }
+  },
+  "events": 3,
+  "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261202-132411-73534e",
+  "stop_reason": null,
+  "max_duration_s": 120.0,
+  "arrival_stop_s": 3.0,
+  "arrived": false
+ },
+ "preview_state": "preview",
+ "preview_error": null,
+ "route": {
+  "visible": true,
+  "points": 517,
+  "draw_error": null,
+  "width_px_overview": 12.0,
+  "width_px_follow": 26.0,
+  "width_assumed": false,
+  "plan": {
+   "points": 517,
+   "length_m": 1028.7,
+   "preset_waypoints": 38,
+   "unresolved_waypoints": 0,
+   "hops": 37,
+   "walked": 19,
+   "traced": 18,
+   "failed": 0
+  },
+  "spawn": {
+   "x": null,
+   "y": null,
+   "z": null,
+   "yaw": null,
+   "plan_yaw": -0.02,
+   "plan_first_waypoint": {
+    "road_id": 117,
+    "lane_id": 1,
+    "s": 22.31
+   },
+   "source": "plan_start",
+   "requested_distance_to_plan_start_m": 0.3,
+   "measured": false
+  }
+ },
+ "preview_degraded": false,
+ "preview_tick_hz_backend_before": {
+  "tick": 0,
+  "tick_hz": 30.0,
+  "target_tick_hz": 30.0,
+  "measured_tick_hz": null
+ },
+ "preview_measure": {
+  "label": "Town01 cross preview",
+  "map": "Carla/Maps/Town01_Opt",
+  "wall_span_s": 8.059,
+  "frame_start": 444,
+  "frame_end": 449,
+  "frames_advanced": 5,
+  "measured_hz": 0.62,
+  "server_sync_mode": true,
+  "fixed_delta_seconds": 0.03333333333333333,
+  "samples": [
+   [
+    0.262,
+    444
+   ],
+   [
+    0.525,
+    444
+   ],
+   [
+    0.791,
+    444
+   ],
+   [
+    1.041,
+    445
+   ],
+   [
+    1.304,
+    445
+   ],
+   [
+    1.568,
+    445
+   ],
+   [
+    1.82,
+    445
+   ],
+   [
+    2.082,
+    446
+   ],
+   [
+    2.333,
+    446
+   ],
+   [
+    2.589,
+    446
+   ],
+   [
+    2.85,
+    446
+   ],
+   [
+    3.115,
+    446
+   ],
+   [
+    3.366,
+    446
+   ],
+   [
+    3.616,
+    446
+   ],
+   [
+    3.882,
+    446
+   ],
+   [
+    4.144,
+    447
+   ],
+   [
+    4.406,
+    447
+   ],
+   [
+    4.669,
+    447
+   ],
+   [
+    4.92,
+    447
+   ],
+   [
+    5.18,
+    447
+   ],
+   [
+    5.445,
+    447
+   ],
+   [
+    5.71,
+    447
+   ],
+   [
+    5.975,
+    447
+   ],
+   [
+    6.237,
+    448
+   ],
+   [
+    6.502,
+    448
+   ],
+   [
+    6.753,
+    448
+   ],
+   [
+    7.016,
+    448
+   ],
+   [
+    7.281,
+    448
+   ],
+   [
+    7.545,
+    448
+   ],
+   [
+    7.809,
+    448
+   ],
+   [
+    8.059,
+    449
+   ]
+  ],
+  "started_at": "2026-12-02T13:24:33",
+  "stdout": [
+   "{",
+   " \"label\": \"Town01 cross preview\",",
+   " \"map\": \"Carla/Maps/Town01_Opt\",",
+   " \"wall_span_s\": 8.059,",
+   " \"frame_start\": 444,",
+   " \"frame_end\": 449,",
+   " \"frames_advanced\": 5,",
+   " \"measured_hz\": 0.62,",
+   " \"server_sync_mode\": true,",
+   " \"fixed_delta_seconds\": 0.03333333333333333,",
+   " \"started_at\": \"2026-12-02T13:24:33\"",
+   "}"
+  ]
+ },
+ "preview_tick_hz_backend_after": {
+  "tick": 8,
+  "tick_hz": 0.506,
+  "target_tick_hz": 0.5,
+  "measured_tick_hz": 0.506
+ },
+ "start_post": {
+  "at": "2026-12-02T13:24:33",
+  "status": 200,
+  "json": {
+   "id": "20261202-132411-73534e",
+   "state": "running",
+   "error": null,
+   "map": "Town01",
+   "tick": 10,
+   "sim_time": 0.367,
+   "traffic": 4,
+   "traffic_detail": {
+    "requested": 4,
+    "spawn_points": 255,
+    "blueprints": 18,
+    "skipped_clearance": 0,
+    "skipped_gap": 4,
+    "attempted": 4,
+    "spawned": 4,
+    "failed": 0,
+    "reasons": [],
+    "ego_clearance_m": 25.0,
+    "min_gap_m": 25.0
+   },
+   "walkers": 0,
+   "route": {
+    "visible": true,
+    "points": 517,
+    "draw_error": null,
+    "width_px_overview": 12.0,
+    "width_px_follow": 26.0,
+    "width_assumed": false,
+    "plan": {
+     "points": 517,
+     "length_m": 1028.7,
+     "preset_waypoints": 38,
+     "unresolved_waypoints": 0,
+     "hops": 37,
+     "walked": 19,
+     "traced": 18,
+     "failed": 0
+    },
+    "spawn": {
+     "x": 80.38,
+     "y": 1.96,
+     "z": 0.01,
+     "yaw": -0.02,
+     "plan_yaw": -0.02,
+     "plan_first_waypoint": {
+      "road_id": 117,
+      "lane_id": 1,
+      "s": 22.31
+     },
+     "source": "plan_start",
+     "requested_distance_to_plan_start_m": 0.3,
+     "measured": true,
+     "distance_to_plan_start_m": 0.01,
+     "yaw_delta_deg": 0.0
+    }
+   },
+   "preview_degraded": true,
+   "run_degraded": false,
+   "algorithm": {
+    "id": "carla.behavior",
+    "params": {
+     "behavior": "normal",
+     "target_speed_kmh": 50
+    }
+   },
+   "sync_mode": true,
+   "fixed_delta": 0.05,
+   "tick_hz": 20.0,
+   "target_tick_hz": 20.0,
+   "measured_tick_hz": null,
+   "actual_tick_interval_seconds": null,
+   "sync_lost": false,
+   "sync_lost_detail": null,
+   "sync_reasserts": 0,
+   "ego": {
+    "x": 80.38066101074219,
+    "y": 1.9572908878326416,
+    "z": 0.003494595643132925,
+    "yaw": -0.018669364973902702,
+    "speed_kmh": 0.21793092037415468,
+    "control": {
+     "throttle": 0.0,
+     "brake": 0.0,
+     "steer": 0.0,
+     "hand_brake": false,
+     "gear": 0
+    }
+   },
+   "cameras": {
+    "preview": {
+     "x": 19715.774857997894,
+     "y": 16428.005623817444,
+     "z": 114190.73701902876,
+     "pitch": -89.5,
+     "yaw": 0.0,
+     "roll": 0.0
+    },
+    "follow": {
+     "x": 6838.06616477798,
+     "y": 196.12009904200636,
+     "z": 1800.3494595643133,
+     "pitch": -62.0,
+     "yaw": -0.018669364973902702,
+     "roll": 0.0
+    }
+   },
+   "events": 9,
+   "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261202-132411-73534e",
+   "stop_reason": null,
+   "max_duration_s": 120.0,
+   "arrival_stop_s": 3.0,
+   "arrived": false
+  }
+ },
+ "run_trace": [
+  {
+   "at": "2026-12-02T13:24:40",
+   "elapsed_s": 0.0,
+   "state": "running",
+   "tick": 11,
+   "error": null
+  }
+ ],
+ "run_state": "running",
+ "run_error": null,
+ "run_status_t8": {
+  "id": "20261202-132411-73534e",
+  "state": "running",
+  "error": null,
+  "map": "Town01",
+  "tick": 20,
+  "sim_time": 0.867,
+  "traffic": 4,
+  "traffic_detail": {
+   "requested": 4,
+   "spawn_points": 255,
+   "blueprints": 18,
+   "skipped_clearance": 0,
+   "skipped_gap": 4,
+   "attempted": 4,
+   "spawned": 4,
+   "failed": 0,
+   "reasons": [],
+   "ego_clearance_m": 25.0,
+   "min_gap_m": 25.0
+  },
+  "walkers": 0,
+  "route": {
+   "visible": true,
+   "points": 517,
+   "draw_error": null,
+   "width_px_overview": 12.0,
+   "width_px_follow": 26.0,
+   "width_assumed": false,
+   "plan": {
+    "points": 517,
+    "length_m": 1028.7,
+    "preset_waypoints": 38,
+    "unresolved_waypoints": 0,
+    "hops": 37,
+    "walked": 19,
+    "traced": 18,
+    "failed": 0
+   },
+   "spawn": {
+    "x": 80.38,
+    "y": 1.96,
+    "z": 0.01,
+    "yaw": -0.02,
+    "plan_yaw": -0.02,
+    "plan_first_waypoint": {
+     "road_id": 117,
+     "lane_id": 1,
+     "s": 22.31
+    },
+    "source": "plan_start",
+    "requested_distance_to_plan_start_m": 0.3,
+    "measured": true,
+    "distance_to_plan_start_m": 0.01,
+    "yaw_delta_deg": 0.0
+   }
+  },
+  "preview_degraded": true,
+  "run_degraded": true,
+  "algorithm": {
+   "id": "carla.behavior",
+   "params": {
+    "behavior": "normal",
+    "target_speed_kmh": 50
+   }
+  },
+  "sync_mode": true,
+  "fixed_delta": 0.05,
+  "tick_hz": 1.257,
+  "target_tick_hz": 20.0,
+  "measured_tick_hz": 1.257,
+  "actual_tick_interval_seconds": 0.79554,
+  "sync_lost": false,
+  "sync_lost_detail": null,
+  "sync_reasserts": 0,
+  "ego": {
+   "x": 80.76801300048828,
+   "y": 1.9569852352142334,
+   "z": 0.0007458958425559103,
+   "yaw": -0.01762573979794979,
+   "speed_kmh": 6.250929657784018,
+   "control": {
+    "throttle": 0.75,
+    "brake": 0.0,
+    "steer": -0.0,
+    "hand_brake": false,
+    "gear": 1
+   }
+  },
+  "cameras": {
+   "preview": {
+    "x": 19715.774857997894,
+    "y": 16428.005623817444,
+    "z": 114190.73701902876,
+    "pitch": -89.5,
+    "yaw": 0.0,
+    "roll": 0.0
+   },
+   "follow": {
+    "x": 6876.801356829521,
+    "y": 196.06767614668973,
+    "z": 1800.0745895842556,
+    "pitch": -62.0,
+    "yaw": -0.01762573979794979,
+    "roll": 0.0
+   }
+  },
+  "events": 10,
+  "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261202-132411-73534e",
+  "stop_reason": null,
+  "max_duration_s": 120.0,
+  "arrival_stop_s": 3.0,
+  "arrived": false
+ },
+ "run_tick_delta_8s": 9,
+ "run_simtime_delta_8s": 0.45,
+ "run_ego": {
+  "x": 80.76801300048828,
+  "y": 1.9569852352142334,
+  "z": 0.0007458958425559103,
+  "yaw": -0.01762573979794979,
+  "speed_kmh": 6.250929657784018,
+  "control": {
+   "throttle": 0.75,
+   "brake": 0.0,
+   "steer": -0.0,
+   "hand_brake": false,
+   "gear": 1
+  }
+ },
+ "run_tick_hz": {
+  "tick_hz": 1.257,
+  "target": 20.0,
+  "measured": 1.257
+ },
+ "run_measure": {
+  "label": "Town01 cross running",
+  "map": "Carla/Maps/Town01_Opt",
+  "wall_span_s": 8.072,
+  "frame_start": 469,
+  "frame_end": 479,
+  "frames_advanced": 10,
+  "measured_hz": 1.239,
+  "server_sync_mode": true,
+  "fixed_delta_seconds": 0.05,
+  "samples": [
+   [
+    0.262,
+    469
+   ],
+   [
+    0.526,
+    469
+   ],
+   [
+    0.778,
+    470
+   ],
+   [
+    1.041,
+    470
+   ],
+   [
+    1.305,
+    470
+   ],
+   [
+    1.568,
+    471
+   ],
+   [
+    1.832,
+    471
+   ],
+   [
+    2.083,
+    471
+   ],
+   [
+    2.333,
+    471
+   ],
+   [
+    2.598,
+    472
+   ],
+   [
+    2.861,
+    472
+   ],
+   [
+    3.126,
+    473
+   ],
+   [
+    3.388,
+    473
+   ],
+   [
+    3.652,
+    473
+   ],
+   [
+    3.917,
+    474
+   ],
+   [
+    4.182,
+    474
+   ],
+   [
+    4.447,
+    474
+   ],
+   [
+    4.712,
+    475
+   ],
+   [
+    4.962,
+    475
+   ],
+   [
+    5.213,
+    475
+   ],
+   [
+    5.476,
+    476
+   ],
+   [
+    5.739,
+    476
+   ],
+   [
+    5.99,
+    476
+   ],
+   [
+    6.254,
+    477
+   ],
+   [
+    6.517,
+    477
+   ],
+   [
+    6.78,
+    477
+   ],
+   [
+    7.042,
+    478
+   ],
+   [
+    7.307,
+    478
+   ],
+   [
+    7.558,
+    478
+   ],
+   [
+    7.822,
+    479
+   ],
+   [
+    8.072,
+    479
+   ]
+  ],
+  "started_at": "2026-12-02T13:24:57",
+  "stdout": [
+   "{",
+   " \"label\": \"Town01 cross running\",",
+   " \"map\": \"Carla/Maps/Town01_Opt\",",
+   " \"wall_span_s\": 8.072,",
+   " \"frame_start\": 469,",
+   " \"frame_end\": 479,",
+   " \"frames_advanced\": 10,",
+   " \"measured_hz\": 1.239,",
+   " \"server_sync_mode\": true,",
+   " \"fixed_delta_seconds\": 0.05,",
+   " \"started_at\": \"2026-12-02T13:24:57\"",
+   "}"
+  ]
+ },
+ "stop_post": {
+  "at": "2026-12-02T13:24:57",
+  "status": 200,
+  "json": {
+   "id": "20261202-132411-73534e",
+   "state": "stopped",
+   "error": null,
+   "map": "Town01",
+   "tick": 32,
+   "sim_time": 1.467,
+   "traffic": 0,
+   "traffic_detail": {
+    "requested": 4,
+    "spawn_points": 255,
+    "blueprints": 18,
+    "skipped_clearance": 0,
+    "skipped_gap": 4,
+    "attempted": 4,
+    "spawned": 4,
+    "failed": 0,
+    "reasons": [],
+    "ego_clearance_m": 25.0,
+    "min_gap_m": 25.0
+   },
+   "walkers": 0,
+   "route": {
+    "visible": false,
+    "points": 0,
+    "draw_error": null,
+    "width_px_overview": 12.0,
+    "width_px_follow": 26.0,
+    "width_assumed": false,
+    "plan": {
+     "points": 0,
+     "length_m": 1028.7,
+     "preset_waypoints": 38,
+     "unresolved_waypoints": 0,
+     "hops": 37,
+     "walked": 19,
+     "traced": 18,
+     "failed": 0
+    },
+    "spawn": {
+     "x": 80.38,
+     "y": 1.96,
+     "z": 0.01,
+     "yaw": -0.02,
+     "plan_yaw": -0.02,
+     "plan_first_waypoint": {
+      "road_id": 117,
+      "lane_id": 1,
+      "s": 22.31
+     },
+     "source": "plan_start",
+     "requested_distance_to_plan_start_m": 0.3,
+     "measured": true,
+     "distance_to_plan_start_m": 0.01,
+     "yaw_delta_deg": 0.0
+    }
+   },
+   "preview_degraded": true,
+   "run_degraded": true,
+   "algorithm": {
+    "id": "carla.behavior",
+    "params": {
+     "behavior": "normal",
+     "target_speed_kmh": 50
+    }
+   },
+   "sync_mode": false,
+   "fixed_delta": null,
+   "tick_hz": 1.35,
+   "target_tick_hz": 20.0,
+   "measured_tick_hz": 1.35,
+   "actual_tick_interval_seconds": 0.74074,
+   "sync_lost": false,
+   "sync_lost_detail": null,
+   "sync_reasserts": 0,
+   "ego": null,
+   "cameras": {
+    "preview": {
+     "x": 19715.774857997894,
+     "y": 16428.005623817444,
+     "z": 114190.73701902876,
+     "pitch": -89.5,
+     "yaw": 0.0,
+     "roll": 0.0
+    },
+    "follow": null
+   },
+   "events": 10,
+   "output_dir": "C:\\GameProject\\CarlaUE5\\carla\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\runs\\20261202-132411-73534e",
+   "stop_reason": "manual",
+   "max_duration_s": 120.0,
+   "arrival_stop_s": 3.0,
+   "arrived": false
+  }
+ },
+ "after_stop_state": "stopped",
+ "finished_at": "2026-12-02T13:25:06"
+}
