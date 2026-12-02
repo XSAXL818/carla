@@ -360,3 +360,71 @@ CarlaUE5/
 3. 只在文档/校验层说明引擎报值被夹，不改行为。
 
 **建议**：暂不修。用户只要求 Town10 功能完备，而设置本身正确；如果以后有人真要 1 Hz 慢放，选 1。
+
+---
+
+## B12 🟡 探测每 5 秒重建 CARLA client + 会话轮询无频率上限
+
+**状态**：已定位，**待用户下令开工**（2026-12-02 讨论定案，用户同意方案）。
+
+### B12a 探测 client 不复用
+
+**现象**：后端日志每约 5 秒一行 `WARNING: Version mismatch detected`，偶尔一行
+`ERROR: failed to update the lights for the new snapshot: time-out of 1500ms`。
+
+**根因**：`Platform/backend/app/carla_bridge.py` 的 `_probe()` 在 `:137` **无条件**新建
+`carla.Client(...)`：
+
+```python
+client = carla.Client(paths.CARLA_HOST, paths.CARLA_PORT)   # :137 每次都新建
+client.set_timeout(WORLD_PROBE_TIMEOUT_S)                   # 1.5 秒
+client.get_world()
+_client = client                                            # :178 存进全局
+```
+
+但 `_probe()` 开头**不检查 `_client` 是否已存在**，下次进来又新建一个，`:178` 覆盖旧的。
+全文件 `global _client` 声明在 `:107`，赋值三处（`:171` 失败置 None、`:178` 成功存下、
+`:181` 异常置 None），**读取零处**——`_client` 是只写不读的死变量。
+
+代价：每 5 秒付一次「分配 C++ 对象 + 起内部 IO 线程 + 建 TCP + 打那条警告 + 拉一次世界快照」。
+节奏由三处常量卡在同一个节拍上：`WATCH_PROBE_INTERVAL_S = 5.0`（`:46`）、`_TTL = 5.0`（`:34`）、
+面板 `HealthInterval = (bReady && bReachable) ? 5.0 : 2.0`（`STestPlatformUI.cpp:4040`）。
+
+**那条 WARNING 本身是误报**：`Client API version = 1.0` vs
+`Simulator API version = 1.0-a3d22b5f7-dirty`，后者是引擎把 git 短哈希 + `-dirty` 拼进版本串，
+主版本相同。我们自己的 `version_check` 比主版本故不误报；这是 CARLA 客户端库按完整字符串比较打的。
+
+**建议修法**（用户已同意，**不要加"主动轮换"**——检测即修复，预防性轮换没有独立性）：
+
+```python
+def _probe() -> dict:
+    global _client
+    if _client is not None:
+        try:
+            _client.get_world()      # 复用，只问一句
+            return ok()
+        except Exception:
+            _client = None           # 挂了才重建
+    ...现有新建逻辑...
+```
+
+保留 `port_open()` 前置（`:120-134`，别对关着的端口调 libcarla——pybind11 不释放 GIL）。
+
+**GIL 风险不增加**：复用与新建都调 `client.get_world()`，最坏都是被 `WORLD_PROBE_TIMEOUT_S = 1.5`
+打断；`status_bounded()`（`:295-323`）已经把它丢进 daemon 线程并给 1.5 秒预算。
+
+### B12b `/sessions/current` 无最小间隔
+
+**现象**：后端访问日志里 `GET /sessions/current` 每秒 3–5 次，连成几十行。
+
+**根因**：`Private/TestPlatformModule.cpp:2255` 的 `RequestSessionState()` 每 tick 调用，
+`bPollInFlight` 只防并发、**不控频率**；后端本地答一次十几毫秒，于是轮询跟着后端速度跑。
+
+**建议修法**：加最小间隔 0.5 s（同一个文件，`TickModule` 里记 `LastSessionPollAt`）。
+
+### 不做什么
+
+- 不加时间轮换 / 复用上限。`get_world()` 能答就是好的、不答就当场换掉，没有中间态。
+- 不动 `CARLA` 版本比较逻辑（引擎侧字符串，改了会与上游冲突）。
+
+**影响面**：功能全部正常，只是白耗 CPU/网络/日志。B12a 改后 `Version mismatch` 应归零。

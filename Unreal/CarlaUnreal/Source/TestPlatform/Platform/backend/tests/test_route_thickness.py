@@ -158,8 +158,17 @@ class RouteThicknessTest(unittest.TestCase):
     def test_fixed_world_width_constant_removed(self):
         self.assertFalse(hasattr(session_runner, "ROUTE_WIDTH_M"))
 
-    def test_lift_and_color_unchanged(self):
-        self.assertEqual(session_runner.ROUTE_LIFT_M, 1.5)
+    def test_route_stays_on_the_road_surface(self):
+        """路线必须贴地，不能悬空。
+
+        抬升 1.5 m 时线正好在车身中部高度，实测会从车身中间穿过去；抬到
+        0.05/0.10 会被车身正常遮挡（0.10 已由独立验收用同帧三色对照线证
+        实）。另一头是路面：航点 z 与真实路面有起伏，抬升过小会让线的下缘
+        被路面吃掉，实现方实测 0.02 时俯瞰视角断成几段（本轮未独立复验）。
+        所以守住一个"贴地但不被路面吞掉"的窄区间，而不是钉死某个具体值。
+        """
+        self.assertGreaterEqual(session_runner.ROUTE_LIFT_M, 0.03)
+        self.assertLessEqual(session_runner.ROUTE_LIFT_M, 0.15)
         self.assertEqual(session_runner.ROUTE_COLOR_RGB, (0, 235, 255))
 
 

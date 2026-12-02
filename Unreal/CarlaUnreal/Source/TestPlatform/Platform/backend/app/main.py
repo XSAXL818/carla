@@ -21,7 +21,9 @@ progress is polled via GET /sessions/current.
 """
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException, Query, Response
+import math
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -135,11 +137,137 @@ def health(force: bool = Query(False, description="re-probe CARLA instead of usi
     }
 
 
+# ---- route width (runtime-tunable overlay width) --------------------------
+# The route overlay's width used to be a pair of module constants that only a
+# restart could change. These two endpoints make it a live setting: the tuner
+# tool (tools/route_width_tuner.py) drags a slider, this writes the process-wide
+# config in session_runner, and the session's tick loop repaints on its next tick
+# through Session.request_route_redraw(). Both answers come from one builder, so
+# GET and POST cannot disagree about the shape of the document.
+_ROUTE_WIDTH_LIMITS = {
+    "follow_px": (1.0, 200.0),
+    "overview_px": (1.0, 200.0),
+    "lane_ratio": (0.01, 3.0),
+}
+
+
+def _route_width_number(body: dict, key: str, low: float, high: float) -> float:
+    """One numeric field, validated, with a Chinese 400 on any violation.
+
+    ``bool`` is an ``int`` in Python and JSON ``true`` must not become 1.0, so it
+    is rejected explicitly; NaN/Inf are rejected because they would pass every
+    comparison and reach the drawing loop as a nonsense width.
+    """
+    value = body[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{key} 必须是数字（收到 {value!r}）")
+    number = float(value)
+    if not math.isfinite(number):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{key} 必须是有限数字（收到 {number}）")
+    if number < low or number > high:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{key} 必须在 {low:g}–{high:g} 之间（收到 {number:g}）")
+    return number
+
+
+def _route_width_patch(body: object) -> dict:
+    """Pick the fields present in the request; unknown keys are ignored."""
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+    patch: dict = {}
+    if "mode" in body:
+        mode = body["mode"]
+        if mode not in session_runner._ROUTE_WIDTH_MODES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"mode 只能是 pixels 或 lane_ratio（收到 {mode}）")
+        patch["mode"] = mode
+    for key, (low, high) in _ROUTE_WIDTH_LIMITS.items():
+        if key in body:
+            patch[key] = _route_width_number(body, key, low, high)
+    return patch
+
+
+def _route_width_payload() -> dict:
+    """The one GET/POST document: the setting plus what it looks like on screen.
+
+    Every metre value is computed by ``session_runner._route_thickness_for`` --
+    the same function the drawing loop calls -- so the numbers the tuner shows
+    are the numbers being drawn, in both modes. ``_px_on_screen`` converts back
+    through the focal length, which is what makes a lane_ratio setting readable
+    as "this is how many pixels wide it will look".
+    """
+    cfg = session_runner._route_width_snapshot()
+    session = session_runner.manager.current()
+    lane = getattr(session, "_route_lane_width_avg", None) if session is not None else None
+    lane_width_m = (float(lane) if lane
+                    else session_runner.ROUTE_FALLBACK_LANE_WIDTH_M)
+
+    follow_m = session_runner._route_thickness_for(
+        session_runner.ROUTE_FOLLOW_DISTANCE_M, follow=True,
+        lane_width_m=lane_width_m, config=cfg)
+    overview_m = session_runner._route_thickness_for(
+        session_runner.ROUTE_DEFAULT_OVERVIEW_HEIGHT_M, follow=False,
+        lane_width_m=lane_width_m, config=cfg)
+    follow_px = (follow_m * session_runner.ROUTE_FOCAL_PX
+                 / session_runner.ROUTE_FOLLOW_DISTANCE_M)
+    overview_px = (overview_m * session_runner.ROUTE_FOCAL_PX
+                   / session_runner.ROUTE_DEFAULT_OVERVIEW_HEIGHT_M)
+    return {
+        "mode": cfg["mode"],
+        "follow_px": round(float(cfg["follow_px"]), 2),
+        "overview_px": round(float(cfg["overview_px"]), 2),
+        "lane_ratio": round(float(cfg["lane_ratio"]), 4),
+        "lane_width_m": round(lane_width_m, 2),
+        "derived": {
+            "follow_m": round(follow_m, 2),
+            "follow_px_on_screen": round(follow_px, 1),
+            "follow_lane_pct": round(follow_m / lane_width_m * 100.0, 1),
+            "overview_m": round(overview_m, 2),
+            "overview_px_on_screen": round(overview_px, 1),
+            "overview_lane_pct": round(overview_m / lane_width_m * 100.0, 1),
+        },
+        "active_session": session.id if session is not None else None,
+    }
+
+
+@app.get("/route/width")
+def get_route_width():
+    """Current width setting + its on-screen equivalents (no session needed)."""
+    return _route_width_payload()
+
+
+@app.post("/route/width")
+async def post_route_width(request: Request):
+    """Change any subset of the width setting, then repaint the live route.
+
+    Deliberately 200 without an active session: the setting is process-wide and
+    a map loaded later must use it, so "nothing to redraw yet" is not an error.
+    """
+    try:
+        body = await request.json()
+    except Exception as exc:  # noqa: BLE001  (a malformed body is a 400, not a 500)
+        raise HTTPException(status_code=400,
+                            detail=f"请求体不是合法 JSON：{exc}") from exc
+    patch = _route_width_patch(body)
+    session_runner._route_width_update(patch)
+    session = session_runner.manager.current()
+    if session is not None and patch:
+        # Flush + repaint on the next tick instead of waiting for the 1 s
+        # refresh: the old lines carry the old world width.
+        session.request_route_redraw()
+    return _route_width_payload()
+
+
 @app.get("/maps")
 def get_maps():
     items = catalog.maps()
     return {"count": len(items), "maps": items}
-
 
 def _require_allowed_map(value: str) -> str:
     """Reject any map the picker does not offer, and return the canonical id.

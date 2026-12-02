@@ -128,7 +128,7 @@ ROUTE_DEFAULT_FOLLOW_HEIGHT_M = 20.0
 _FOLLOW_STATES = ("running", "stopping")
 # FDebugShapeDrawer draws with SDPG_World, so a line laid on the road surface is
 # depth-tested away by the road mesh and by the ego. Lifting it clears both.
-ROUTE_LIFT_M = 1.5
+ROUTE_LIFT_M = 0.10
 # Cyan, picked against the scene rather than for taste: the asphalt is grey, the
 # road paint is white and yellow (which the old orange (255, 180, 84) sat right
 # next to), and the panel's accent is teal (0.133, 0.827, 0.651). Cyan keeps the
@@ -145,6 +145,89 @@ ROUTE_COLOR_RGB = (0, 235, 255)
 # because `int(_target_hz * ROUTE_DRAW_EVERY_S)` floors to 0 and is clamped to 1).
 ROUTE_DRAW_LIFE_S = 3.0
 ROUTE_DRAW_EVERY_S = 1.0
+
+# ---- runtime-tunable route width -------------------------------------------
+# The three constants above stay the *defaults* and the calibration of record;
+# an operator can override the width while the simulator is running (the panel
+# tool `tools/route_width_tuner.py` and GET/POST /route/width). The override
+# lives in one process-wide dict, never in the constants: the tests pin
+# ROUTE_LINE_PIXELS == 26.0 / ROUTE_OVERVIEW_LINE_PIXELS == 12.0 /
+# ROUTE_FOCAL_PX == 1604.6, and a resolved width must not be baked into them.
+#
+# mode "pixels"     -- the calibrated behaviour: thickness = px * distance /
+#                      ROUTE_FOCAL_PX, i.e. a constant *screen* width in each
+#                      view (see the comment block above).
+# mode "lane_ratio" -- thickness = lane_width * lane_ratio, independent of the
+#                      camera distance: a fraction of the driving lane, so the
+#                      line keeps the same physical width wherever it is viewed
+#                      from (the opposite trade-off, for comparing against lane
+#                      markings rather than against pixels).
+_ROUTE_WIDTH = {
+    "mode": "pixels",
+    "follow_px": 26.0,
+    "overview_px": 12.0,
+    "lane_ratio": 0.10,        # only used when mode == "lane_ratio"
+}
+_ROUTE_WIDTH_LOCK = threading.Lock()
+_ROUTE_WIDTH_MODES = ("pixels", "lane_ratio")
+# Distance from the chase camera to the ego's route (12 m back, 18 m up); the
+# /route/width `derived` block uses it to say what the current setting looks
+# like from the follow view. New constant, no existing value changes.
+ROUTE_FOLLOW_DISTANCE_M = 21.6
+# CARLA's default lane width, used when no waypoint lane width is available
+# (session not loaded yet, or a plan whose waypoints do not expose it).
+ROUTE_FALLBACK_LANE_WIDTH_M = 3.5
+
+
+def _route_width_snapshot() -> dict:
+    """The live width config as a copy.
+
+    A copy, not the dict itself: the tick thread reads it every 20 Hz while an
+    HTTP thread writes it, and a half-applied read (new mode, old pixel target)
+    would draw one frame with a configuration that never existed.
+    """
+    with _ROUTE_WIDTH_LOCK:
+        return dict(_ROUTE_WIDTH)
+
+
+def _route_width_update(patch: dict) -> dict:
+    """Apply the fields present in ``patch`` and return the new snapshot.
+
+    Validation is the caller's job (the API reports a Chinese 400 per field);
+    this only keeps the read-modify-write under one lock so two concurrent
+    POSTs cannot lose each other's field.
+    """
+    with _ROUTE_WIDTH_LOCK:
+        for key in ("mode", "follow_px", "overview_px", "lane_ratio"):
+            if key in patch:
+                _ROUTE_WIDTH[key] = patch[key]
+        return dict(_ROUTE_WIDTH)
+
+
+def _route_thickness_for(distance_m: float, *, follow: bool,
+                         lane_width_m: float | None = None,
+                         config: dict | None = None) -> float:
+    """World-space thickness for one segment, from an explicit config.
+
+    Pure (no CARLA, no Session), so the API's `derived` block and the drawing
+    loop compute the width with the *same* formula instead of two copies that
+    can drift apart. ``lane_width_m`` is the lane width the segment sits on;
+    only ``mode == "lane_ratio"`` reads it, and it falls back to CARLA's default
+    lane width when the caller has none.
+    """
+    cfg = _route_width_snapshot() if config is None else dict(config)
+    if cfg.get("mode") == "lane_ratio":
+        lane = lane_width_m
+        if lane is None:
+            lane = ROUTE_FALLBACK_LANE_WIDTH_M
+        thickness = float(lane) * float(cfg.get("lane_ratio", 0.10))
+    else:
+        pixels = float(cfg.get("follow_px", ROUTE_LINE_PIXELS) if follow
+                       else cfg.get("overview_px", ROUTE_OVERVIEW_LINE_PIXELS))
+        thickness = pixels * float(distance_m) / ROUTE_FOCAL_PX
+    return min(ROUTE_MAX_THICKNESS_M, max(ROUTE_MIN_THICKNESS_M, thickness))
+
+
 # "Home" radius for the stall detector: the agent stops a few metres short of
 # the destination waypoint, so a stop inside this radius is an arrival.
 ARRIVAL_RADIUS_M = 12.0
@@ -1149,6 +1232,18 @@ class Session:
         # preset switch, or the route hidden); the tick loop does the actual
         # flush, because it owns the simulator connection.
         self._route_clear_pending = False
+        # Set by Session.request_route_redraw() (an HTTP thread) when the width
+        # config changed; the tick loop consumes it and reuses the clear+repaint
+        # path below. It has to be session state: `bForceRouteDraw` is local to
+        # one tick iteration, so an HTTP caller cannot reach it. A plain bool
+        # assignment is atomic under the GIL, and the worst case of a lost race
+        # is one refresh interval of the old width.
+        self._route_redraw_pending = False
+        # Per-segment lane widths, in the same order as `_route_points` (see
+        # _cache_route_points), plus their mean; the "lane_ratio" width mode is
+        # a fraction of these rather than of the camera distance.
+        self._route_lane_widths: list = []
+        self._route_lane_width_avg: float | None = None
         self._traffic_report: dict = {}
         self.show_route = bool(config.get("run", {}).get("show_route", True))
         self._route_points: list = []
@@ -2494,6 +2589,24 @@ class Session:
             )
             for waypoint, _opt in self._plan
         ]
+        # Per-segment lane width, same index order as `_route_points` (segment i
+        # runs from point i to point i+1, so `_route_lane_widths[i]` describes
+        # the lane that segment sits on). Kept beside the points rather than on
+        # them: the drawing loop only needs Locations, and the width config may
+        # be "lane_ratio", where the lane width is what the thickness is made of.
+        # Non-positive or missing values become None, which the width function
+        # reads as "use the session average, else CARLA's default".
+        lanes = []
+        for waypoint, _opt in self._plan:
+            width = getattr(waypoint, "lane_width", None)
+            try:
+                width = float(width)
+            except (TypeError, ValueError):
+                width = None
+            lanes.append(width if width is not None and width > 0.0 else None)
+        self._route_lane_widths = lanes
+        valid = [w for w in lanes if w is not None]
+        self._route_lane_width_avg = (sum(valid) / len(valid)) if valid else None
         self._route_color = carla.Color(*ROUTE_COLOR_RGB)
 
     def _route_camera_position(self):
@@ -2541,8 +2654,20 @@ class Session:
         """
         return getattr(self, "state", None) in _FOLLOW_STATES
 
+    def request_route_redraw(self) -> None:
+        """Ask the tick loop to flush and repaint the route on its next tick.
+
+        Called from an HTTP thread after the width config changed, so a new
+        width shows up on the *next* tick instead of waiting for
+        ``ROUTE_DRAW_EVERY_S`` (up to a second, and the old lines would linger
+        next to the new ones until their lifetime ran out). The loop owns the
+        simulator connection; this only raises the flag and returns.
+        """
+        self._route_redraw_pending = True
+
     def _route_thickness(self, camera=None, begin=None, end=None,
-                         *, follow: bool | None = None) -> float:
+                         *, follow: bool | None = None,
+                         lane_width: float | None = None) -> float:
         """World-space thickness that projects to a constant width on screen.
 
         The apparent width is ``ROUTE_FOCAL_PX * thickness / distance``, so a
@@ -2557,6 +2682,12 @@ class Session:
         -- still a screen-scaled width, never the old 8.5 m constant. ``follow``
         defaults to the live view state; tests may pass it to pin the branch
         without a full Session.
+
+        The formula itself lives in the module-level ``_route_thickness_for`` so
+        the HTTP API's `derived` block and this loop cannot drift apart. The
+        live config is read per call (a copy under the lock), which is what lets
+        /route/width change the width of an already-drawn route; under the
+        default config this is exactly the old expression.
         """
         if follow is None:
             follow = self._route_view_is_follow()
@@ -2568,9 +2699,14 @@ class Session:
         else:
             distance = (ROUTE_DEFAULT_FOLLOW_HEIGHT_M if follow
                         else ROUTE_DEFAULT_OVERVIEW_HEIGHT_M)
-        pixels = ROUTE_LINE_PIXELS if follow else ROUTE_OVERVIEW_LINE_PIXELS
-        thickness = pixels * distance / ROUTE_FOCAL_PX
-        return min(ROUTE_MAX_THICKNESS_M, max(ROUTE_MIN_THICKNESS_M, thickness))
+        if lane_width is None:
+            # The segment carried no lane width; the session's plan average is
+            # the best stand-in, and the pure function falls back to CARLA's
+            # default when even that is absent.
+            lane_width = getattr(self, "_route_lane_width_avg", None)
+        return _route_thickness_for(distance, follow=follow,
+                                    lane_width_m=lane_width,
+                                    config=_route_width_snapshot())
 
     def set_algorithm(self, algo_id: str | None, params: dict | None) -> dict:
         """Replace the algorithm and its parameter block on a live session.
@@ -2935,7 +3071,10 @@ class Session:
         self._grp = None
         self._plan = []
         self._route_points = []
+        self._route_lane_widths = []
+        self._route_lane_width_avg = None
         self._route_color = None
+        self._route_redraw_pending = False
         self._destination = None
         self._spawn_request_location = None
         self.map = None
@@ -3138,6 +3277,13 @@ class Session:
                     self._route_view_mode = view_mode
                     self._route_clear_pending = True
                 bForceRouteDraw = False
+                # A width-config change (POST /route/width) asks for the same
+                # flush a preset switch does: the already-drawn copies carry the
+                # old world width, so they must leave the batcher before the new
+                # ones are laid down, and the repaint must not wait a second.
+                if getattr(self, "_route_redraw_pending", False):
+                    self._route_redraw_pending = False
+                    self._route_clear_pending = True
                 if self._route_clear_pending:
                     try:
                         self.world.debug.clear_debug_shape()
@@ -3158,9 +3304,19 @@ class Session:
                         # never skipped and never falls back to a metre constant.
                         camera, assumed = self._route_camera_position()
                         self._route_width_assumed = assumed
-                        for begin, end in zip(self._route_points, self._route_points[1:]):
+                        # Segment i runs point i -> point i+1, so it takes lane
+                        # width i. A missing entry (or a None slot) falls through
+                        # to the session's plan average inside _route_thickness.
+                        for i in range(len(self._route_points) - 1):
+                            lane = None
+                            lanes = getattr(self, "_route_lane_widths", None) or []
+                            if i < len(lanes):
+                                lane = lanes[i]
                             self.world.debug.draw_line(
-                                begin, end, self._route_thickness(camera, begin, end),
+                                self._route_points[i], self._route_points[i + 1],
+                                self._route_thickness(camera, self._route_points[i],
+                                                      self._route_points[i + 1],
+                                                      lane_width=lane),
                                 self._route_color, ROUTE_DRAW_LIFE_S, True)
                     except Exception as exc:  # noqa: BLE001
                         if self._route_draw_error is None:
@@ -3696,6 +3852,10 @@ class Session:
         }
 
     def status(self) -> dict:
+        # One locked read of the width config for the whole answer, so the two
+        # px fields and the mode fields below cannot describe two different
+        # configurations (a POST landing mid-answer would do exactly that).
+        _route_width_cfg = _route_width_snapshot()
         # Only a preview/running session with a live synchronous mode has a
         # fixed delta to report; anything else (loading, stopped, lost) has none,
         # so the panel's sync chip has something true to print.
@@ -3725,9 +3885,20 @@ class Session:
                 "points": len(self._route_points),
                 "draw_error": self._route_draw_error,
                 # The width is screen-fixed; these let a poll show whether the
-                # camera pose was real or the assumed fallback was used.
-                "width_px_overview": ROUTE_OVERVIEW_LINE_PIXELS,
-                "width_px_follow": ROUTE_LINE_PIXELS,
+                # camera pose was real or the assumed fallback was used. The two
+                # px fields now report the *live* config (default 26.0 / 12.0,
+                # so the panel's readout is unchanged until an override), and
+                # the mode block beside them says what the number means.
+                "width_px_overview": float(_route_width_cfg["overview_px"]),
+                "width_px_follow": float(_route_width_cfg["follow_px"]),
+                "width_mode": _route_width_cfg["mode"],
+                "width_lane_ratio": float(_route_width_cfg["lane_ratio"]),
+                # Mean lane width of this session's plan, None before a plan is
+                # cached; the tuner shows it so a lane_ratio setting can be read
+                # in metres instead of as a bare fraction.
+                "lane_width_m": (round(self._route_lane_width_avg, 3)
+                                 if getattr(self, "_route_lane_width_avg", None)
+                                 else None),
                 "width_assumed": bool(getattr(self, "_route_width_assumed", False)),
                 # What the agent is following, so the run can be checked against
                 # the route that was configured rather than against a guess.
