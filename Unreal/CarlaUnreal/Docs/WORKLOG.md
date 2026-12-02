@@ -5,6 +5,17 @@
 
 ---
 
+### 2026-12-03 04:20 · 路线提示贴地/变细 + 文档欠账清算（D2 / D3 / D4 / E3）
+
+- **问题**：① 路线提示线抬到 1.5 m 画，正好是车身高度，看起来从车里穿过去；② 配置界面俯瞰的路线 12 px 比车道还宽，糊成青带、盖住路面；③ `Docs/` 里的 `BUGS-PENDING.md` / `AGENT-BASELINE.md` / 本日志与 `NIGHT-SHIFT-PLAN.md` 脱节，`CHANGELOG.md` 缺最近三条用户可见改动。
+- **处理**：
+  1. `b2294c74e`：`ROUTE_LIFT_M` **1.5 → 0.10**（贴路面），追车视角仍看得见、俯瞰覆盖 99.6%（263 点里 236 点入画，最长缺口 1 个采样点）；守卫测试从钉 `== 1.5` 改成区间 0.03–0.15。同 commit 落地 `GET/POST /route/width`（`pixels` 与 `lane_ratio` 两种模式，与绘制循环共用同一个换算函数）和 `tools/route_width_tuner.py` 调参工具，23 条 API 测试，后端 156 tests OK。
+  2. `e4edc2ffd`：`ROUTE_OVERVIEW_LINE_PIXELS` **12 → 4**。12 px 在 676 m 机位等于 5.06 m 世界宽（144% 车道）；4 px 是 1.69 m（48.1% 车道），面板实测 16 px → 4.5–5 px，双股在急弯处分得开；追车 26 px 未动。守卫改成 `1.0 < got < 3.5`。
+  3. `fb6346415`：把两次验收的报告、截图与量测脚本入库（`acceptance/20261202T175201Z-route-on-road.md` + `evidence-route-on-road/`，`Source/TestPlatform/acceptance/20261202T155900Z-route-width-tuner/`）。
+  4. 文档：`BUGS-PENDING.md` 把 B6 标为已修复（`b256ddb56`，附机制与验收报告）、B3 与面板「停止按钮」两条各加编号区分说明（面板那条新立 **B13**）、B10 补"曾与 B9 重号"的编号说明并修掉过时的建议修法、状态图例补 ✅；`AGENT-BASELINE.md` 追加 `b2294c74e` / `e4edc2ffd` / `fb6346415` 三轮对照行；本日志订正 3 条已被后续提交推翻的记录；仓库根 `CHANGELOG.md` 补三条 Test platform 条目。
+- **结果**：贴地首验 **FAIL**（守卫测试仍断言 1.5，本次引入的回归）→ 返修只改测试文件（1 文件 +10/−2）→ PASS；俯瞰变细首验 PASS。遗留：`Docs/TODO.md` 不存在（D4 的 TODO 部分无对象）；`/route/width` 只调线宽与占比，颜色仍是常量 `(0, 235, 255)`，CHANGELOG 因此没写"可调颜色"；计划批次 6（P0–P4 路径路线提示资产化）状态未变——P0 调研中、P1–P4 待开工。
+- **证据**：`Unreal/CarlaUnreal/acceptance/20261202T175201Z-route-on-road.md`、`Unreal/CarlaUnreal/acceptance/20261203-033535-overview-line-width.md`。
+
 ### 16:30 · 主车真正按预设路线行驶（不再由 agent 自行规划）
 - **问题**：`_build_agent()` 只调 `agent.set_destination(最后一个路点)`，而 `set_destination` 内部是从**主车当前位置**规划到**单点**，预设的中间路点全被丢掉。后果（上一轮实测）：主车出生即背向路线、为到达 94 m 外的终点跑了 494.6 m、画出来的预设折线与实际轨迹只有约 20% 重合；`cross` 预设还有 8 个路点落在 `shoulder`/`sidewalk` 车道上。
 - **处理**：
@@ -27,7 +38,7 @@
 - **处理**：`gen_route_presets.py` 读取 laneSection，按 s 取真实存在的行驶车道（右侧优先），重新生成 `data/routes/Town10HD.json`（schema 不变、长度/航点数不变）；`session_runner.py` 把 `draw_polyline`（本分支 DebugHelper 没有这个方法，AttributeError 被 `except: pass` 吞掉）改为逐段 `draw_line`（life 5 s、每 2 s 重画、失败记事件）；背景车的 1.5 km“净空泡”在 500 m 见方的 Town10 上把 155 个出生点全过滤掉，改为 25 m 净空 + 最远优先 + 25 m 间距，逐点记录失败原因并在 start 时把车交给同步 TM；停滞判定改为“到终点/无剩余计划不算、throttle>=0.05 才累计 8 s”。
 - **结果**：130/130 航点直连解析通过；背景车 4/4 生成、独立 client 见 3 辆 29–30 km/h 行驶 + 1 辆等红灯；修复后运行到终点停车 60 s 无 `ego_stalled`，用 5 个路障封路仍能在 8 s 后报 `ego_stalled`（throttle 0.75）。里程 494.9/495.9 m，距最后航点 3.7 m。
 - **证据**：`acceptance/evidence-town10/fix-*.png` + `fix-measurements.txt`。
-- **遗留**：预设折线只保证“贴合地图”，主车仍由 agent 从出生点到终点自行规划，中途并不经过预设中间航点（architecture §14 已列为未验证项），两者只在终点附近重合。
+- **遗留**：预设折线只保证“贴合地图”，主车仍由 agent 从出生点到终点自行规划，中途并不经过预设中间航点（architecture §14 已列为未验证项），两者只在终点附近重合。（2026-12-03 订正：同日 16:30 已解决——计划改由预设生成并 `set_global_plan(plan)` 喂给 agent。）
 
 ### 09:56 · Town10 真机端到端：主车确实在跑，但暴露 6 个问题
 - **做了什么**：起后端 + `-game` → 预览 Town10HD → `POST /start` → 采样 60 s + 独立 CARLA client 做地面真值对照 → 抓 6 帧 → 停止清理。
@@ -35,7 +46,7 @@
 - **问题（按严重度）**：
   1. **路线预设与地图 xodr 不匹配**：`loop` 预设 18 个航点里 **8 个解析不出来**（road 735/469 在 Town10HD_Opt 里不存在），画出来的折线是别处的锯齿，与主车实际轨迹无关；且**画面里看不到任何路线折线**。
   2. **`ego_stalled` 是误报**：主车按规划到达终点后 `throttle=0, brake=1` 停车，8 秒后被判“停滞”——判定只看 `speed<0.5`，不看“是否被要求前进/是否已到终点”。
-  3. **面板运行时整块隐藏**（原 UX 设计如此），所以 `运行中`/速度/事件**全看不到**；且通过 HTTP stop 后**面板没有恢复**（bug）。
+  3. **面板运行时整块隐藏**（原 UX 设计如此），所以 `运行中`/速度/事件**全看不到**；且通过 HTTP stop 后**面板没有恢复**（bug）。（2026-12-03 订正：已由 `b256ddb56` 修复——运行期保留顶栏与 48 px 运行条，会话结束自动恢复配置屏；见 `BUGS-PENDING.md` B6。）
   4. **背景车 `轻度 4` 没生成**：`traffic=0`、独立 client 全程只有 1 辆车（画面里那两辆是地图静态道具）。
   5. 实测循环 **15.95 Hz**（请求 20 Hz），`sim_time` 以 0.80× 实时推进。
 - **证据**：`acceptance/evidence-town10/`（6 张 1600×900）、`%TEMP%\town10\{series,truth}.jsonl`。
@@ -44,7 +55,7 @@
 - **问题**：上一轮只剩一条阻塞——闸门审计行写错“离开入口流程的地图”。
 - **处理**：`c31607ef4` 用 `EntryFlowLeftMapId` 记住真实的离开地图，日志改为 `<离开地图>, now at <当前图>`；顺带修了启动脚本对点号路径的识别、预览失败即撤销预览预期。
 - **结果**：验收自己重做三条——日志两条口径一致；点号 vs 短名分类矩阵 13 个取值全部正确；两种失败路径（请求失败、会话报错）都能撤销预期，正向路径零回归。报告 `acceptance/17-2026-11-28T0137Z.md`。
-- **遗留（非阻塞）**：短名 `L_TestPlatformEntry` 仍未按入口图分类（文档却说可以）；`CHANGELOG.md` 缺一条；N2 有一个 ≤0.2 s 的竞态窗口。
+- **遗留（非阻塞）**：短名 `L_TestPlatformEntry` 仍未按入口图分类（文档却说可以）；`CHANGELOG.md` 缺一条；N2 有一个 ≤0.2 s 的竞态窗口。（2026-12-03 订正：短名已由 `c7913959e` 修复，`CHANGELOG.md` 对应条目见「`run-editor-lowquality.ps1 -Map` and `run-platform.ps1 -Map` now forward the resolved map」；N2 仍记为 `BUGS-PENDING.md` B8。）
 
 ### 09:30 · 侧边栏可勾选日志面板（过渡方案）
 - **问题**：Markdown 日志看进展要翻对话，且无法勾选已读。
