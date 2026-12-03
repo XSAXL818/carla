@@ -418,7 +418,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight()[Text(TEXT("CARLA 自动驾驶测试平台"), 14, true)]
-				+ SVerticalBox::Slot().AutoHeight()[Text(TEXT("SCENARIO CONFIGURATOR · 运行时"), 9, false, ColDim)]
+				+ SVerticalBox::Slot().AutoHeight()[Text(TEXT("场景配置器 · 运行时"), 9, false, ColDim)]
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.f)[Spacer()]
 			// status chips
@@ -795,6 +795,67 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 				.Text(FText::FromString(TEXT("运行中 · —")))
 				.Font(F(11, true))
 				.ColorAndOpacity(FSlateColor(ColText))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			.Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+			[
+				// 路径提示: the run bar's view verb for the route. Same handler as
+				// the config chip and the same backend field, so a run can hide the
+				// hint for a clean capture without leaving the world.
+				SNew(SButton)
+				.ButtonStyle(&BtnGhost())
+				.ContentPadding(FMargin(12.f, 7.f))
+				.OnClicked_Lambda([this]()
+				{
+					const bool bNew = !bShowRoute;
+					bShowRoute = bNew;
+					if (Api.IsValid() && !SessionId.IsEmpty())
+					{
+						Api->SetRoute(SessionId, bNew, true, FString(), nullptr);
+					}
+					RebuildRouteChips();
+					if (RunRouteHintLabel.IsValid())
+					{
+						RunRouteHintLabel->SetText(FText::FromString(
+							bNew ? TEXT("路径提示：开") : TEXT("路径提示：关")));
+					}
+					return FReply::Handled();
+				})
+				[
+					SAssignNew(RunRouteHintLabel, STextBlock)
+					.Text(FText::FromString(bShowRoute ? TEXT("路径提示：开") : TEXT("路径提示：关")))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColText))
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			.Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+			[
+				// 渲染方式: the same two-renderer switch the config screen has, so
+				// "this looks wrong, show me the old line" is one click mid-run.
+				SNew(SButton)
+				.ButtonStyle(&BtnGhost())
+				.ContentPadding(FMargin(12.f, 7.f))
+				.OnClicked_Lambda([this]()
+				{
+					const bool bMesh = !bRendererIsMesh;
+					bRendererIsMesh = bMesh;
+					if (Api.IsValid())
+					{
+						Api->SetRouteRenderer(bMesh ? TEXT("mesh") : TEXT("debug"), nullptr);
+					}
+					RebuildRouteChips();
+					if (RunRendererLabel.IsValid())
+					{
+						RunRendererLabel->SetText(FText::FromString(
+							bMesh ? TEXT("渲染：几何") : TEXT("渲染：线条")));
+					}
+					return FReply::Handled();
+				})
+				[
+					SAssignNew(RunRendererLabel, STextBlock)
+					.Text(FText::FromString(bRendererIsMesh ? TEXT("渲染：几何") : TEXT("渲染：线条")))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColText))
+				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			.Padding(FMargin(8.f, 0.f, 8.f, 0.f))
@@ -1634,8 +1695,8 @@ void STestPlatformUI::RebuildRouteChips()
 	}
 	Wrap->AddSlot()
 	[
-		Chip(bShowRoute ? LOCTEXT("HideRoute", "隐藏路线").ToString()
-			: LOCTEXT("ShowRoute", "显示路线").ToString(), bShowRoute,
+		Chip(bShowRoute ? LOCTEXT("HideRoute", "路径提示 · 显示中").ToString()
+			: LOCTEXT("ShowRoute", "路径提示 · 已隐藏").ToString(), bShowRoute,
 			[this]()
 			{
 				bShowRoute = !bShowRoute;
@@ -1645,8 +1706,36 @@ void STestPlatformUI::RebuildRouteChips()
 				}
 				RebuildRouteChips();
 			},
-			LOCTEXT("ShowRouteTip", "在 3D 画面里叠加显示规划路线").ToString())
+			LOCTEXT("ShowRouteTip", "显示/隐藏规划路线提示（配置视角和追车视角用同一套）").ToString())
 	];
+	// Two renderers, one setting: the backend paints the debug overlay itself when
+	// told "debug", and the panel's geometry actor paints when told "mesh". The
+	// pair is here, in the run bar, so both can be compared without a rebuild.
+	for (const bool bThisChipIsMesh : {true, false})
+	{
+		const bool bActive = bRendererIsMesh == bThisChipIsMesh;
+		Wrap->AddSlot()
+		[
+			Chip(bThisChipIsMesh ? LOCTEXT("RendererMesh", "渲染：几何").ToString()
+				: LOCTEXT("RendererDebug", "渲染：线条").ToString(),
+				bActive,
+				[this, bThisChipIsMesh]()
+				{
+					bRendererIsMesh = bThisChipIsMesh;
+					if (Api.IsValid())
+					{
+						Api->SetRouteRenderer(bThisChipIsMesh ? TEXT("mesh") : TEXT("debug"),
+							nullptr);
+					}
+					RebuildRouteChips();
+				},
+				bThisChipIsMesh
+					? LOCTEXT("RendererMeshTip",
+						"贴地几何带：半透明、带方向箭头，运行时会吃掉走过的路段").ToString()
+					: LOCTEXT("RendererDebugTip",
+						"原来的 debug 线：只画线，不支持「走过的路径消失」").ToString())
+		];
+	}
 	Wrap->AddSlot()
 	[
 		Chip(LOCTEXT("CustomRoute", "自定义 road / lane / s").ToString(), false, nullptr,
@@ -1655,8 +1744,37 @@ void STestPlatformUI::RebuildRouteChips()
 	RouteChipsBox->AddSlot().AutoHeight()[Wrap];
 }
 
-FString STestPlatformUI::PresetLabel(const FMapPreset& Preset) const
+void STestPlatformUI::SetRouteHintVisible(bool bVisible)
 {
+	if (bShowRoute == bVisible)
+	{
+		return;
+	}
+	bShowRoute = bVisible;
+	RebuildRouteChips();
+	if (RunRouteHintLabel.IsValid())
+	{
+		RunRouteHintLabel->SetText(
+			FText::FromString(bVisible ? TEXT("路径提示：开") : TEXT("路径提示：关")));
+	}
+}
+
+void STestPlatformUI::SetRouteRendererIsMesh(bool bMesh)
+{
+	if (bRendererIsMesh == bMesh)
+	{
+		return;
+	}
+	bRendererIsMesh = bMesh;
+	RebuildRouteChips();
+	if (RunRendererLabel.IsValid())
+	{
+		RunRendererLabel->SetText(
+			FText::FromString(bMesh ? TEXT("渲染：几何") : TEXT("渲染：线条")));
+	}
+}
+
+FString STestPlatformUI::PresetLabel(const FMapPreset& Preset) const{
 	if (Preset.LengthKm > 0.f)
 	{
 		return FString::Printf(TEXT("%s %.2f km"), *Preset.Name, Preset.LengthKm);
@@ -2095,7 +2213,7 @@ void STestPlatformUI::RebuildRunSettings()
 	RunBox->AddSlot().AutoHeight()
 	[
 		NumberedTitle(TEXT("6"), LOCTEXT("RunTitle", "运行设置").ToString(),
-			LOCTEXT("RunAside", "world settings").ToString())
+			LOCTEXT("RunAside", "世界设置").ToString())
 	];
 
 	RunBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))

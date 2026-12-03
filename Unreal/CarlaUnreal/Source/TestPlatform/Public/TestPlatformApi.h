@@ -479,6 +479,22 @@ public:
 		FSimpleCallback Done);
 	void SetRoute(const FString& SessionId, bool bVisible, bool bApplyVisible,
 		const FString& PresetId, FSimpleCallback Done);
+	/**
+	 * Which renderer paints the route: POST /route/width with only `renderer`
+	 * set ("mesh" = the panel's geometry actor, "debug" = the backend's original
+	 * world.debug.draw_line overlay). The width fields are untouched.
+	 */
+	void SetRouteRenderer(const FString& Renderer, FSimpleCallback Done);
+	/**
+	 * The planned route geometry: GET /sessions/{id}/plan.json.
+	 *
+	 * Callback points are world centimetres (the backend plans in CARLA metres,
+	 * and one metre is one hundred world units -- the same scale the follow
+	 * camera offsets use). The route hint actor draws exactly this polyline.
+	 */
+	using FPlanCallback = TFunction<void(bool /*bOk*/,
+		const TArray<FVector>& /*PointsCm*/, const FString& /*Error*/)>;
+	void FetchPlan(const FString& SessionId, FPlanCallback Done);
 	void PreviewSession(const FString& SessionId, FStatusCallback Done);
 	void StartSession(const FString& SessionId, FStatusCallback Done);
 	void StopSession(const FString& SessionId, FStatusCallback Done);

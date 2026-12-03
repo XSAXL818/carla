@@ -7,11 +7,13 @@
 #include "Interfaces/IHttpResponse.h"
 #include "Modules/ModuleInterface.h"
 #include "PreviewCameraRig.h"
+#include "TestPlatformApi.h"
 
 class STestPlatformUI;
 class FJsonObject;
 class ACameraActor;
 class APlayerController;
+class ARouteHintActor;
 class UGameViewportClient;
 class UWorld;
 
@@ -228,6 +230,40 @@ private:
 	 */
 	void SetPanelRunMode(bool bRunning);
 
+	// ---- route hint (see ARouteHintActor) ----
+	/**
+	 * Spawns the route hint actor for `World` and keeps it fed.
+	 *
+	 * The hint replaces the backend's world.debug lines with ground-hugging
+	 * geometry. Everything it shows comes from what the panel already polls:
+	 * /sessions/{id}/plan.json for the geometry, and route.width_* / ego.{x,y,z}
+	 * from /sessions/current for the width and the part the ego has eaten. The
+	 * plan is refetched whenever the backend's point count changes, so selecting
+	 * another route in the config screen redraws immediately instead of waiting
+	 * for the world to be entered.
+	 */
+	void EnsureRouteHint(UWorld* World);
+	void TickRouteHint(UWorld* World, float DeltaSeconds);
+	void RequestRoutePlan();
+	void OnRoutePlanResponse(const FString& SessionId, bool bOk,
+		const TArray<FVector>& PointsCm, const FString& Error);
+	/** Records the route/ego fields of the latest /sessions/current answer. */
+	void ApplySessionRouteState(const TSharedPtr<FJsonObject>& Root);
+	/**
+	 * Shows or hides the hint. bPostToBackend also tells the backend, so its
+	 * run config remembers the choice (and the debug lines it still draws agree
+	 * while both exist).
+	 */
+	void SetRouteHintVisible(bool bVisible, bool bPostToBackend);
+	bool IsRouteHintVisible() const { return bRouteHintVisible; }
+	/**
+	 * Which renderer paints the route: true = the mesh actor above, false = the
+	 * backend's original world.debug.draw_line overlay. The backend owns the
+	 * setting (`renderer` in /route/width); this mirrors what it last answered and
+	 * hides the mesh when the debug overlay is the one drawing.
+	 */
+	bool IsRouteRendererMesh() const { return bRouteRendererIsMesh; }
+
 	TSharedPtr<STestPlatformUI> UI;
 	TWeakObjectPtr<ACameraActor> CameraActor;
 	TWeakObjectPtr<APlayerController> PlayerControllerPtr;
@@ -376,6 +412,53 @@ private:
 	int32 LastPushedFps = -1;
 	int32 LastPushedFrameTenthsMs = -1;
 	bool bLastPushedFpsVisible = true;
+
+	// ---- route hint (ARouteHintActor) ----
+	TWeakObjectPtr<ARouteHintActor> RouteHintActor;
+	/** Own API instance for the plan fetch, so the panel's one stays untouched. */
+	TSharedPtr<FTestPlatformApi> RouteHintApi;
+	/** Session the hint's current geometry was fetched for. */
+	FString RouteHintSessionId;
+	/** True while a plan fetch is in flight (one at a time, per backend). */
+	bool bRoutePlanInFlight = false;
+	/** Point count the fetched geometry has, compared against the polled count. */
+	int32 RouteHintPointCount = 0;
+	/** When the last plan fetch went out, so a mismatch cannot spin. */
+	double LastRoutePlanAttempt = -100.0;
+	/** The switch's current state -- the backend's show_route is its identity. */
+	bool bRouteHintVisible = true;
+	/**
+	 * When our own switch went out. The next polls still carry the previous
+	 * value, so they are ignored for a few seconds instead of flipping the hint
+	 * back and forth.
+	 */
+	double LastRouteToggleTime = -100.0;
+	/** Last polled /sessions/current route + ego fields (see ApplySessionRouteState). */
+	FString PolledSessionState = TEXT("none");
+	int32 PolledRoutePoints = 0;
+	bool bPolledRouteVisible = false;
+	bool bPolledRouteVisibleKnown = false;
+	/** `route.renderer` as last polled: "mesh" or "debug". */
+	FString PolledRouteRenderer = TEXT("mesh");
+	/** Route colour as "#RRGGBB", shared by the mesh band and the debug line. */
+	FLinearColor PolledRouteColor = FLinearColor(0.05f, 0.85f, 1.f, 1.f);
+	bool bPolledRouteColorKnown = false;
+	/** Material asset for the band, "" for the actor's own default. Polled so a
+	 *  run can compare materials without a rebuild (see /route/width). */
+	FString PolledRouteMaterial;
+	bool bRouteRendererIsMesh = true;
+	float PolledRouteWidthOverviewPx = 4.f;
+	float PolledRouteWidthFollowPx = 26.f;
+	FString PolledRouteWidthMode = TEXT("pixels");
+	float PolledRouteWidthLaneRatio = 1.f;
+	float PolledRouteLaneWidthCm = 350.f;
+	FVector PolledEgoCm = FVector::ZeroVector;
+	bool bPolledEgoValid = false;
+	/** Geometry length of what the actor holds, for the log line (cm). */
+	float RouteHintLengthCm = 0.f;
+	double LastRouteHintLogTime = -100.0;
+	/** Throttle for the five-second camera/actor diagnostic line. */
+	double LastRouteHintDiagTime = -100.0;
 };
 
 

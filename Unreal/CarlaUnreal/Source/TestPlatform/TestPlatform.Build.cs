@@ -24,7 +24,11 @@ public class TestPlatform : ModuleRules
 			"Projects",
 			// UTestPlatformSettings: the entry-map whitelist in Project Settings
 			// (DefaultGame.ini). Runtime module, safe for packaged builds.
-			"DeveloperSettings"
+			"DeveloperSettings",
+			// ARouteHintActor: the route hint is one procedural ribbon, so it needs
+			// the procedural mesh component (a runtime plugin already built into
+			// this project's engine, used by Carla and StreetMapRuntime).
+			"ProceduralMeshComponent"
 		});
 
 		if (Target.bBuildEditor)

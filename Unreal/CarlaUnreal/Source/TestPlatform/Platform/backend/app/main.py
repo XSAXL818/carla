@@ -190,6 +190,37 @@ def _route_width_patch(body: object) -> dict:
     for key, (low, high) in _ROUTE_WIDTH_LIMITS.items():
         if key in body:
             patch[key] = _route_width_number(body, key, low, high)
+    if "renderer" in body:
+        renderer = body["renderer"]
+        if renderer not in session_runner._ROUTE_RENDERERS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"renderer 只能是 mesh 或 debug（收到 {renderer}）")
+        patch["renderer"] = renderer
+    if "color" in body:
+        colour = body["color"]
+        # "#RRGGBB" or "RRGGBB": the same field feeds the mesh tint and the debug
+        # line colour, and the width fields above keep their own meaning.
+        text = colour.strip() if isinstance(colour, str) else ""
+        if text.startswith("#"):
+            text = text[1:]
+        if len(text) != 6 or any(c not in "0123456789abcdefABCDEF" for c in text):
+            raise HTTPException(
+                status_code=400,
+                detail=f"color 必须是 #RRGGBB（收到 {colour!r}）")
+        patch["color"] = "#" + text.upper()
+    if "material" in body:
+        # Asset path of the band material ("/Game/..." or "/Engine/..."), or ""
+        # for the built-in default. Swappable while a run is live, which is how
+        # the look is compared without a rebuild.
+        material = body["material"]
+        text = material.strip() if isinstance(material, str) else None
+        if text is not None and text and not text.startswith("/"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"material 必须是 /Game/… 或 /Engine/… 的资产路径（收到 {material}）")
+        if text is not None:
+            patch["material"] = text
     return patch
 
 
@@ -223,6 +254,14 @@ def _route_width_payload() -> dict:
         "follow_px": round(float(cfg["follow_px"]), 2),
         "overview_px": round(float(cfg["overview_px"]), 2),
         "lane_ratio": round(float(cfg["lane_ratio"]), 4),
+        # The width fields above keep meaning *width*; which renderer paints is a
+        # separate field, so an existing caller that only sends follow_px cannot
+        # accidentally change how the route is drawn.
+        "renderer": cfg["renderer"],
+        # Colour travels beside the width, never inside it: "#RRGGBB", the mesh
+        # band tint and the debug overlay's line colour.
+        "color": cfg.get("color", "#00EBFF"),
+        "material": cfg.get("material", ""),
         "lane_width_m": round(lane_width_m, 2),
         "derived": {
             "follow_m": round(follow_m, 2),

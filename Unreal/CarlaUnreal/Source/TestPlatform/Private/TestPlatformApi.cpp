@@ -1409,3 +1409,75 @@ void FTestPlatformApi::SetRoute(const FString& SessionId, bool bVisible,
 			}
 		});
 }
+
+void FTestPlatformApi::SetRouteRenderer(const FString& Renderer, FSimpleCallback Done)
+{
+	// Only the renderer field: POST /route/width applies a patch, so sending one
+	// key leaves the width setting exactly as the operator left it.
+	const FString Body = FString::Printf(TEXT("{\"renderer\":\"%s\"}"), *Renderer);
+	PostJson(TEXT("/route/width"), Body,
+		[Done](bool bOk, const TSharedPtr<FJsonObject>&, const FString& Error)
+		{
+			if (Done)
+			{
+				Done(bOk, Error);
+			}
+		});
+}
+
+void FTestPlatformApi::FetchPlan(const FString& SessionId, FPlanCallback Done)
+{
+	GetJson(FString::Printf(TEXT("/sessions/%s/plan.json"), *SessionId),
+		[Done](bool bOk, const TSharedPtr<FJsonObject>& Root)
+		{
+			TArray<FVector> Points;
+			FString Error;
+			if (!bOk || !Root.IsValid())
+			{
+				Error = TEXT("后端没有返回路线数据");
+			}
+			else
+			{
+				const TArray<TSharedPtr<FJsonValue>>* Array = nullptr;
+				if (!Root->TryGetArrayField(TEXT("points"), Array) || Array == nullptr)
+				{
+					Error = TEXT("plan.json 里没有 points");
+				}
+				else
+				{
+					Points.Reserve(Array->Num());
+					for (const TSharedPtr<FJsonValue>& Value : *Array)
+					{
+						const TSharedPtr<FJsonObject> Point =
+							Value.IsValid() ? Value->AsObject() : nullptr;
+						if (!Point.IsValid())
+						{
+							continue;
+						}
+						double X = 0.0;
+						double Y = 0.0;
+						double Z = 0.0;
+						if (!Point->TryGetNumberField(TEXT("x"), X) ||
+							!Point->TryGetNumberField(TEXT("y"), Y))
+						{
+							continue;
+						}
+						// Optional: a plan point without z sits on the road anyway,
+						// and the hint lifts itself off the surface.
+						Point->TryGetNumberField(TEXT("z"), Z);
+						// CARLA metres -> world centimetres (see FetchPlan's comment).
+						Points.Add(FVector(X * 100.0, Y * 100.0, Z * 100.0));
+					}
+					if (Points.Num() < 2)
+					{
+						Error = FString::Printf(
+							TEXT("plan.json 只有 %d 个点"), Points.Num());
+					}
+				}
+			}
+			if (Done)
+			{
+				Done(bOk && Error.IsEmpty(), Points, Error);
+			}
+		});
+}

@@ -51,6 +51,16 @@ public:
 	bool IsUIVisible() const { return bUIVisible; }
 	void SetSessionStatus(const FSessionStatus& Status);
 	/**
+	 * The route hint's two switches, mirrored down from the module (which is what
+	 * reads the backend: show_route and route.renderer). The panel only shows them
+	 * and posts changes; it never decides on its own, so the config screen, the run
+	 * bar and the backend cannot disagree.
+	 */
+	void SetRouteHintVisible(bool bVisible);
+	void SetRouteRendererIsMesh(bool bMesh);
+	bool IsRouteHintVisible() const { return bShowRoute; }
+	bool IsRouteRendererMesh() const { return bRendererIsMesh; }
+	/**
 	 * Live frame rate for the top bar chip. The module measures it (see
 	 * FTestPlatformModule::TickRuntime) and calls this only when the displayed
 	 * text changes, so this is a SetText, not a rebuild.
@@ -399,6 +409,9 @@ private:
 	TSharedPtr<STextBlock> PrimaryBottomLabel;
 	/** the run bar's live line: 运行中 · <speed> km/h · <mm:ss> · <n> 事件 */
 	TSharedPtr<STextBlock> RunBarText;
+	/** Run bar's two route switches (path hint on/off, geometry vs debug line). */
+	TSharedPtr<STextBlock> RunRouteHintLabel;
+	TSharedPtr<STextBlock> RunRendererLabel;
 	/** the run bar's 停止 label (turns into 确认停止？ while armed) */
 	TSharedPtr<STextBlock> StopLabelText;
 	/** the run bar's 返回配置 label (turns into 收起配置 once the panel is back) */
@@ -610,6 +623,12 @@ private:
 	TFunction<void(bool)> PendingLoadDone;
 	bool IsDraggingView = false;
 	bool bShowRoute = true;
+	/**
+	 * Which renderer the backend says is painting ("mesh" = the panel's own
+	 * geometry, "debug" = the original world.debug.draw_line overlay). Kept as a
+	 * mirror of the backend, shown as a two-chip pair next to the hint switch.
+	 */
+	bool bRendererIsMesh = true;
 	/** turntable frames rendered by tools/render_vehicle_turntable.py */
 	static constexpr int32 SpinFrames = 16;
 	double LoadStartedAt = 0.0;
