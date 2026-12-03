@@ -84,10 +84,10 @@ public:
 	float LiftCm = 30.f;
 
 	UPROPERTY(EditAnywhere, Category = "Route Hint")
-	float MinWidthCm = 250.f;
+	float MinWidthCm = 60.f;
 
 	UPROPERTY(EditAnywhere, Category = "Route Hint")
-	float MaxWidthCm = 600.f;
+	float MaxWidthCm = 1200.f;
 
 	/** Chevron width = hint width; the spine under them is this fraction of it. */
 	UPROPERTY(EditAnywhere, Category = "Route Hint")
