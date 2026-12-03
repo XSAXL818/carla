@@ -168,13 +168,40 @@ ROUTE_DRAW_EVERY_S = 1.0
 #                      from (the opposite trade-off, for comparing against lane
 #                      markings rather than against pixels).
 _ROUTE_WIDTH = {
-    "mode": "pixels",
+    # Default is lane_ratio: the same physical width in both views. The pixel
+    # modes were the calibration aid, and they cannot satisfy "overview and chase
+    # look the same" -- 4 px at 676 m is 4.2 m of road, 26 px at 18 m is 0.88 m,
+    # so no pixel pair gives one ground width. 0.43 * 3.5 m = 1.5 m, which is
+    # what both views now use.
+    "mode": "lane_ratio",
     "follow_px": 26.0,
     "overview_px": 4.0,
-    "lane_ratio": 0.10,        # only used when mode == "lane_ratio"
+    "lane_ratio": 0.43,        # only used when mode == "lane_ratio"
+    # Which of the two renderers paints the route.
+    # "mesh"  -- the panel's own geometry (ARouteHintActor: a translucent, unlit
+    #            band on the road that the module draws from /plan.json). It is
+    #            the default because it is the nicer of the two and it is the
+    #            only one that can eat the part already driven.
+    # "debug" -- the original world.debug.draw_line overlay, kept exactly as it
+    #            was so the two can be compared side by side and so a run can
+    #            fall back to it without a rebuild. It does not do the "pacman"
+    #            cut: debug lines are painted per segment with a lifetime, and
+    #            clearing them per tick would blink the whole route.
+    "renderer": "mesh",
+    # Colour of the route, "#RRGGBB". A field of its own so that changing the
+    # colour can never be confused with changing the width (the width fields
+    # above keep their exact meaning), and so both renderers share one colour:
+    # the mesh reads it as the band tint, the debug overlay as the line colour.
+    "color": "#00EBFF",
+    # Material asset path for the band ("/Game/..." or "/Engine/..."), empty
+    # for the built-in default. A field of its own so the look can be swapped
+    # while a run is live (see /route/width), which is how the band was tuned
+    # against opaque and translucent materials in one session.
+    "material": "",
 }
 _ROUTE_WIDTH_LOCK = threading.Lock()
 _ROUTE_WIDTH_MODES = ("pixels", "lane_ratio")
+_ROUTE_RENDERERS = ("mesh", "debug")
 # Distance from the chase camera to the ego's route (12 m back, 18 m up); the
 # /route/width `derived` block uses it to say what the current setting looks
 # like from the follow view. New constant, no existing value changes.
@@ -182,6 +209,23 @@ ROUTE_FOLLOW_DISTANCE_M = 21.6
 # CARLA's default lane width, used when no waypoint lane width is available
 # (session not loaded yet, or a plan whose waypoints do not expose it).
 ROUTE_FALLBACK_LANE_WIDTH_M = 3.5
+
+
+def _route_colour_rgb(text) -> tuple:
+    """``"#RRGGBB"`` -> ``(r, g, b)``, falling back to the original cyan.
+
+    The colour is a separate field from the width, and both renderers read it:
+    the mesh as its band tint, this overlay as the line colour. Anything
+    unparseable keeps the colour the debug line has always had, so a bad value
+    can never blank the route out.
+    """
+    raw = str(text or "").strip().lstrip("#")
+    if len(raw) != 6:
+        return ROUTE_COLOR_RGB
+    try:
+        return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16))
+    except ValueError:
+        return ROUTE_COLOR_RGB
 
 
 def _route_width_snapshot() -> dict:
@@ -203,7 +247,8 @@ def _route_width_update(patch: dict) -> dict:
     POSTs cannot lose each other's field.
     """
     with _ROUTE_WIDTH_LOCK:
-        for key in ("mode", "follow_px", "overview_px", "lane_ratio"):
+        for key in ("mode", "follow_px", "overview_px", "lane_ratio", "renderer",
+                    "color", "material"):
             if key in patch:
                 _ROUTE_WIDTH[key] = patch[key]
         return dict(_ROUTE_WIDTH)
@@ -1182,6 +1227,9 @@ class Session:
         # Which camera the route's world-thickness was last calibrated for; a
         # preview<->follow switch must flush the old lines (see the tick loop).
         self._route_view_mode = "preview"
+        # Who paints the route right now ("debug" overlay vs "mesh" geometry);
+        # kept per session so a switch inside one run is noticed on the next tick.
+        self._route_renderer = "mesh"
         # True when _route_camera_position() could not read the pose and fell
         # back to the assumed view height; surfaced in status for diagnosis.
         self._route_width_assumed = False
@@ -2506,6 +2554,9 @@ class Session:
             # The plan comes first: the ego is spawned on its first waypoint
             # facing its first segment, and the overlay paints it.
             self._plan = self._build_plan()
+            # What /plan.json falls back to once the session is torn down, so the
+            # route hint still has geometry to draw on the configuration screen.
+            self._plan_snapshot = list(self._plan)
             self._cache_route_points()
             self._spawn_ego()
             vehicles, _walkers = self._traffic_counts()
@@ -2550,9 +2601,14 @@ class Session:
     def plan_polyline(self) -> list[dict]:
         """The plan as plain data, so a checker can measure against it.
 
-        Exposed instead of the agent's live queue because the queue is consumed
-        as the car drives; this is the whole route the run committed to.
+        Falls back to the snapshot taken at teardown so the route hint still has
+        geometry once the run is over (the configuration screen draws it too).
         """
+        # The live plan while the session owns it, else the snapshot taken at
+        # teardown, else nothing. Exposed instead of the agent's live queue
+        # because the queue is consumed as the car drives; this is the whole
+        # route the run committed to.
+        plan = self._plan if self._plan else getattr(self, "_plan_snapshot", [])
         return [
             {
                 "x": round(waypoint.transform.location.x, 2),
@@ -2567,7 +2623,7 @@ class Session:
                 "is_junction": bool(waypoint.is_junction),
                 "option": str(option),
             }
-            for waypoint, option in self._plan
+            for waypoint, option in plan
         ]
 
     def _cache_route_points(self) -> None:
@@ -2612,7 +2668,8 @@ class Session:
         self._route_lane_widths = lanes
         valid = [w for w in lanes if w is not None]
         self._route_lane_width_avg = (sum(valid) / len(valid)) if valid else None
-        self._route_color = carla.Color(*ROUTE_COLOR_RGB)
+        self._route_color = carla.Color(
+            *_route_colour_rgb(_route_width_snapshot().get("color")))
 
     def _route_camera_position(self):
         """The view position in metres, for the overlay's width calculation.
@@ -2761,6 +2818,9 @@ class Session:
             self.route_waypoints = self._resolve_route()
             if self.map is not None:
                 self._plan = self._build_plan()
+                # What /plan.json falls back to once the session is torn down, so
+                # the route hint still has geometry on the configuration screen.
+                self._plan_snapshot = list(self._plan)
                 self._cache_route_points()
                 # The previous preset's line is still on screen; ask the tick
                 # loop to wipe it so only the newly selected route is visible.
@@ -3074,6 +3134,12 @@ class Session:
         self._release_traffic_manager()
         self.agent = None
         self._grp = None
+        # Keep the committed plan: /plan.json is how the client draws the route
+        # hint, and the configuration screen keeps looking at it after the run
+        # ends. The waypoints themselves are cheap plain data, and the agent's
+        # live queue is separate, so nothing here is stale in a dangerous way.
+        if self._plan:
+            self._plan_snapshot = list(self._plan)
         self._plan = []
         self._route_points = []
         self._route_lane_widths = []
@@ -3299,7 +3365,37 @@ class Session:
                     except Exception as exc:  # noqa: BLE001
                         if self._route_draw_error is None:
                             self._route_draw_error = str(exc)
-                if (self.show_route and len(self._route_points) >= 2
+                # Who paints the route is a setting, not a build: "debug" is the
+                # world.debug.draw_line overlay above, "mesh" is the panel's own
+                # ARouteHintActor (fed by /plan.json, drawn by the UE module).
+                # A switch flushes the overlay so the two renders never stack.
+                renderer = _route_width_snapshot().get("renderer", "mesh")
+                # The colour is shared with the mesh renderer and can change at
+                # any time, so the overlay picks it up here instead of only when
+                # the plan is re-cached; an unparseable value keeps the old cyan.
+                colour_rgb = _route_colour_rgb(
+                    _route_width_snapshot().get("color"))
+                if colour_rgb != getattr(self, "_route_colour_rgb", None):
+                    self._route_colour_rgb = colour_rgb
+                    if self._route_points:
+                        # carla is imported lazily (see the module docstring), so
+                        # this loop needs its own import handle.
+                        import carla  # noqa: PLC0415
+                        self._route_color = carla.Color(*colour_rgb)
+                if renderer != getattr(self, "_route_renderer", None):
+                    self._route_renderer = renderer
+                    self._route_clear_pending = True
+                    request_redraw = getattr(self, "request_route_redraw", None)
+                    if callable(request_redraw):
+                        request_redraw()
+                    self.events.append({
+                        "t": round(self.sim_time, 2),
+                        "kind": "route_renderer",
+                        "detail": ("路线改由几何渲染" if renderer == "mesh"
+                                   else "路线改由 debug 线渲染（不支持吃过路径）"),
+                    })
+                if (renderer == "debug"
+                        and self.show_route and len(self._route_points) >= 2
                         and self._route_color is not None
                         and (bForceRouteDraw
                              or self.tick % max(1, int(self._target_hz * ROUTE_DRAW_EVERY_S)) == 0)):
@@ -3905,6 +4001,17 @@ class Session:
                                  if getattr(self, "_route_lane_width_avg", None)
                                  else None),
                 "width_assumed": bool(getattr(self, "_route_width_assumed", False)),
+                # Which renderer is painting, and whether it can eat the part
+                # already driven. The panel shows both, so an operator who
+                # switched to the debug line is told why the path stops
+                # disappearing behind the car there.
+                "renderer": _route_width_cfg.get("renderer", "mesh"),
+                "pacman": _route_width_cfg.get("renderer", "mesh") == "mesh",
+                # Colour of the route, "#RRGGBB": the mesh's band tint and the
+                # debug overlay's line colour, so one field covers both.
+                "color": str(_route_width_cfg.get("color") or "#00EBFF"),
+                # Material asset behind the band, "" for the built-in default.
+                "material": str(_route_width_cfg.get("material") or ""),
                 # What the agent is following, so the run can be checked against
                 # the route that was configured rather than against a guess.
                 "plan": {
@@ -4035,7 +4142,6 @@ class SessionManager:
 
 
 manager = SessionManager()
-
 
 
 

@@ -33,6 +33,14 @@ class RouteThicknessTest(unittest.TestCase):
         # Bypass __init__: the width must be pure and must not need a live
         # session, a world or CARLA.
         self.session = Session.__new__(Session)
+        # These tests pin the *pixel* formula. The shipped default is now
+        # lane_ratio (one ground width in both views), so state the mode under
+        # test instead of inheriting whichever default happens to be current.
+        self._saved_width = session_runner._route_width_snapshot()
+        session_runner._route_width_update({"mode": "pixels"})
+
+    def tearDown(self):
+        session_runner._route_width_update(self._saved_width)
 
     # -- distance -> world thickness ---------------------------------------
     def test_same_distance_same_thickness(self):

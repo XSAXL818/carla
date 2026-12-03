@@ -1,7 +1,9 @@
 #include "TestPlatformModule.h"
 
+#include "RouteHintActor.h"
 #include "STestPlatformUI.h"
 #include "TestPlatformApi.h"
+#include "TestPlatformLog.h"
 #include "TestPlatformSettings.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -25,8 +27,11 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "UObject/Package.h"
+#include "UnrealClient.h" // UViewport::GetSizeXY, for the route hint's width rule
 
-DEFINE_LOG_CATEGORY_STATIC(LogTestPlatform, Log, All);
+// Defined in TestPlatformLog.h so the route hint actor logs under the same
+// category as the module that drives it.
+DEFINE_LOG_CATEGORY(LogTestPlatform);
 
 #define LOCTEXT_NAMESPACE "TestPlatformModule"
 
@@ -340,6 +345,26 @@ void FTestPlatformModule::StartupModule()
 				UE_LOG(LogTestPlatform, Log,
 					TEXT("TestPlatform.RunLayout %s"), bExpand ? TEXT("1") : TEXT("0"));
 				Module->UI->SetRunExpanded(bExpand);
+			}));
+	}
+	// Same action as the panel's route-hint switch, exposed for the same reason as
+	// TestPlatform.RunLayout: a -game window takes no synthetic mouse input from
+	// another process, so the switch cannot be clicked from a script.
+	if (IConsoleManager::Get().FindConsoleObject(TEXT("TestPlatform.RouteHint")) == nullptr)
+	{
+		IConsoleManager::Get().RegisterConsoleCommand(
+			TEXT("TestPlatform.RouteHint"),
+			TEXT("Show/hide the ground route hint: 0 hides, 1 shows, no argument toggles. Also tells the backend, like the panel switch."),
+			FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+			{
+				FTestPlatformModule* Module = GModuleInstance;
+				if (!Module)
+				{
+					return;
+				}
+				const bool bShow = Args.Num() == 0 ? !Module->IsRouteHintVisible()
+				                                   : Args[0] != TEXT("0");
+				Module->SetRouteHintVisible(bShow, true);
 			}));
 	}
 }
@@ -2000,7 +2025,7 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 		}
 		LastRuntimeMapId = MapId;
 	}
-	const bool bAllowed = bForceUI || bEntryMapArmed || bPanelManuallyShown || bSessionErrored;
+	const bool bAllowed = bForceUI || bEntryMapArmed || bPanelManuallyShown || bSessionErrored || bRunLayoutActive;
 	// The verdict's reason outlives the block below on purpose: the removal that
 	// follows reports it, so the line that takes the panel away says what the
 	// gate saw instead of leaving the operator to correlate two log lines.
@@ -2090,6 +2115,8 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 	GAreScreenMessagesEnabled = false; // the platform owns the screen
 	CameraRig.Tick(DeltaTime);
 	ApplyCameraPose();
+	EnsureRouteHint(World);
+	TickRouteHint(World, DeltaTime);
 
 	const bool bWantUI = UI.IsValid() && UI->IsUIVisible();
 	if (bRebind)
@@ -2512,6 +2539,438 @@ void FTestPlatformModule::HandleSessionState(
 			}
 		}
 		UI->SetSessionStatus(Status);
+	}
+
+	// Same answer, different consumer: the route hint needs the plan's point
+	// count, the width settings and where the ego is. Kept outside the UI check
+	// so the hint keeps tracking the run even if the panel is not on screen.
+	ApplySessionRouteState(Root);
+}
+
+// ---------------------------------------------------------------------- //
+// route hint
+// ---------------------------------------------------------------------- //
+namespace
+{
+	/**
+	 * Focal length of the runtime camera in pixels: how many pixels a centimetre
+	 * one centimetre away spans. EnsureCamera gives it a 90 degree field of view
+	 * and no aspect constraint, so the focal length is half the viewport width.
+	 * It is only used to keep the hint's *screen* width stable across the two
+	 * views, so an approximate fallback is good enough when no viewport exists.
+	 */
+	float RouteHintFocalPx()
+	{
+		if (GEngine != nullptr && GEngine->GameViewport != nullptr &&
+			GEngine->GameViewport->Viewport != nullptr)
+		{
+			const FIntPoint ViewportSize = GEngine->GameViewport->Viewport->GetSizeXY();
+			if (ViewportSize.X > 0)
+			{
+				return static_cast<float>(ViewportSize.X) * 0.5f;
+			}
+		}
+		return 960.0f; // a 1920 px wide viewport
+	}
+
+	/** Depth the width rule falls back to, by view mode, when the ego is unknown. */
+	constexpr float kOverviewStandInDepthCm = 67600.f; // 676 m, the map overview
+	constexpr float kFollowStandInDepthCm = 2160.f;    // 21.6 m, the chase camera
+
+	/** A hint narrower than this disappears at overview depth. */
+	constexpr float kHintMinWidthCm = 150.f;
+	/** And this is already a slab, not a line. */
+	constexpr float kHintMaxWidthCm = 3000.f;
+	/**
+	 * Never let the band fall below this many pixels, whatever the zoom.
+	 *
+	 * It must stay below the overview width the panel configures (4 px): at
+	 * 676 m one pixel is already 0.7 m, so a floor above the configured value
+	 * silently overrides it -- 5 px became a 5.3 m slab and the configurable
+	 * width never had any effect at all.
+	 */
+	constexpr float kHintMinScreenPx = 2.f;
+}
+
+void FTestPlatformModule::EnsureRouteHint(UWorld* World)
+{
+	if (World == nullptr)
+	{
+		return;
+	}
+	if (RouteHintActor.IsValid() && RouteHintActor->GetWorld() == World)
+	{
+		return;
+	}
+	// A new world: the old actor died with the last one, and whatever geometry it
+	// held is meaningless here.
+	RouteHintActor = nullptr;
+	RouteHintPointCount = 0;
+	RouteHintSessionId.Reset();
+
+	FActorSpawnParameters Params;
+	Params.Name = TEXT("TestPlatformRouteHint");
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ARouteHintActor* Actor = World->SpawnActor<ARouteHintActor>(
+		ARouteHintActor::StaticClass(), FTransform::Identity, Params);
+	if (Actor == nullptr)
+	{
+		UE_LOG(LogTestPlatform, Warning, TEXT("route hint: spawn failed in %s"),
+			*World->GetMapName());
+		return;
+	}
+	RouteHintActor = Actor;
+	Actor->SetHintVisible(bRouteHintVisible);
+	UE_LOG(LogTestPlatform, Log, TEXT("route hint: spawned in %s"), *World->GetMapName());
+}
+
+void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
+{
+	ARouteHintActor* Actor = RouteHintActor.Get();
+	if (Actor == nullptr || World == nullptr)
+	{
+		return;
+	}
+
+	// The backend's show_route is the identity of this switch: the panel button
+	// posts to it, tools can post to it, and it is what the run config remembers.
+	// A poll therefore wins -- except for the few seconds after our own POST,
+	// when the answer still carries the value we just replaced.
+	{
+		const double NowForSwitch = FPlatformTime::Seconds();
+		if (bPolledRouteVisibleKnown && NowForSwitch - LastRouteToggleTime > 3.0 &&
+			bRouteHintVisible != bPolledRouteVisible)
+		{
+			bRouteHintVisible = bPolledRouteVisible;
+			Actor->SetHintVisible(bRouteHintVisible);
+			UE_LOG(LogTestPlatform, Log, TEXT("route hint: followed backend visibility (%s)"),
+				bRouteHintVisible ? TEXT("on") : TEXT("off"));
+		}
+	}
+
+	// Refetch when the backend's plan changed -- another route preset picked in
+	// the config screen, or the first plan of a fresh session. The two second
+	// floor keeps a count that never agrees with the fetched geometry from
+	// turning into a request per tick.
+	const double Now = FPlatformTime::Seconds();
+	if (PolledRoutePoints > 0 && !bRoutePlanInFlight && Now - LastRoutePlanAttempt > 2.0 &&
+		(RouteHintSessionId != LastPolledSessionId || RouteHintPointCount != PolledRoutePoints))
+	{
+		RequestRoutePlan();
+	}
+	else if (PolledRoutePoints <= 0 && RouteHintPointCount > 0)
+	{
+		Actor->ClearRoute();
+		RouteHintPointCount = 0;
+		RouteHintSessionId.Reset();
+	}
+
+	// Width: reproduce the backend's "N pixels at the camera" rule in world units,
+	// so the ribbon keeps the same apparent thickness in the overview and in the
+	// chase view even though the depths differ by a factor of thirty.
+	const FPreviewCameraRig::EMode Mode = CameraRig.GetMode();
+	const bool bFollow =
+		Mode == FPreviewCameraRig::EMode::Follow || Mode == FPreviewCameraRig::EMode::ToFollow;
+	float DepthCm = bFollow ? kFollowStandInDepthCm : kOverviewStandInDepthCm;
+	if (bPolledEgoValid && CameraActor.IsValid())
+	{
+		// The overview has mouse pan/zoom, so its real depth is not the stand-in
+		// any more: measure it, which is also what makes zooming in thicken the
+		// hint the way a physical ribbon would not.
+		const float Measured =
+			FVector::Dist(CameraActor->GetActorLocation(), PolledEgoCm);
+		if (Measured > 100.f)
+		{
+			DepthCm = Measured;
+		}
+	}
+
+	// The band has to stay a line on screen, not a world width: from 676 m a
+	// three-metre ribbon is four pixels and reads as nothing, which is exactly why
+	// the old debug line looked right at overview and wrong at the wheel.
+	const float PixelsPerCm = RouteHintFocalPx() / FMath::Max(DepthCm, 100.f);
+
+	float WidthCm = 0.f;
+	if (PolledRouteWidthMode == TEXT("lane_ratio"))
+	{
+		// Lane-relative mode is already a world measurement: ratio * lane width.
+		// The pixel floor below exists to stop the *pixel* modes from vanishing at
+		// overview distance; applying it here as well silently overrode the ratio
+		// (0.35 * 350 cm = 122 cm lost to the 676 m floor of 2 px = 211 cm), so the
+		// mode never actually took effect.
+		WidthCm = PolledRouteWidthLaneRatio * PolledRouteLaneWidthCm;
+	}
+	else
+	{
+		const float Pixels = bFollow ? PolledRouteWidthFollowPx : PolledRouteWidthOverviewPx;
+		WidthCm = Pixels / PixelsPerCm;
+		WidthCm = FMath::Max(WidthCm, kHintMinScreenPx / PixelsPerCm);
+	}
+	Actor->SetTargetWidthCm(FMath::Clamp(WidthCm, kHintMinWidthCm, kHintMaxWidthCm));
+
+	// Depth precision falls off with distance, so a fixed 20 cm lift z-fights the
+	// road far away and floats visibly up close. Scale it with the view distance,
+	// and keep a floor so the band never sinks into the tarmac.
+	const float LiftCm = FMath::Clamp(10.f + DepthCm * 0.0008f, 10.f, 60.f);
+	Actor->SetLiftCm(LiftCm);
+
+	// Pac-man: the eaten part is only hidden while the ego is really driving. A
+	// preview leaves the whole line on screen -- the ego exists there too, parked
+	// at the route start, and cutting at that point would look like a bug.
+	const bool bRunning =
+		PolledSessionState == TEXT("running") || PolledSessionState == TEXT("stopping");
+	Actor->SetEgoPose(PolledEgoCm, bPolledEgoValid && bRunning);
+
+	// Two renderers, one switch each: the backend draws the debug overlay itself
+	// when it is told "debug", and this actor draws the mesh when it is told
+	// "mesh". Visibility is therefore "the operator wants it" *and* "the mesh is
+	// the renderer in charge".
+	const bool bRendererIsMesh = PolledRouteRenderer != TEXT("debug");
+	if (bRendererIsMesh != bRouteRendererIsMesh)
+	{
+		bRouteRendererIsMesh = bRendererIsMesh;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("route hint: renderer is %s, the mesh %s"),
+			bRouteRendererIsMesh ? TEXT("mesh") : TEXT("debug (world.debug.draw_line)"),
+			bRouteRendererIsMesh ? TEXT("paints") : TEXT("stays hidden"));
+	}
+	Actor->SetHintVisible(bRouteHintVisible && bRouteRendererIsMesh);
+	if (bPolledRouteColorKnown)
+	{
+		Actor->SetHintColor(PolledRouteColor);
+	if (!PolledRouteMaterial.IsEmpty())
+	{
+		Actor->SetMaterialPath(PolledRouteMaterial);
+	}
+	}
+
+	if (UI.IsValid())
+	{
+		UI->SetRouteHintVisible(bRouteHintVisible);
+		UI->SetRouteRendererIsMesh(bRouteRendererIsMesh);
+	}
+
+	// Diagnostics: one line every five seconds. A capture is only evidence if it
+	// can be paired with what the camera, the viewport and the actor actually
+	// held at that instant, so log them together rather than guessing from pixels.
+	const double DiagNow = FPlatformTime::Seconds();
+	if (DiagNow - LastRouteHintDiagTime > 5.0)
+	{
+		LastRouteHintDiagTime = DiagNow;
+		FVector Origin = FVector::ZeroVector;
+		FVector Extent = FVector::ZeroVector;
+		Actor->GetActorBounds(false, Origin, Extent);
+		const FVector CamLoc = CameraRig.HasCurrentPose() ? CameraRig.GetCurrentLocation() : FVector::ZeroVector;
+		FIntPoint ViewSize = FIntPoint::ZeroValue;
+		if (GEngine != nullptr && GEngine->GameViewport != nullptr && GEngine->GameViewport->Viewport != nullptr)
+		{
+			ViewSize = GEngine->GameViewport->Viewport->GetSizeXY();
+		}
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("route hint: state %s | cam %s mode %s viewport %dx%d | hint %s (mesh %d) target width %.0f cm ")
+			TEXT("| actor bounds centre %s extent %s | points %d"),
+			*PolledSessionState, *CamLoc.ToCompactString(), *CameraRig.DescribeMode(),
+			ViewSize.X, ViewSize.Y, Actor->IsHintVisible() ? TEXT("visible") : TEXT("hidden"),
+			bRouteRendererIsMesh ? 1 : 0,
+			Actor->GetTargetWidthCm(), *Origin.ToCompactString(), *Extent.ToCompactString(),
+			Actor->GetRoutePointCount());
+
+		// What the renderer is actually looking through: the rig pose above is only
+		// what the module *asked* for, and those two have disagreed on screen.
+		if (APlayerController* DiagnosticPC = PlayerControllerPtr.Get())
+		{
+			const APlayerCameraManager* Pcam = DiagnosticPC->PlayerCameraManager;
+			const AActor* ViewTarget = DiagnosticPC->GetViewTarget();
+			const APawn* Pawn = DiagnosticPC->GetPawn();
+			UE_LOG(LogTestPlatform, Log,
+				TEXT("route hint: render camera %s fov %.1f | view target %s | pawn %s %s"),
+				Pcam != nullptr ? *Pcam->GetCameraLocation().ToCompactString() : TEXT("none"),
+				Pcam != nullptr ? Pcam->GetFOVAngle() : 0.f,
+				ViewTarget != nullptr ? *ViewTarget->GetName() : TEXT("none"),
+				Pawn != nullptr ? *Pawn->GetName() : TEXT("none"),
+				Pawn != nullptr ? *Pawn->GetActorLocation().ToCompactString() : TEXT(""));
+		}
+	}
+}
+
+void FTestPlatformModule::RequestRoutePlan()
+{
+	const FString SessionId = LastPolledSessionId;
+	if (SessionId.IsEmpty() || bRoutePlanInFlight)
+	{
+		return;
+	}
+	bRoutePlanInFlight = true;
+	LastRoutePlanAttempt = FPlatformTime::Seconds();
+	if (!RouteHintApi.IsValid())
+	{
+		// A private instance: the panel's API object carries its own pending-request
+		// counters, and a plan fetch must not disturb them.
+		RouteHintApi = MakeShared<FTestPlatformApi>();
+	}
+	RouteHintApi->FetchPlan(SessionId,
+		[this, SessionId](bool bOk, const TArray<FVector>& PointsCm, const FString& Error)
+		{
+			OnRoutePlanResponse(SessionId, bOk, PointsCm, Error);
+		});
+}
+
+void FTestPlatformModule::OnRoutePlanResponse(const FString& SessionId, bool bOk,
+	const TArray<FVector>& PointsCm, const FString& Error)
+{
+	bRoutePlanInFlight = false;
+	if (!bOk)
+	{
+		UE_LOG(LogTestPlatform, Warning, TEXT("route hint: plan %s failed: %s"),
+			*SessionId, *Error);
+		return;
+	}
+	RouteHintSessionId = SessionId;
+	RouteHintPointCount = PointsCm.Num();
+	RouteHintLengthCm = 0.f;
+	for (int32 Index = 1; Index < PointsCm.Num(); ++Index)
+	{
+		RouteHintLengthCm += FVector::Dist(PointsCm[Index - 1], PointsCm[Index]);
+	}
+	if (ARouteHintActor* Actor = RouteHintActor.Get())
+	{
+		Actor->SetRoute(PointsCm);
+		Actor->SetHintVisible(bRouteHintVisible);
+	}
+	UE_LOG(LogTestPlatform, Log, TEXT("route hint: plan %s -> %d points, %.0f m"),
+		*SessionId, PointsCm.Num(), RouteHintLengthCm / 100.f);
+}
+
+void FTestPlatformModule::ApplySessionRouteState(const TSharedPtr<FJsonObject>& Root)
+{
+	if (!Root.IsValid())
+	{
+		return;
+	}
+	Root->TryGetStringField(TEXT("state"), PolledSessionState);
+
+	const TSharedPtr<FJsonObject>* Route = nullptr;
+	if (Root->TryGetObjectField(TEXT("route"), Route) && Route && Route->IsValid())
+	{
+		int32 Points = 0;
+		if ((*Route)->TryGetNumberField(TEXT("points"), Points))
+		{
+			PolledRoutePoints = Points;
+		}
+		bool bVisible = false;
+		if ((*Route)->TryGetBoolField(TEXT("visible"), bVisible))
+		{
+			bPolledRouteVisible = bVisible;
+			bPolledRouteVisibleKnown = true;
+		}
+		double Value = 0.0;
+		if ((*Route)->TryGetNumberField(TEXT("width_px_overview"), Value))
+		{
+			PolledRouteWidthOverviewPx = static_cast<float>(Value);
+		}
+		if ((*Route)->TryGetNumberField(TEXT("width_px_follow"), Value))
+		{
+			PolledRouteWidthFollowPx = static_cast<float>(Value);
+		}
+		if ((*Route)->TryGetNumberField(TEXT("width_lane_ratio"), Value))
+		{
+			PolledRouteWidthLaneRatio = static_cast<float>(Value);
+		}
+		if ((*Route)->TryGetNumberField(TEXT("lane_width_m"), Value) && Value > 0.0)
+		{
+			PolledRouteLaneWidthCm = static_cast<float>(Value) * 100.f;
+		}
+		(*Route)->TryGetStringField(TEXT("width_mode"), PolledRouteWidthMode);
+		// Which renderer the backend says is painting. "debug" means the old
+		// world.debug.draw_line overlay is drawing the route and this actor must
+		// stay hidden, so the two never paint the same line twice.
+		(*Route)->TryGetStringField(TEXT("renderer"), PolledRouteRenderer);
+		// Material asset of the band ("" = the actor's default). Swappable while
+		// a run is live, which is how the band's look is compared without a
+		// rebuild; an empty value leaves the current material alone.
+		(*Route)->TryGetStringField(TEXT("material"), PolledRouteMaterial);
+		// Colour travels beside the width and is shared by both renderers; the
+		// mesh takes it as its band tint. Parsed here so a bad value falls back
+		// to the actor's own default instead of blanking the hint out.
+		FString ColourHex;
+		if ((*Route)->TryGetStringField(TEXT("color"), ColourHex) && ColourHex.Len() >= 6)
+		{
+			ColourHex.RemoveFromStart(TEXT("#"));
+			if (ColourHex.Len() == 6
+				&& ColourHex.IsNumeric())
+			{
+				const int32 R = FParse::HexNumber(*ColourHex.Mid(0, 2));
+				const int32 G = FParse::HexNumber(*ColourHex.Mid(2, 2));
+				const int32 B = FParse::HexNumber(*ColourHex.Mid(4, 2));
+				PolledRouteColor = FLinearColor::FromSRGBColor(
+					FColor(static_cast<uint8>(R), static_cast<uint8>(G), static_cast<uint8>(B)));
+				bPolledRouteColorKnown = true;
+			}
+		}
+	}
+	else
+	{
+		PolledRoutePoints = 0;
+	}
+
+	// The ego pose is what the pac-man cut is made of, so it has to survive a
+	// poll that carries no ego (session still starting): the previous pose stays
+	// valid until the next answer replaces it.
+	const TSharedPtr<FJsonObject>* Ego = nullptr;
+	if (Root->TryGetObjectField(TEXT("ego"), Ego) && Ego && Ego->IsValid())
+	{
+		double X = 0.0;
+		double Y = 0.0;
+		double Z = 0.0;
+		const bool bHasX = (*Ego)->TryGetNumberField(TEXT("x"), X);
+		const bool bHasY = (*Ego)->TryGetNumberField(TEXT("y"), Y);
+		if (bHasX && bHasY)
+		{
+			(*Ego)->TryGetNumberField(TEXT("z"), Z);
+			// CARLA metres -> world centimetres.
+			PolledEgoCm = FVector(X * 100.0, Y * 100.0, Z * 100.0);
+			bPolledEgoValid = true;
+			return;
+		}
+	}
+	if (PolledSessionState == TEXT("none"))
+	{
+		bPolledEgoValid = false;
+	}
+}
+
+void FTestPlatformModule::SetRouteHintVisible(bool bVisible, bool bPostToBackend)
+{
+	if (bRouteHintVisible != bVisible)
+	{
+		UE_LOG(LogTestPlatform, Log, TEXT("route hint: %s"),
+			bVisible ? TEXT("shown") : TEXT("hidden"));
+	}
+	bRouteHintVisible = bVisible;
+	// The backend copy of this switch is posted below; ignore the poll's echo of
+	// the old value until it has had time to land.
+	LastRouteToggleTime = FPlatformTime::Seconds();
+	if (ARouteHintActor* Actor = RouteHintActor.Get())
+	{
+		Actor->SetHintVisible(bVisible);
+	}
+	if (bPostToBackend && !LastPolledSessionId.IsEmpty())
+	{
+		if (!RouteHintApi.IsValid())
+		{
+			RouteHintApi = MakeShared<FTestPlatformApi>();
+		}
+		// Same endpoint the panel's old 显示/隐藏路线 chips used, so the backend's
+		// run config remembers the choice for the next launch.
+		RouteHintApi->SetRoute(LastPolledSessionId, bVisible, true, FString(),
+			[](bool bOk, const FString& Error)
+			{
+				if (!bOk)
+				{
+					UE_LOG(LogTestPlatform, Warning,
+						TEXT("route hint: backend did not take the switch: %s"), *Error);
+				}
+			});
 	}
 }
 
