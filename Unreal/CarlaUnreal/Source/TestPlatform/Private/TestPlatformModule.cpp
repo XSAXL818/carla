@@ -2578,7 +2578,7 @@ namespace
 	constexpr float kFollowStandInDepthCm = 2160.f;    // 21.6 m, the chase camera
 
 	/** A hint narrower than this disappears at overview depth. */
-	constexpr float kHintMinWidthCm = 150.f;
+	constexpr float kHintMinWidthCm = 40.f;
 	/** And this is already a slab, not a line. */
 	constexpr float kHintMaxWidthCm = 3000.f;
 	/**

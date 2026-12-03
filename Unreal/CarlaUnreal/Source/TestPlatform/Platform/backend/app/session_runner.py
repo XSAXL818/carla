@@ -176,7 +176,7 @@ _ROUTE_WIDTH = {
     "mode": "lane_ratio",
     "follow_px": 26.0,
     "overview_px": 4.0,
-    "lane_ratio": 0.43,        # only used when mode == "lane_ratio"
+    "lane_ratio": 0.28,        # only used when mode == "lane_ratio"
     # Which of the two renderers paints the route.
     # "mesh"  -- the panel's own geometry (ARouteHintActor: a translucent, unlit
     #            band on the road that the module draws from /plan.json). It is
