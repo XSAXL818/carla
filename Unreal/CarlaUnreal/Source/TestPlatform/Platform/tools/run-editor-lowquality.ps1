@@ -33,6 +33,14 @@
 #   pwsh -File run-editor-lowquality.ps1 -Map /Game/Carla/Maps/Town05_Opt -ForceUI   # panel forced on
 #   pwsh -File run-editor-lowquality.ps1 -Backend 127.0.0.1:8791   # non-default backend endpoint
 #   pwsh -File run-editor-lowquality.ps1 -KillExisting  # kill an editor that is already open
+#   pwsh -File run-editor-lowquality.ps1 -Monitor secondary -ResX 1920 -ResY 1080   # clamp to the 2nd screen
+#
+# -Monitor picks the display the window is confined to (primary = default,
+# secondary, or a 1-based screen index). The requested -ResX/-ResY are clamped to
+# that screen's work area - the taskbar is excluded - and the window is moved
+# there once it exists, because the engine opens it at whatever position the last
+# session saved and UE's own -WinX/-WinY do not take effect in this version. That
+# saved position is why a launch used to straddle two monitors.
 #
 # An editor / CarlaUnreal / LiveCodingConsole that is already running is only
 # *reported* by default: the launch is refused with exit code 3, because an open
@@ -43,6 +51,10 @@ param(
     [int]$ResX = 1280,
     [int]$ResY = 720,
     [int]$Screen = 70,
+    # the display the window must stay inside: primary (default), secondary, or a
+    # 1-based index into [System.Windows.Forms.Screen]::AllScreens. -ResX/-ResY are
+    # clamped to its work area (taskbar excluded) and the window is moved onto it.
+    [string]$Monitor = 'primary',
     [switch]$HighQuality,
     [switch]$ShowFps,
     [string]$Backend = 'http://127.0.0.1:8765',
@@ -219,6 +231,198 @@ $panelText = if ($panelExpected) {
     'off (not an entry map)'
 }
 
+# ---------------------------------------------------------------------------
+# 目标显示器：窗口必须完整落在所选那块屏的 work area 内，而不是横跨两块屏。
+#
+# 实测（2026-12-05，本机 Windows 11 + UE 5.8，两屏缩放不同）：
+#   DISPLAY2 主屏  bounds x=0 .. 1920       work 1920x1032
+#   DISPLAY1 副屏  bounds x=-2560 .. -853   work 1707x1019（缩放后的逻辑尺寸）
+#   请求 1920x1080 启动后窗口 L=-2568 T=-31 R=-632 B=1027 -> 1936x1058：左上角
+#   落在副屏原点，右边溢出 221 px 压在两屏之间，看上去就是「每次都跨屏幕」。
+#   成因是引擎启动时套用了 Saved/Config 里上一次会话保存的窗口位置/尺寸；
+#   UE 的 -WinX/-WinY 在本版本实测不生效，所以位置只能在窗口出现后用
+#   SetWindowPos 兜底，并且要再确认一次，因为引擎可能又自己套用一遍旧位置。
+#
+# 非客户区（边框/标题栏）实测常量：窗口外框比客户区宽约 16 px、高约 39 px
+# （左右各 8 px 边框；标题栏 31~32 px 加下边框 8 px）。它们只用于预留余量，
+# 真正的判据是启动后的 GetWindowRect 自检：越界就再修，三次仍越界才报警。
+$NonClientWidth = 16   # 实测：1920 客户区 -> 1936 外框
+$NonClientHeight = 39  # 实测：标题栏 + 上下边框
+$MinWindowWidth = 640
+$MinWindowHeight = 480
+
+function Get-TargetScreen {
+    param([string]$Name)
+    if (-not ('System.Windows.Forms.Screen' -as [type])) {
+        Add-Type -AssemblyName System.Windows.Forms
+    }
+    $screens = @([System.Windows.Forms.Screen]::AllScreens)
+    if ($screens.Count -eq 0) { return $null }
+    $text = "$Name".Trim()
+    if ($text -eq '') { $text = 'primary' }
+    $index = 0
+    if ([int]::TryParse($text, [ref]$index)) {
+        if ($index -lt 1 -or $index -gt $screens.Count) {
+            Stop-Clean ("invalid -Monitor value: '{0}' (this machine reports {1} screen(s); use primary, secondary or 1..{1})" -f `
+                $Name, $screens.Count)
+        }
+        return $screens[$index - 1]
+    }
+    switch ($text.ToLowerInvariant()) {
+        'primary' { return @($screens | Where-Object { $_.Primary })[0] }
+        'secondary' {
+            $others = @($screens | Where-Object { -not $_.Primary })
+            if ($others.Count -eq 0) {
+                Write-Warning "-Monitor secondary: only one screen is attached right now; using the primary screen."
+                return @($screens | Where-Object { $_.Primary })[0]
+            }
+            return $others[0]
+        }
+        default {
+            Stop-Clean ("invalid -Monitor value: '{0}' (use primary, secondary or a 1-based screen index)" -f $Name)
+        }
+    }
+}
+
+function Get-ScreenShortName($ScreenInfo) {
+    if (-not $ScreenInfo) { return 'unknown' }
+    return ($ScreenInfo.DeviceName -split '\\')[-1]
+}
+
+# A runtime desktop is not guaranteed (hidden session, CI), so a failure here
+# disables placement with a warning instead of aborting the launch: the run
+# itself does not depend on it.
+$targetScreen = $null
+try {
+    $targetScreen = Get-TargetScreen -Name $Monitor
+} catch {
+    Write-Warning ("window placement disabled: cannot read the screen list ({0})" -f $_.Exception.Message)
+}
+
+$requestedResX = $ResX
+$requestedResY = $ResY
+$windowArea = $null
+$screenName = 'unknown'
+if ($targetScreen) {
+    $screenName = Get-ScreenShortName $targetScreen
+    $windowArea = $targetScreen.WorkingArea
+    # Clamp the client size, not the window size: the engine treats -ResX/-ResY as
+    # the render/viewport size, so the outer frame is that plus the non-client
+    # margins measured above.
+    $maxResX = [Math]::Max($MinWindowWidth, $windowArea.Width - $NonClientWidth)
+    $maxResY = [Math]::Max($MinWindowHeight, $windowArea.Height - $NonClientHeight)
+    $didClamp = $false
+    if ($ResX -gt $maxResX) { $ResX = $maxResX; $didClamp = $true }
+    if ($ResY -gt $maxResY) { $ResY = $maxResY; $didClamp = $true }
+    Write-Host ("target monitor: {0} ({1}) work area x={2}..{3} y={4}..{5} ({6}x{7})" -f `
+        $screenName, $(if ($targetScreen.Primary) { 'primary' } else { 'secondary' }),
+        $windowArea.Left, ($windowArea.Left + $windowArea.Width),
+        $windowArea.Top, ($windowArea.Top + $windowArea.Height),
+        $windowArea.Width, $windowArea.Height) -ForegroundColor DarkGray
+    if ($didClamp) {
+        Write-Host ("requested {0}x{1} -> clamped to {2}x{3} ({4} work {5}x{6})" -f `
+            $requestedResX, $requestedResY, $ResX, $ResY, $screenName, $windowArea.Width, $windowArea.Height) `
+            -ForegroundColor Yellow
+    } else {
+        Write-Host ("requested {0}x{1} fits {2} work area, not clamped" -f `
+            $ResX, $ResY, $screenName) -ForegroundColor DarkGray
+    }
+}
+
+# Win32 兜底定位用的薄封装。UE 不开在目标屏上，参数层面也没有可用开关。
+if (-not ('DshWindowPlacement' -as [type])) {
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class DshWindowPlacement
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+
+    // The largest visible, titled top-level window of that process: the engine's
+    // splash screen belongs to the same process and is far smaller, so picking the
+    // biggest window skips it.
+    public static IntPtr FindLargestWindow(int processId, int minWidth, int minHeight)
+    {
+        IntPtr best = IntPtr.Zero;
+        long bestArea = 0;
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            if ((int)pid != processId) return true;
+            if (!IsWindowVisible(hWnd)) return true;
+            if (GetWindowTextLength(hWnd) == 0) return true;
+            RECT r;
+            if (!GetWindowRect(hWnd, out r)) return true;
+            int w = r.Right - r.Left;
+            int h = r.Bottom - r.Top;
+            if (w < minWidth || h < minHeight) return true;
+            long area = (long)w * h;
+            if (area > bestArea) { bestArea = area; best = hWnd; }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+
+    public static bool TryGetRect(IntPtr hWnd, out int left, out int top, out int right, out int bottom)
+    {
+        RECT r;
+        if (!GetWindowRect(hWnd, out r)) { left = 0; top = 0; right = 0; bottom = 0; return false; }
+        left = r.Left; top = r.Top; right = r.Right; bottom = r.Bottom;
+        return true;
+    }
+}
+'@
+    } catch {
+        Write-Warning ("window placement disabled: cannot compile the Win32 helper ({0})" -f $_.Exception.Message)
+        $targetScreen = $null
+    }
+}
+
+function Get-UeWindowHandle {
+    param([System.Diagnostics.Process]$Process, [int]$TimeoutSeconds)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if ($Process.HasExited) { return [IntPtr]::Zero }
+        $handle = [DshWindowPlacement]::FindLargestWindow($Process.Id, $MinWindowWidth, $MinWindowHeight)
+        if ($handle -ne [IntPtr]::Zero) { return $handle }
+        Start-Sleep -Milliseconds 250
+    }
+    return [IntPtr]::Zero
+}
+
+function Test-WindowInsideArea {
+    param([int]$Left, [int]$Top, [int]$Right, [int]$Bottom, $Area)
+    return ($Left -ge $Area.Left -and $Top -ge $Area.Top -and
+        $Right -le ($Area.Left + $Area.Width) -and $Bottom -le ($Area.Top + $Area.Height))
+}
+
+function Format-WindowRect {
+    param([int]$Left, [int]$Top, [int]$Right, [int]$Bottom)
+    return ("L={0} T={1} R={2} B={3} ({4}x{5})" -f $Left, $Top, $Right, $Bottom, ($Right - $Left), ($Bottom - $Top))
+}
+
 if ($ResolveOnly) {
     # Proof-of-classification line, emitted before any process is touched. The
     # package column is the short name expanded to the whitelist's full path,
@@ -228,6 +432,13 @@ if ($ResolveOnly) {
     $engineArg = if ($resolvedMap -eq '') { 'none' } else { $resolvedMap }
     Write-Host ("MAPRESOLVE map='{0}' package='{1}' panel={2} ready='{3}' engineArg='{4}'" -f `
         $shownMap, $resolvedMap, $panelText, $readyPattern, $engineArg)
+    # The resolution after clamping, so a report can tell what the run would ask
+    # the engine for without launching it.
+    $clampedText = if ($ResX -ne $requestedResX -or $ResY -ne $requestedResY) { 'true' } else { 'false' }
+    $areaText = if ($windowArea) { "{0}x{1}" -f $windowArea.Width, $windowArea.Height } else { 'unknown' }
+    Write-Host ("WINDOWRESOLVE requested='{0}x{1}' final='{2}x{3}' monitor='{4}' workArea='{5}' clamped={6} placement='{7}'" -f `
+        $requestedResX, $requestedResY, $ResX, $ResY, $screenName, $areaText, $clampedText,
+        $(if ($targetScreen) { 'setwindowpos' } else { 'disabled' }))
     exit 0
 }
 
@@ -339,8 +550,60 @@ $mapText = if ($Map -eq '') {
 } else {
     $Map
 }
-Write-Host "launching CARLA (editor/game path) ${ResX}x${ResY} screen=$Screen map=$mapText panel=$panelText" -ForegroundColor Cyan
+Write-Host "launching CARLA (editor/game path) ${ResX}x${ResY} screen=$Screen monitor=$screenName map=$mapText panel=$panelText" -ForegroundColor Cyan
 $editor = Start-Process -FilePath $engine -ArgumentList $arguments -PassThru
+
+# 窗口一出现就把它按到目标屏：引擎自己套用的是 Saved/Config 里上一次会话的位置
+# （副屏原点），参数层面没有可靠的开关（-WinX/-WinY 实测无效）。定位后再用
+# GetWindowRect 自检，越界重试，三次仍越界才报警——不静默假装成功。
+if ($targetScreen) {
+    $windowHandle = Get-UeWindowHandle -Process $editor -TimeoutSeconds 20
+    if ($windowHandle -eq [IntPtr]::Zero) {
+        Write-Warning ("no editor window appeared within 20 s; cannot place it on {0}" -f $screenName)
+    } else {
+        $rectLeft = 0; $rectTop = 0; $rectRight = 0; $rectBottom = 0
+        $inside = $false
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            if ($editor.HasExited) { break }
+            if (-not [DshWindowPlacement]::TryGetRect($windowHandle, [ref]$rectLeft, [ref]$rectTop, [ref]$rectRight, [ref]$rectBottom)) {
+                Write-Warning "GetWindowRect failed; cannot verify the window position"
+                break
+            }
+            # Never grow the window past the work area: the frame margins above are
+            # measured, not guaranteed, so an oversize window is shrunk here too.
+            $targetWidth = [Math]::Min($rectRight - $rectLeft, $windowArea.Width)
+            $targetHeight = [Math]::Min($rectBottom - $rectTop, $windowArea.Height)
+            $null = [DshWindowPlacement]::SetWindowPos($windowHandle, [IntPtr]::Zero,
+                $windowArea.Left, $windowArea.Top, $targetWidth, $targetHeight,
+                ([DshWindowPlacement]::SWP_NOZORDER -bor [DshWindowPlacement]::SWP_NOACTIVATE))
+            Start-Sleep -Milliseconds 700
+            if (-not [DshWindowPlacement]::TryGetRect($windowHandle, [ref]$rectLeft, [ref]$rectTop, [ref]$rectRight, [ref]$rectBottom)) { break }
+            $inside = Test-WindowInsideArea -Left $rectLeft -Top $rectTop -Right $rectRight -Bottom $rectBottom -Area $windowArea
+            Write-Host ("window placement attempt {0}: {1} inside {2}? {3}" -f `
+                $attempt, (Format-WindowRect $rectLeft $rectTop $rectRight $rectBottom), $screenName, $inside) `
+                -ForegroundColor DarkGray
+            if (-not $inside) { continue }
+            # 引擎在启动收尾时还会再套用一次保存的位置/尺寸，所以确认一遍再走。
+            Start-Sleep -Milliseconds 900
+            if ($editor.HasExited) { break }
+            if (-not [DshWindowPlacement]::TryGetRect($windowHandle, [ref]$rectLeft, [ref]$rectTop, [ref]$rectRight, [ref]$rectBottom)) { break }
+            $inside = Test-WindowInsideArea -Left $rectLeft -Top $rectTop -Right $rectRight -Bottom $rectBottom -Area $windowArea
+            if ($inside) { break }
+            Write-Host "the engine re-applied its saved window position; fixing it again" -ForegroundColor DarkGray
+        }
+        $null = [DshWindowPlacement]::TryGetRect($windowHandle, [ref]$rectLeft, [ref]$rectTop, [ref]$rectRight, [ref]$rectBottom)
+        $inside = Test-WindowInsideArea -Left $rectLeft -Top $rectTop -Right $rectRight -Bottom $rectBottom -Area $windowArea
+        Write-Host ("WINDOWCHECK monitor={0} work=L{1} T{2} R{3} B{4} rect={5} inside={6}" -f `
+            $screenName, $windowArea.Left, $windowArea.Top,
+            ($windowArea.Left + $windowArea.Width), ($windowArea.Top + $windowArea.Height),
+            (Format-WindowRect $rectLeft $rectTop $rectRight $rectBottom), $inside) `
+            -ForegroundColor $(if ($inside) { 'Green' } else { 'Red' })
+        if (-not $inside) {
+            Write-Warning ("the window is still outside {0}'s work area after 3 placement attempts: {1}. The engine keeps restoring a saved position/size; close it and check Saved/Config/WindowsEditor/GameUserSettings.ini (WindowPosX/WindowPosY) if this persists." -f `
+                $screenName, (Format-WindowRect $rectLeft $rectTop $rectRight $rectBottom))
+        }
+    }
+}
 
 $logs = Join-Path (Split-Path $project) 'Saved\Logs'
 $deadline = (Get-Date).AddMinutes(8)
