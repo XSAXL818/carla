@@ -206,3 +206,173 @@
   with no request issued`、`FINAL backend pid=31644 alive=False`）、`selfheal2.log`
   （`STEP 4 preview after the editor came back: state=preview in 276.7s`、`last_error='shared CARLA client
   lost its simulator'` → 恢复）、`selfheal-backend.err.log`（`failed to destroy actor 170 …` 那几行）。
+
+## ToolsetLibrary 属性访问：嵌套结构体属性（SplineMeshComponent）
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork，Unreal MCP toolsets（ObjectTools.set_properties）
+- 现象：对 SplineMeshComponent 调 SetObjectProperties，StartPos/StartTangent/EndPos/EndTangent/StartScale/EndScale 全部报 "could not be set"，GetObjectProperties 读同样名字也失败。
+- 根因：这些字段不是组件的直接 UPROPERTY，而是嵌在组件的 `SplineParams`（FSplineMeshParams）结构里。
+- 做法：嵌套传值，如 `{"SplineParams": {"StartPos": {"x":..,"y":..,"z":..}, "StartScale": {"x":..,"y":..}}}`；ForwardAxis 是直接属性，枚举用短名 "X"。
+- 别再试：不要平铺传 StartPos，也不要怀疑属性名拼错。
+- 证据：`Engine/Classes/Components/SplineMeshComponent.h` 124-125 行（SplineParams 成员）；嵌套写入后 readback 返回完整 SplineParams JSON。
+
+## ToolsetRegistry JSON-RPC 用裸 HTTP 驱动 MCP 时的几个坑
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork，MCP 端口 6256（来自 EditorPerProjectUserSettings.ini）
+- 现象：(1) schema 没有必填字段的工具（find_actors、AssetTools.delete、CaptureViewport）传 "{}" 被拒："input params are required / incoming is empty"；(2) 长响应按 SSE 分行发 `data:`，朴素 JSON 解析直接炸。
+- 做法：(1) 把 schema 声明的所有顶层字段都传占位值（find_actors 需要 `name=""`、`tag=""`、`collision_channels=[]` 三样都带；CaptureViewport 需要完整 annotations 对象含 gridSpacing/gridExtent/gridHeight/maxLabelDistance/classFilter/maxLabels）；(2) SSE 解析按空行切事件、事件内拼接所有 `data:` 行。
+- 别再试：不要只传"必填"字段——报错一次只提示缺一个键。
+- 证据：报错逐个点名缺键；补占位后全部成功。
+
+## MaterialEditingLibrary：未命名输入 pin 的名字是 "None"，绑定到 GetInput(0)
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork（凡使用 connect_material_expressions 的场景都适用）
+- 现象：用 MCP 连材质图，辅助函数把 pin 名 "None" 当无效值跳过，Divide 被静默接到 Clamp 的 Min 引脚 → 着色器报 "Missing Clamp input"；换 "" 又在新建材质上报 "Missing ComponentMask input"。
+- 根因：GetExpressionInputByName 里 FName("None")==NAME_None → 返回 GetInput(0)，所以 "None" 就是未命名单输入 pin（ComponentMask/Abs/Frac/OneMinus/Clamp 主输入）的正确名字；过滤掉 "None" 的逻辑会掉到别的引脚（如 Clamp 的 Min）。
+- 做法：单输入节点显式传 to_input_name="None"；多输入节点用 "A"/"B"。验证连线用 recompile（会带节点名报错），别信 get_expression_inputs（会报幻影连线）。
+- 别再试：不要用 "" 连单输入节点，也不要在 pin 解析里排除 "None"。
+- 证据：`Engine/Source/Editor/MaterialEditor/Private/MaterialEditingLibrary.cpp` 的 GetExpressionInputByName；修正后完整的 FH6 风格赛车线材质一次编译通过。
+
+## MaterialTools.get_expressions 读的是"已保存状态"，不是内存新增
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork，MaterialTools.get_expressions
+- 现象：add_expression/connect_expressions 之后立刻枚举，返回滞后或空列表，"找刚加的节点"时灵时不灵。
+- 做法：先对材质调 AssetTools.save_assets 再枚举；更好的做法是根本不枚举——同一个脚本里直接用 add_expression 返回的引用。另注：ProgrammaticToolset 脚本失败可能留下半成品状态，AssetTools.delete 对未保存资产返回 false——宁可换新资产名也不要复用被污染的。
+- 别再试：不要假设枚举能看到未保存的节点。
+- 证据：显式 save_assets 后 count 从 0 变 3，多次复现。
+
+## 半透明线条网格默认投阴影：隐藏段（Opacity=0）也投全影，特定视角像"黑条"
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork，赛道线路径线（SplineMesh + 半透明 Unlit 材质）
+- 现象：地面贴线（组件在地面 2cm 上方）+ 平行光下，换视角后地面出现一条纯黑条纹，方向沿 -X，疑似"材质坏了变黑"。材质参数、MI 覆盖、输出连线、着色器编译检查全部正常。
+- 根因：SplineMeshComponent 默认 CastShadow=true；半透明 Unlit 材质仍投全影，且被 CarProgress 遮罩隐藏的段（Opacity=0）不参与渲染但照常投影 → 地面上出现与线重合的黑影，浅视角下比发光线本身更显眼。
+- 做法：给线条组件设 CastShadow=false（set_properties {"CastShadow": false}）。发光路径线不需要自身影子。
+- 别再试：不要怀疑 LineColor/材质槽/编译错误——先用"材质检查全绿但仍黑"反推出是影子。
+- 证据：`GetLogEntries` 无编译错误 + 全参数读回正常；关阴影后视口截图黑条消失（`racingline-fixed-shadow-off.png` vs 修复前用户截图）。
+
+## 材质缺 `SplineMeshes` usage flag 时 `-game` 整条不渲染，而编辑器侧看起来「编译干净、参数正常」
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`，`M_RacingLineFX` 及其副本 `M_RacingPath` 贴在 SplineMeshActor 的 SplineMeshComponent 上
+- 现象：`-game` 跑 `L_PathLineTest` 时整条 16 m 带子完全不出现在画面里（截图 cyan% = 0.000），但同一次工作里 `recompile_material` 返回空错误数组、14 个参数读回正常、材质编辑器里连线也全对。`-game` 日志只有一行线索：`LogMaterial: Warning: Material /Game/PathLine/MI_RacingPath_Blue missing usage flag SplineMeshes! Default Material will be used in game.`
+- 根因：`UMaterial` 没勾 "Used with Spline Meshes"，`-game` 找不到对应 shader permutation → 该 mesh 回落到默认材质（不可见的灰件）。编辑器视口/材质编辑器**不做** usage flag 检查，所以「编译无错 + 参数可写可读」根本不能证明材质在游戏里能渲染。原材质 `M_RacingLineFX` 自己也没有这个 flag——这正是上一轮「带子看不见」的真因，`CarProgress`/占位方块只是叠加因素。
+- 做法：在 `UMaterial` 上 `mat.set_editor_property("used_with_spline_meshes", True)` → `recompile_material` → `save_asset`。flag 只存在于 `UMaterial`；`MaterialInstanceConstant` 没有这个属性（set 会报 `Failed to find property`），MI 跟父材质走。凡是要给 `-game`/打包用的新材质，建完就顺手把用到的 usage flag 全部补上（spline/instanced/niagara…）。
+- 别再试：不要因为 `recompile_material` 干净、参数能读回就判断「材质没问题，一定是遮挡/alpha」；先 grep 一条 `Default Material will be used`。
+- 证据：`C:\Temp\racingline-build\usage.txt`（flag False→True，recompile 空错误）；修复前 `p00.game.log` 的那行 LogMaterial 警告，修复后 `shots\p00.game.log` 里 `Default Material will be used`=0 且 `cyan%` 0.000→1.81（`shots\T008-carprogress-0.0.png`）。
+
+## `MaterialEditingLibrary.connect_material_property` 的参数序与 `connect_material_expressions` 相反（property 在最后）
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork（`unreal.MaterialEditingLibrary`，无头 `-run=pythonscript`）
+- 现象：照 C++ 习惯写 `connect_material_property(material, MP_OPACITY, expr)` → `TypeError: takes at most 3 arguments (4 given)`；去掉 name 再用 3 个位置参数 → `Failed to convert parameter 'from_expression' … Cannot nativize 'Material' as 'FromExpression'`（引擎把材质本身当成了表达式）。
+- 根因：python 侧签名是 `connect_material_property(from_expression, from_output_name, property_)`——**目标 property 在最后**；而 `connect_material_expressions(from_expression, from_output_name, to_expression, to_input_name)` 是 to 在前。两个函数名字太像，参数序刚好相反。
+- 做法：`connect_material_property(new_node, "", unreal.MaterialProperty.MP_OPACITY)`；不确定就 `MEL.<fn>.__doc__` 一眼看签名（同一份 doc 还确认了 `create_material_expression(material, class, x, y)`、`layout_material_expressions(material)`）。查「某个 property 现在接谁」用 `get_material_property_input_node(mat, MP_x)`，比枚举节点可靠。
+- 别再试：不要凭 `connect_material_expressions` 的参数序猜 `connect_material_property`；报错信息里的 `Cannot nativize 'Material' as 'FromExpression'` 就是参数序反了，不是类型问题。
+- 证据：`C:\Temp\racingline-build\probe.txt` 的 `DOC connect_material_property: X.connect_material_property(from_expression, from_output_name, property_)`；`build.txt` 修好后 `connect opacity -> opMul=… reconnected=True`、`connect emissive -> addE=… reconnected=True`。
+
+## `MaterialInstanceConstantFactoryNew` 在 5.8 没有 `initial_parent`；`-game` 抓图脚本要在 PowerShell 5.1 下跑
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`；DSH 的 `pwsh`（PowerShell 7.7）
+- 现象：`factory.set_editor_property("initial_parent", mat)` 抛 `Failed to find property 'initial_parent'`；另一头，把 T-007 那套 `PrintWindow` 抓图脚本原样搬到 `pwsh` 7 下跑，`Add-Type -ReferencedAssemblies System.Drawing` 编译失败并报 `CS0246: 未能找到类型或命名空间名"List<>"`（7 下显式给 ReferencedAssemblies 会把默认引用换掉）。
+- 做法：MI 先 `create_asset` 再 `mi.set_editor_property("parent", mat)`（也可用 MaterialEditingLibrary 的 setter），最后 `save_asset`；抓图脚本用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File xxx.ps1`（5.1）跑，`Bitmap`/`PrintWindow(PW_RENDERFULLCONTENT=3)` 那套原样可用。
+- 别再试：不要为 `initial_parent` 去找别的 factory 参数；也不要在 PowerShell 7 里逐个补 `System.Collections` 之类引用，换 `powershell.exe` 更快。
+- 证据：`C:\Temp\racingline-build\build.txt` 里两条 `initial_parent on factory failed` 之后 MI 仍成功保存；`cap.ps1` 在 `powershell.exe` 下 `CAP … PrintWindow=True`。
+## Town10HD（CARLA 地图）不吃 emissive：Unlit / Emissive 一律黑，只有 BaseColor 会画
+
+- 日期：2026-12-03
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`；地图 `Town10HD_Opt`；`-game` + 后端 8765
+- 现象：同一条 spline 带子上（同一 actor、同一几何、同一 MID 参数读回正常），`BLEND_TRANSLUCENT`、`BLEND_OPAQUE`、`BLEND_MASKED` 三种 blend 下**只要颜色走 `MP_EMISSIVE_COLOR`**，屏幕上就是一条近纯黑带（带内 1–5，场景真实影子 14–34）；换成 `VertexColorMaterial`（opaque，Lit，BaseColor 生效）同一条带子正常可见。同一份材质在 `L_PathLineTest` 里却是亮青色发光带。
+- 根因：**这张图的渲染路径把 emissive 项丢了，BaseColor 项照常**。不是半透明通道（masked/opaque 一样黑）、不是 UV/顶点（CPU 日志 1086 verts/uvs 正常）、不是 usage flag（`Default Material will be used` 0 次）、不是 MID 参数（回读 LineColor/Boost/Opacity 全对）。Unlit 材质只输出 emissive，所以 unlit 恒黑；Lit 材质在 BaseColor 上有东西就看得见。
+- 做法：把「图案色」那条链（原接 `MP_EMISSIVE_COLOR` 的 `Add_1`）**再接到 `MP_BASE_COLOR`**，`shading_model` 改 `MSM_DEFAULT_LIT`，alpha 链接 `MP_OPACITY_MASK`（`BLEND_MASKED`，clip 0.5），emissive 保留一份 ×0.5 给尊重 emissive 的场景。参数名/默认值一个不动。带子立刻可见（主色 (162,230,233)）。
+- 别再试：不要在 Town10HD 里用 emissive 做「发光」判据，也不要再拿半透明 cvar（`r.SeparateTranslucency`/TSR/DLSS）当嫌疑；先做一个 **常量洋红 emissive 的 3×blend 矩阵**（3 张图、10 分钟）就能定位到「emissive 项」。
+- 证据：`C:\Temp\t009r3\`——`P1-magenta-translucent.png` / `P2-magenta-opaque.png` / `P3-magenta-masked.png` 全黑带，`Q-M_DebugLitBase.png` 洋红带出现，`Q-M_DebugLitEmit.png` 黑带，`A2-running-chase.png` 修复后的青色 chevron 带。
+
+## 更正：Town10HD 的 emissive 不是不亮，是量级差四个数量级（上面那条 2026-12-03 的结论只对了一半）
+
+- 日期：2026-12-04
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`；`Town10HD_Opt`
+- 现象：`Unlit + Opaque + Emissive = (1,0,1) ×1` 是黑带，但把同一个乘数做成参数、三档 500 / 5000 / 50000 一试：**500 暗紫可见、5000 饱和洋红、50000 过曝成粉白**。同一条带子在 500 就已经能看见。
+- 根因：这条渲染路径对 emissive 做常规 tonemap，**可见阈值在「几百」这个量级**（参考实现 `SaaS` 白天用 20000）。之前所有「emissive 死了」的探针都只用 ×1 / ×8，等于拿噪声当判据。半透明同理：量级上去以后 `BLEND_TRANSLUCENT` 一次就亮，不需要 mask/opaque 兜底。
+- 做法：发光材质一律把颜色乘一个大标量参数（本项目 `Intensity`/`GlowIntensity` **默认 2500**，青/琥珀都在这一档饱和且不过曝）；探针要按数量级做阶梯（500 / 5000 / 50000），不要只试一档。
+- 别再试：不要因为 ×1 或 ×8 的 emissive 是黑的就断言“这张图不吃 emissive”，也不要把半透明判成根因。
+- 证据：`C:\Temp\t009r4\S1-a-emit-500.png` / `S1-b-emit-5000.png` / `S1-c-emit-50000.png`；`C:\Temp\t009r5\03-chase-running.png`（Unlit+Translucent，Intensity 2500，Town10HD 实拍）。
+
+## 分段 ribbon（SplineMesh 链）会把箭头变成“一格格方块”——UV.x 每段从 0 重开
+
+- 日期：2026-12-04
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`；`ARacingLineActor`
+- 现象：180 段 `USplineMeshComponent` 的带子，用户一眼看出“一个方块一个方块堆叠”。每段一个 MID、把全局 0..1 参数按段重映射之后仍然是这样：`ChevronRepeat × span` 让每段只落一个 chevron，长路线上箭头被摊成等距方块。
+- 根因：spline 段把 UV **每段重置为 0..1**，图案必须按段重映射，跨段的图案相位与密度都不是连续的；段与段之间的切线/缩放还有肉眼可见的接缝。
+- 做法：**一条路 = 一个 `UProceduralMeshComponent`（section 0）+ 一个 MID**，站距 100 cm、末站钉总长；`UV.x` 直接写**弧长（米）**，材质里 `ChevronSpacing`/`PathDistance`/`FadeLength` 全用米——没有归一化就没有重映射，也就没有接缝。分段本来是为了绕开“半透明发黑”，那条已证伪（见上一条）。
+- 别再试：不要用“更多段 + 每段更细的重映射”去修阶梯感；先确认 UV 的单位和段数是不是问题的来源。
+- 证据：`C:\Temp\t009r5\03-chase-running.png`（连续）、`03b-chase-1to1-crop.png`（1:1 无接缝）、`30-overview-1920.png`（676 m 俯瞰整圈不断开）。
+
+## `-game` 里两个坑：`GEngine->Exec("HighResShot 1")` 不落盘；脚本 `POST /sessions/{id}/preview` 会让面板闸门关掉整轮
+
+- 日期：2026-12-04
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`；`UnrealEditor.exe -game ...` + 后端 8765
+- 现象 A：按参考实现的做法在 Tick 里 `GEngine->Exec(GetWorld(), TEXT("HighResShot 1"))`，日志连打 16 次“已截图”，`Saved/Screenshots/**` **一个文件都没有**（`-game`、null world 时这条 exec 到不了 game viewport client）。
+- 现象 B：用脚本 `POST /sessions/{id}/preview` 换图，画面再也不会出现赛车带/预览相机；日志里是 `panel gate: left the entry flow … the panel stays off for the rest of this run`。
+- 根因 B：preview 加载的“合法性”由**面板**发起时 arm（`STestPlatformUI` 点地图 → `OnPreviewRequest` 记下 `ExpectedPreviewMap` 再 POST `preview_map`）。脚本直接 POST，闸门看到的是“没人请求过的换图”，于是把 preview 相机、路线提示、`ARacingLineActor` 全部关掉；`EnsureRacingLine` 在闸门 return 之后，所以带子根本不会被 spawn。
+- 做法：A 用 `FScreenshotRequest::RequestScreenshot(FString(), false, true)`（落 `Saved/Screenshots/<Platform>/ScreenShot000NN.png`，1920x1019）。B 在无人值守跑证据时给编辑器加 **`-TestPlatformForceUI`**（模块自带的自动化覆盖），闸门恒开、面板仍可 `HidePanel()` 藏掉；或者老老实实让面板自己点地图加载。
+- 附带：`TestPlatform.Panel 0` 在这台机**打不进去**——0.5 fps 的 `-game` 窗口 Windows 判为 unresponsive，UIA 拒绝激活、`SetForegroundWindow` 失败、raw `SendInput` 也丢。要“无面板截图”就在代码里 `HidePanel()`（`FModuleManager::GetModulePtr<FTestPlatformModule>` 是 public）。
+- 证据：`C:\Temp\t009r5\stage0-launch.ps1`（最终命令行）、`Saved/Screenshots/WindowsEditor/ScreenShot00013.png`（自截图俯瞰，无面板）、`C:\Temp\t009r5\10-preview-overview-printwindow.png`（闸门关着那次的街景，就是 B 的现场）。
+
+## `save_map(world, copy_path)` 不会把当前世界切到副本；紧接着的 `save_current_level()` 存的是**原图**
+
+- 日期：2026-12-04
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`；无头 `UnrealEditor-Cmd -run=pythonscript`
+- 现象：脚本按 `load_map(原图) → save_map(副本) → 放 actor → save_current_level()` 跑，`save_map` 返回 True、副本落盘，但**原图在 4 秒后被重写**（mtime 从 2026-11-08 变成当天，MD5 从 `53411CF9…` 变成 `EE0F79D1…`），而且原图里多了一个 actor。日志里唯一的线索是 `world after save: Town10HD_Opt`（存完副本，当前世界仍是原图）。
+- 根因：`EditorLoadingAndSavingUtils.save_map()` 只写目标包，不改变 `get_editor_world()`；`save_current_level()` 存的是"当前世界"。
+- 做法：**正确顺序 `load_map(原) → save_map(副本) → load_map(副本) → 改 → save_current_level()`**，并在删改前回读 `editor_world().get_name()` 断言当前世界就是副本。要还原已经写坏的原图：`load_map(原) → destroy_actor(误入的 actor) → save_current_level()`（内容回得来，**字节回不来**）。
+- 别再试：不要相信 `save_map -> True` 就等于"后面存的是副本"；也不要在没断言 `get_editor_world()` 的情况下对 Content/Carla 里的图做任何 save。
+- 证据：`C:\Temp\t009r8\make-level.txt`（`save_map -> True` 与 `world after save: Town10HD_Opt`）、`C:\Temp\t009r8\repair-level.txt`（`destroying RacingLineActor_0` → `original map now has 0 RacingLineActor(s)`）、`C:\Temp\t009r8\town10hd-integrity.txt`（前后 MD5/体积）。
+
+## 同一个 `ARacingLineActor`（PMC + 半透明 MID）在 `-game` 里画、在**编辑器视口**里不画
+
+- 日期：2026-12-04
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`；`L_Town10HD_Tune`
+- 现象：关卡里放的 actor，无头加载时日志 `racing line geometry: 198 stations | 394 tris | band visible 1`，几何确实存在；但用 MCP `CaptureViewport` 抓编辑器视口（低画质与默认画质各一次）都**只有路面**，青色带子一个像素都没有。同一份 DLL、同一个材质在 `-game` 追车图里正常发光。
+- 排除过程（值得记住查法）：先把 actor 的几何数据逐项回退（顶点色→常量、UV.x→0..1、切线→常量、绕序反转、去掉 vertex colour 流），一次编译内跑六级阶梯（`TestPlatform.RacingBisect`，每级一张 `CaptureViewport`）——**六级全都没有带子**，而每级都确实重建了（日志带 `bisect N`、MID 实例号在涨）。几何不是原因。接着只换插座里的材质实例：同一个 actor 把 slot0 从自己那个 MID 换成资产 `MI`（它自己的 `PathDistance` 默认值 0）立刻出现整条带子——**差别在参数值，不在几何也不在通道**。
+- 根因：**"手工摆放、没有 ego"的预览分支把材质参数 `PathDistance` 写成了整条路线长度**（`TotalLengthCm * 0.01f`）。材质的 trail 遮罩把 `<= PathDistance` 的部分全部抹掉，于是整条带子被自己抹平；`-game` 里 ego 存在、`PathDistance = Progress ≈ 0`，所以同一份代码在那里正常。
+- 做法：`RacingLineActor.cpp::UpdateMaterialProgress()` / `PushMaterialParameters()` 里 `PathDistance = (bUsePreviewSpline && !bEgoValid) ? 0.f : ProgressCm * 0.01f`——没走过任何一段就是整条线亮着。修完两个关卡的真编辑器视口都能看见带子。
+- 别再试：不要因为编辑器视口为空就断言"actor 没进关卡/几何没建"——无头回读 actor 数量与 `racing line geometry` 两行日志才是判据；也不要在 PMC 类、半透明通道、顶点数据里找原因，先用"把 slot0 换成资产 MI（参数取资产默认值）"这一步把"几何能不能画"和"参数被谁写坏"分开。
+- 附带（MCP 用法）：`ObjectTools.set_properties` 的 `instance` 要传**能解析的 actor refPath**（`…:PersistentLevel.<actor 实例名>`，猜错会得到 `is not valid Object for property`，先用 `find_actors` 取准确名字）；`MaterialInstanceConstant` 没有 `get_material_default_scalar_parameter`（`AttributeError`），读默认参数要在 MID 上 `get_scalar_parameter_value`。
+- 证据：阶梯与定因两段在 `C:\Temp\t009r12\f2-bisect-summary.txt`；`m-mi slot0 -> /Game/PathLine/MI_RacingPathTex_Blue` 与 `m-pathdistance MID PathDistance readback=0.00` 在 `C:\Temp\t009r12\probe-material.txt`（同 `stage3.log`）；修好后 `C:\Temp\t009r12\editor-preview-fixed.png`（`L_PathLineTest` 整窗）、`editor-preview-L_Town10HD_Tune.png`（Town10HD 视口，带子压在沥青上）；修前 `C:\Temp\t009r8\editor-preview.png`。
+  - 注：定因那张 `C:\Temp\t009r12\m-mi.png` 已被后续阶段脚本的清理通配删掉（`stage4.ps1:26` `Get-ChildItem $root -Filter 'm-*.png' | Remove-Item`），结论保留在 `f2-bisect-summary.txt` 里。
+
+## 顶点用世界坐标喂给 `CreateMeshSection_LinearColor`：包围盒虚高，`-game` 在原点所以看不出来
+
+- 日期：2026-12-04
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`；`ARacingLineActor` 的 `UProceduralMeshComponent`
+- 现象：样条取样用 `ESplineCoordinateSpace::World`，顶点没换空间就交给 `CreateMeshSection_LinearColor()`。actor 放在 z=180 的关卡里，带子厚度只有 `LiftCm=30`，读回来的包围盒却是 `z ∈ [180, 390]`（第 11 轮同一 actor 移到原点后变成 `z ∈ [0, 30]`）。`-game` 里 actor spawn 在原点、二次变换恰好是恒等，所以这条 bug 在运行态截图里**完全看不见**，是验收在编辑器里挪 actor 才暴露的。
+- 根因：`CreateMeshSection*` 收的是**组件局部**顶点；传世界坐标等于让组件再乘一次 `ComponentToWorld`，偏移被乘了两倍（`2L + local + LiftCm`）。包围盒因此虚高，且拖动 actor 后带子与样条错位。
+- 做法：`RebuildMesh()` 用 `Band->GetComponentTransform().Inverse()` 把世界坐标顶点转成组件局部再送进 section；并在 Tick 里检测组件变换变化触发重建，拖动 actor 后带子仍贴在样条上。数值校验：actor 在 z=180 / 样条 z=180 / `LiftCm=30` → 盒 `z[180, 210]`；在 z=0 的关卡 → `z[0, 30]`。
+- 别再试：不要拿"包围盒盖住了整条路线"当顶点空间正确的证据——乘了两次的盒子看起来也是"盖住"；也不要用"运行态截图正常"反推空间正确（原点 actor 会把 bug 吃掉）。判据是 **actor 不在原点**时的包围盒，或者干脆断言 `GetComponentTransform().GetLocation() != 0`。
+- 证据：`C:\Temp\t009r10\probe-e1.txt`（`actor_bounds origin z=285 extent z=105` → `[180, 390]`）与 `C:\Temp\t009r11\probe-r11.txt`（移到原点后 `origin z=15 extent z=15` → `[0, 30]`）、`C:\Temp\t009r11\A-at-origin.png`；复盘与修法在 `tasks/T-009.md` 第 11 轮 §2–§3 与第 12 轮结尾。
+
+## Slate 里 GetAbsolutePosition 与 GetLocalSize 不在同一个坐标空间
+
+- 日期：2026-12-04
+- 引擎 / 项目：UE 5.8 / CarlaUnreal（TestPlatform 面板）
+- 现象：把 `SViewportCatcher` 自己的屏幕矩形上报给后端当作「可用 3D 区域」，算出的宽度比真实值大 77 px（1351 vs 1275），矩形伸进了右侧设置栏。
+- 根因：`FGeometry::GetAbsolutePosition()` 返回**绝对**空间（含 Slate render scale），而 `GetLocalSize()` 返回**未缩放**的本地尺寸。两者相除得到的不是屏幕比例。项目 screen percentage 下两者差 6%（面板 1920×1019 窗口里量到 2035×1080 slate 单位）。
+- 做法：位置和尺寸都要么全用绝对（`GetAbsolutePosition()` + `GetAbsoluteSize()`），要么全用本地。要归一化成比例就用同一空间的两个值；要喂给按像素算焦距的东西（如 `focal = viewport_width / 2`）就必须用 `GEngine->GameViewport->Viewport->GetSizeXY()` 的真实像素，而不是 Slate 单位。
+- 别再试：不要用 `GetTickSpaceGeometry()`（protected，且 tick 早于首次 layout 时是 identity）。量几何放在 `OnPaint(AllottedGeometry)` 里，那里的 geometry 一定有效。
+- 证据：`LogTestPlatformUI: view rect: catcher pos (283.0,162.4) size (1351.2,220.5) | panel space (1920.0,1019.0)` → 改 `GetAbsoluteSize()` 后同一行变成 `size (1274.7,208.0)`。
+
+## Build.bat 报 "Unable to build while Live Coding is active"
+
+- 日期：2026-12-04
+- 引擎 / 项目：UE 5.8 / CarlaUnreal
+- 现象：命令行 `Build.bat CarlaUnrealEditor Win64 Development` 立刻失败（2.5 s），只有一行 `Unable to build while Live Coding is active. Exit the editor and game`。
+- 根因：编辑器（及其 LiveCodingConsole）还在跑，持有热重载锁；命令行 UBT 与 Live Coding 互斥。
+- 做法：先 `Stop-Process UnrealEditor, LiveCodingConsole`，再跑 `Build.bat`，一次通过（约 12-16 s 增量）。要么就在编辑器里用 Ctrl+Alt+F11。
+- 别再试：不要因为脚本「退出码 1」就去翻 C++ 错误——这一条不是编译错误。
+- 证据：`Result: Failed (OtherCompilationError) Total execution time: 2.54 seconds` → 停进程后 `Result: Succeeded ... 12.71 seconds`。

@@ -25,6 +25,27 @@ Plugins/Carla/Saved
 # tracked; everything else directly under Content stays ignored.
 !/Content/TestPlatform/
 !/Content/TestPlatform/**
+# The racing-line renderer's own assets (materials, textures, tuning levels).
+!/Content/PathLine/
+!/Content/PathLine/**
+# Probe-only assets (M_Debug*, MI_Emit_*, MI_Glow_*) stay out of the tree.
+/Content/PathLine/Debug/
+# The Town10HD tuning level is a full copy of the map (~37 MB, 800+ references
+# into the untracked /Content/Carla/), and it is rebuildable: load_map(Town10HD_Opt)
+# -> save_map(copy) -> load_map(copy) -> place ARacingLineActor -> save_current_level().
+/Content/PathLine/L_Town10HD_Tune.umap
+
+# Acceptance *evidence* (screenshots, logs, capture scripts, 50-400 MB per round)
+# stays on the machine that produced it. What GitHub has to carry is the code, the
+# docs and the assets needed to build on another machine -- not the pictures that
+# convinced a reviewer. The small report files (*.md in acceptance/) stay tracked:
+# they are the delivery gate's contract and the evidence index.
+/acceptance/evidence/
+/acceptance/evidence-*/
+# Anything else that is obviously a capture rather than a document.
+/acceptance/**/*.png
+/acceptance/**/*.webp
+/acceptance/**/*.jpg
 Config/CarlaSettings.ini
 Config/DefaultEditor.ini
 Config/CarSimConfig.ini
