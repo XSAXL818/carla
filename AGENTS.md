@@ -151,3 +151,13 @@ packaged builds. See [`Docs/agent_skills.md`](Docs/agent_skills.md#unreal-mcp-in
 - Smoke tests live in `PythonAPI/test/smoke/` and need a running server on
   port 3654.
 - Add a `CHANGELOG.md` entry under `## LATEST Changes` for user-visible changes.
+- **Commit messages are written in Chinese** (subject and body). Keep the
+  `type(scope):` prefix in the usual ASCII form and explain the rest in Chinese,
+  e.g. `feat(testplatform): 赛车线渲染器（第三种路线渲染方式）`. This applies to
+  every new commit; older English messages are history and are not rewritten.
+- **Do not commit acceptance evidence** (screenshots, capture logs, capture
+  scripts — tens to hundreds of MB per round). What GitHub has to carry is the
+  code, the docs and the assets needed to build on another machine. The reports
+  themselves (`acceptance/*.md`, small text) stay tracked: they are the delivery
+  gate's contract and the evidence index. `Unreal/CarlaUnreal/.gitignore`
+  already ignores the evidence directories; keep it that way.
