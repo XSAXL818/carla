@@ -486,6 +486,26 @@ public:
 	 */
 	void SetRouteRenderer(const FString& Renderer, FSimpleCallback Done);
 	/**
+	 * The racing line's width: POST /route/width with only the two racing fields
+	 * (`racing_width_m` in metres, `racing_width_mode` = "racing_width" or
+	 * "lane_ratio"). Sent as one patch so the number and its meaning cannot
+	 * disagree; the hint band's px/ratio fields are untouched.
+	 */
+	void SetRacingLineWidth(float WidthM, const FString& Mode, FSimpleCallback Done);
+	/**
+	 * Where the overview camera may draw: POST /route/view_rect with the panel's
+	 * free rectangle, normalized 0..1 origin top-left, plus the viewport it was
+	 * measured in.
+	 *
+	 * The backend frames the route inside it. Nothing about the panel changes --
+	 * this is a report of the layout that already exists, which is the only way
+	 * the backend can know that the bottom 60 % of the configuration screen is
+	 * opaque vehicle cards (round 13: the route was drawn correctly and
+	 * completely covered).
+	 */
+	void SetRouteViewRect(const FVector4& Rect, const FVector2D& ViewportPx,
+		FSimpleCallback Done);
+	/**
 	 * The planned route geometry: GET /sessions/{id}/plan.json.
 	 *
 	 * Callback points are world centimetres (the backend plans in CARLA metres,

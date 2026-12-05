@@ -90,6 +90,14 @@ ALLOWED_MAPS = [
 
 CARLA_HOST = os.environ.get("CARLA_HOST", "127.0.0.1")
 CARLA_PORT = int(os.environ.get("CARLA_PORT", "2000"))
+# Port the client-side Traffic Manager binds (CARLA's default is 8000). The TM is
+# created *in this process* and registers itself with the server, so the port is
+# a property of the backend, not of the simulator. It is configurable because two
+# backends on one machine -- or a backend next to another tool's session -- would
+# otherwise both want 8000, and the loser does not get a clean error: the *ego
+# spawn* dies with "trying to create rpc server for traffic manager; but the
+# system failed to create because of bind error" (observed 2026-12-04, round 13).
+CARLA_TM_PORT = int(os.environ.get("CARLA_TM_PORT", "8000"))
 API_HOST = os.environ.get("TESTPLATFORM_HOST", "127.0.0.1")
 API_PORT = int(os.environ.get("TESTPLATFORM_PORT", "8765"))
 

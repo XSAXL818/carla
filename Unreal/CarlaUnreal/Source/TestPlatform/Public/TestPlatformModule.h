@@ -14,6 +14,7 @@ class FJsonObject;
 class ACameraActor;
 class APlayerController;
 class ARouteHintActor;
+class ARacingLineActor;
 class UGameViewportClient;
 class UWorld;
 
@@ -244,6 +245,15 @@ private:
 	 */
 	void EnsureRouteHint(UWorld* World);
 	void TickRouteHint(UWorld* World, float DeltaSeconds);
+	/**
+	 * Spawns ARacingLineActor for `World` and keeps it alive for that world only.
+	 *
+	 * A renderer of its own (backend `renderer == "racing"`), not a rewrite of
+	 * the hint: the hint's geometry/chevrons/pac-man behaviour stays exactly as
+	 * it is, and only one of the two is ever visible. See RacingLineActor.h for
+	 * the 0..1 UV convention this renderer's material expects.
+	 */
+	void EnsureRacingLine(UWorld* World);
 	void RequestRoutePlan();
 	void OnRoutePlanResponse(const FString& SessionId, bool bOk,
 		const TArray<FVector>& PointsCm, const FString& Error);
@@ -415,8 +425,69 @@ private:
 
 	// ---- route hint (ARouteHintActor) ----
 	TWeakObjectPtr<ARouteHintActor> RouteHintActor;
+	// ---- racing line (ARacingLineActor) ----
+	TWeakObjectPtr<ARacingLineActor> RacingLineActor;
+	/**
+	 * `route.racing_width_m` as last polled, in centimetres. The racing line is
+	 * a *world* width (a racing line is a physical band on the road), unlike the
+	 * hint's screen-pixel width, so it is clamped exactly once, here, to
+	 * [50, 2000] cm -- no further floors anywhere else.
+	 */
+	float PolledRacingWidthCm = 350.f;
+	/**
+	 * `route.racing_width_mode` as last polled: "racing_width" (the metres above
+	 * are the authority -- the default, and what the user asked for) or
+	 * "lane_ratio" (lane_ratio * lane width, only when an operator explicitly
+	 * asked for a lane-relative band). It is a field of its own because the
+	 * shared `width_mode` describes the *hint* band and defaults to lane_ratio;
+	 * reading that one here is what made racing_width_m inert at the shipped
+	 * default (0.98 m band instead of 3.5 m).
+	 */
+	FString PolledRacingWidthMode = TEXT("racing_width");
+	/**
+	 * Overview-only screen-space floor for the racing band, in pixels.
+	 *
+	 * The config screen shows the whole route from 676 m. There a 3.5 m band is
+	 * 4.97 px wide (focal 960 px at 1920, depth 676 m) -- and because the material
+	 * feathers its outer 18 % on each side, the bright core measured only 2 px
+	 * (median) in round 12's capture: a hairline, i.e. "no route on the map",
+	 * which is the state the original requirement is about. This floor lifts the
+	 * band to at least 6 px in the overview (~4.1 m at that depth), which measures
+	 * back as a 4 px core.
+	 *
+	 * It reaches the actor through ARacingLineActor::SetOverviewFloorCm and is
+	 * therefore a screen-space fallback for the 676 m view only: the chase view
+	 * passes 0, the operator's racing_width_m is untouched, and the geometry log
+	 * keeps printing `width N cm` (the world width) with `overview floor N cm`
+	 * beside it, so the two can never be mistaken for each other.
+	 *
+	 * 10 px, not the 6 px of round 12: 6 px of *geometry* measured back as a 4 px
+	 * bright core (the material feathers its edges), which is still "a hairline"
+	 * in the panel's map area. The floor is decided by the *camera depth* (over
+	 * 150 m), not by whether an ego exists -- the config screen has no ego and is
+	 * exactly the state the requirement is about, so "no ego" used to mean "no
+	 * floor" there. See TestPlatformModule.cpp's kOverviewFloorMinDepthCm.
+	 */
+	float RacingOverviewMinPx = 10.f;
+	/**
+	 * `route.racing_overview_floor_px` as last polled: the overview floor in
+	 * pixels, clamped to [0, 40] (0 = no floor: the band is then painted at the
+	 * operator's world width in the overview too). Default 10, the value above.
+	 */
+	float PolledRacingOverviewFloorPx = 10.f;
+	/** True once the backend has actually sent racing_overview_floor_px. */
+	bool bPolledRacingOverviewFloorKnown = false;
+	/** Route points of the current plan, pushed to the racing line on arrival. */
+	TArray<FVector> RacingLineRouteCm;
 	/** Own API instance for the plan fetch, so the panel's one stays untouched. */
 	TSharedPtr<FTestPlatformApi> RouteHintApi;
+	/**
+	 * Carries the panel's free-rect reports (POST /route/view_rect). Separate
+	 * from RouteHintApi because they answer different questions and must not
+	 * share pending-request bookkeeping: the hint poll is a per-second loop, this
+	 * fires only when the panel's layout actually moved.
+	 */
+	TSharedPtr<FTestPlatformApi> RouteViewRectApi;
 	/** Session the hint's current geometry was fetched for. */
 	FString RouteHintSessionId;
 	/** True while a plan fetch is in flight (one at a time, per backend). */
@@ -438,7 +509,16 @@ private:
 	int32 PolledRoutePoints = 0;
 	bool bPolledRouteVisible = false;
 	bool bPolledRouteVisibleKnown = false;
-	/** `route.renderer` as last polled: "mesh" or "debug". */
+	/**
+	 * `route.from_last_run`: the backend kept the polyline of the run that just
+	 * ended, so the configuration screen can still draw it. It is *not* a live
+	 * plan -- there is no ego and no pac-man cut -- but it is also not "no
+	 * route", so a poll that carries it must never wipe the band (round 17: the
+	 * band vanished the moment a run was stopped, because points==0 was taken as
+	 * "there is no route").
+	 */
+	bool bPolledRouteFromLastRun = false;
+	/** `route.renderer` as last polled: "mesh", "racing" or "debug". */
 	FString PolledRouteRenderer = TEXT("mesh");
 	/** Route colour as "#RRGGBB", shared by the mesh band and the debug line. */
 	FLinearColor PolledRouteColor = FLinearColor(0.05f, 0.85f, 1.f, 1.f);
@@ -447,6 +527,16 @@ private:
 	 *  run can compare materials without a rebuild (see /route/width). */
 	FString PolledRouteMaterial;
 	bool bRouteRendererIsMesh = true;
+	/** The third renderer: `renderer == "racing"` (ARacingLineActor paints). */
+	bool bRouteRendererIsRacing = false;
+	/**
+	 * Previous frame's "this session is a run". The rising edge is a new run and
+	 * resets the racing line's pac-man cut; without it a second run starts with
+	 * the previous run's progress and the whole band is already eaten.
+	 */
+	bool bRouteWasRunning = false;
+	/** Session id the racing line's progress was last reset for. */
+	FString RouteProgressSessionId;
 	float PolledRouteWidthOverviewPx = 4.f;
 	float PolledRouteWidthFollowPx = 26.f;
 	FString PolledRouteWidthMode = TEXT("pixels");

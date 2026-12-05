@@ -1,5 +1,6 @@
 #include "TestPlatformModule.h"
 
+#include "RacingLineActor.h"
 #include "RouteHintActor.h"
 #include "STestPlatformUI.h"
 #include "TestPlatformApi.h"
@@ -443,6 +444,32 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 		// module then refuses.
 		UI->IsBackendAutoStartEnabled = [this]() { return BackendAutoStartEnabled(); };
 		UI->GetBackendLogLocation = [this]() { return BackendLogLocation(); };
+		// The panel measured the free 3D area of the configuration screen (the
+		// catcher's own rect). It goes to the backend, which frames the overview
+		// camera inside it -- that is the whole fix for "the route is drawn but
+		// covered by the vehicle cards". A private API instance on purpose: the
+		// panel's counters belong to its own poll, and this is an occasional
+		// fire-and-forget report, not panel state.
+		UI->OnViewRectChanged = [this](const FVector4& Rect, const FVector2D& ViewportPx)
+		{
+			if (!RouteViewRectApi.IsValid())
+			{
+				RouteViewRectApi = MakeShared<FTestPlatformApi>();
+			}
+			RouteViewRectApi->SetRouteViewRect(Rect, ViewportPx,
+				[](bool bOk, const FString& Error)
+				{
+					if (!bOk)
+					{
+						// Reported, never retried in a loop: the rect is
+						// re-measured and re-sent on the next layout change
+						// (which is every resize and every chip relabel), so a
+						// dropped request heals itself.
+						UE_LOG(LogTestPlatform, Verbose,
+							TEXT("view rect: report failed (%s)"), *Error);
+					}
+				});
+		};
 	}
 	ViewportClient->AddViewportWidgetContent(UI.ToSharedRef(), 10);
 	bPanelAdded = true;
@@ -2116,6 +2143,7 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 	CameraRig.Tick(DeltaTime);
 	ApplyCameraPose();
 	EnsureRouteHint(World);
+	EnsureRacingLine(World);
 	TickRouteHint(World, DeltaTime);
 
 	const bool bWantUI = UI.IsValid() && UI->IsUIVisible();
@@ -2590,6 +2618,21 @@ namespace
 	 * width never had any effect at all.
 	 */
 	constexpr float kHintMinScreenPx = 2.f;
+	/**
+	 * Depth from which the racing band is treated as "the map overview" and gets
+	 * the screen-space floor, in centimetres.
+	 *
+	 * The floor used to hang off the camera *mode* (bFollow), which left the
+	 * config screen -- no ego, rig parked at the 676 m overview pose -- with
+	 * floor = 0: exactly the state the requirement ("配置界面选择路线后地图就
+	 * 显示主车将要行驶的路线") is about. Depth decides instead, so every view
+	 * that is 150 m or more above the world gets the floor while the chase view
+	 * (21.6 m stand-in, ~18 m measured) stays strictly racing_width_m.
+	 */
+	constexpr float kOverviewFloorMinDepthCm = 15000.f;
+	/** Floor range the backend and the module agree on, in pixels. */
+	constexpr float kOverviewFloorMinPx = 0.f;
+	constexpr float kOverviewFloorMaxPx = 40.f;
 }
 
 void FTestPlatformModule::EnsureRouteHint(UWorld* World)
@@ -2624,6 +2667,51 @@ void FTestPlatformModule::EnsureRouteHint(UWorld* World)
 	UE_LOG(LogTestPlatform, Log, TEXT("route hint: spawned in %s"), *World->GetMapName());
 }
 
+void FTestPlatformModule::EnsureRacingLine(UWorld* World)
+{
+	if (World == nullptr)
+	{
+		return;
+	}
+	if (RacingLineActor.IsValid() && RacingLineActor->GetWorld() == World)
+	{
+		return;
+	}
+	// A new world: the actor died with the last one and its geometry is
+	// meaningless here. The route points are re-pushed by the plan fetch.
+	RacingLineActor = nullptr;
+
+	FActorSpawnParameters Params;
+	Params.Name = TEXT("TestPlatformRacingLine");
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ARacingLineActor* Actor = World->SpawnActor<ARacingLineActor>(
+		ARacingLineActor::StaticClass(), FTransform::Identity, Params);
+	if (Actor == nullptr)
+	{
+		UE_LOG(LogTestPlatform, Warning, TEXT("racing line: spawn failed in %s"),
+			*World->GetMapName());
+		return;
+	}
+	RacingLineActor = Actor;
+	// Visibility is recomputed from the polled switch on every TickRouteHint
+	// frame, so this is only the state the first frame starts with. It still
+	// has to be *correct* rather than always hidden: a spawn that nobody ticks
+	// (a missing route hint actor short-circuits TickRouteHint) must not leave
+	// the racing line hidden for the rest of the session.
+	Actor->SetHintVisible(bRouteHintVisible && PolledRouteRenderer == TEXT("racing"));
+	if (RacingLineRouteCm.Num() >= 2)
+	{
+		Actor->SetRoute(RacingLineRouteCm);
+	}
+	// A world replacement is not a new run: carry the session id so the first
+	// `running` tick of the new world does not count as one and reset progress
+	// that the plan fetch has already set correctly.
+	RouteProgressSessionId = LastPolledSessionId;
+	bRouteWasRunning = false;
+	UE_LOG(LogTestPlatform, Log, TEXT("racing line: spawned in %s (%d route points)"),
+		*World->GetMapName(), RacingLineRouteCm.Num());
+}
+
 void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 {
 	ARouteHintActor* Actor = RouteHintActor.Get();
@@ -2638,7 +2726,12 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 	// when the answer still carries the value we just replaced.
 	{
 		const double NowForSwitch = FPlatformTime::Seconds();
-		if (bPolledRouteVisibleKnown && NowForSwitch - LastRouteToggleTime > 3.0 &&
+		// `error` is a transport/backend verdict, not the operator's show switch:
+		// it must not pin a line that is already drawn to hidden. The last value
+		// the operator chose therefore wins while the session is in error, and
+		// the next clean poll follows the backend again.
+		if (bPolledRouteVisibleKnown && PolledSessionState != TEXT("error") &&
+			NowForSwitch - LastRouteToggleTime > 3.0 &&
 			bRouteHintVisible != bPolledRouteVisible)
 		{
 			bRouteHintVisible = bPolledRouteVisible;
@@ -2652,17 +2745,42 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 	// the config screen, or the first plan of a fresh session. The two second
 	// floor keeps a count that never agrees with the fetched geometry from
 	// turning into a request per tick.
+	//
+	// Round 17: a stopped session keeps the polyline it just ran
+	// (`route.from_last_run`), because the configuration screen has to show the
+	// route after a run ends. `points` can still read 0 for a poll or two while
+	// the session settles, and that is *not* "there is no route" -- so the
+	// clear below is skipped for that case, and the band is rebuilt from
+	// /plan.json whenever the backend still reports points.
 	const double Now = FPlatformTime::Seconds();
+	const bool bKeepLastRunRoute =
+		PolledSessionState == TEXT("stopped") && bPolledRouteFromLastRun;
 	if (PolledRoutePoints > 0 && !bRoutePlanInFlight && Now - LastRoutePlanAttempt > 2.0 &&
 		(RouteHintSessionId != LastPolledSessionId || RouteHintPointCount != PolledRoutePoints))
 	{
 		RequestRoutePlan();
 	}
-	else if (PolledRoutePoints <= 0 && RouteHintPointCount > 0)
+	else if (!bKeepLastRunRoute && PolledRoutePoints <= 0 && RouteHintPointCount > 0)
 	{
 		Actor->ClearRoute();
 		RouteHintPointCount = 0;
 		RouteHintSessionId.Reset();
+		RacingLineRouteCm.Reset();
+		if (ARacingLineActor* Racing = RacingLineActor.Get())
+		{
+			Racing->ClearRoute();
+		}
+	}
+	else if (bKeepLastRunRoute && !bRoutePlanInFlight && RouteHintPointCount <= 0 &&
+		Now - LastRoutePlanAttempt > 2.0)
+	{
+		// The band has no geometry in this world yet (the actor was respawned,
+		// or the clear above ran once before the backend started keeping the
+		// line): rebuild it from the plan the backend still answers for the
+		// finished session, instead of leaving the config screen empty. The
+		// two-second floor and the in-flight flag make this idempotent -- once
+		// RouteHintPointCount matches, neither branch fires again.
+		RequestRoutePlan();
 	}
 
 	// Width: reproduce the backend's "N pixels at the camera" rule in world units,
@@ -2719,20 +2837,67 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 	// at the route start, and cutting at that point would look like a bug.
 	const bool bRunning =
 		PolledSessionState == TEXT("running") || PolledSessionState == TEXT("stopping");
+
+	// A *new run* starts with an un-eaten line. Progress is monotonic inside a
+	// run (a hairpin projection must not un-eat the band), so the actor cannot
+	// detect "this ego is a fresh run" from the ego alone; the session's rise
+	// into `running` is the edge that says so. Without this, the second run in
+	// the same world starts with the first run's progress: every metre at or
+	// behind it is masked, and the band that is still `visible 1` with a full
+	// mesh and material draws nothing on the road.
+	{
+		const bool bNewRun = bRunning &&
+			(!bRouteWasRunning ||
+				(!LastPolledSessionId.IsEmpty() && LastPolledSessionId != RouteProgressSessionId));
+		// The other end of the same rule: when a run ends (stopped/finished, or
+		// an error) the config screen must show the whole line again, not the
+		// part the last run had not eaten yet. Both edges go through the same
+		// idempotent reset, so a poll sequence that repeats a state cannot
+		// un-eat anything mid-run.
+		const bool bRunEnded = !bRunning && bRouteWasRunning;
+		if (bNewRun || bRunEnded)
+		{
+			if (bNewRun)
+			{
+				RouteProgressSessionId = LastPolledSessionId;
+			}
+			if (ARacingLineActor* Racing = RacingLineActor.Get())
+			{
+				Racing->ResetProgress();
+			}
+		}
+		bRouteWasRunning = bRunning;
+	}
+
 	Actor->SetEgoPose(PolledEgoCm, bPolledEgoValid && bRunning);
 
-	// Two renderers, one switch each: the backend draws the debug overlay itself
-	// when it is told "debug", and this actor draws the mesh when it is told
-	// "mesh". Visibility is therefore "the operator wants it" *and* "the mesh is
-	// the renderer in charge".
-	const bool bRendererIsMesh = PolledRouteRenderer != TEXT("debug");
+	// Three renderers, one switch each: the backend draws the debug overlay
+	// itself when it is told "debug", this actor draws the hint mesh when it is
+	// told "mesh", and ARacingLineActor (the T-008 material) draws when it is
+	// told "racing". Visibility is therefore "the operator wants it" *and*
+	// "this renderer is the one in charge" -- exactly one of the three paints.
+	const bool bRendererIsRacing = PolledRouteRenderer == TEXT("racing");
+	const bool bRendererIsMesh = PolledRouteRenderer != TEXT("debug") && !bRendererIsRacing;
 	if (bRendererIsMesh != bRouteRendererIsMesh)
 	{
 		bRouteRendererIsMesh = bRendererIsMesh;
+		// The name is the renderer actually polled, not a mesh/debug pair: this
+		// line used to print "debug (world.debug.draw_line)" for *any* non-mesh
+		// renderer, so a switch to the racing line read as a switch to debug in
+		// the log -- and evidence was taken from that line.
 		UE_LOG(LogTestPlatform, Log,
 			TEXT("route hint: renderer is %s, the mesh %s"),
-			bRouteRendererIsMesh ? TEXT("mesh") : TEXT("debug (world.debug.draw_line)"),
-			bRouteRendererIsMesh ? TEXT("paints") : TEXT("stays hidden"));
+			bRendererIsRacing ? TEXT("racing")
+				: (bRendererIsMesh ? TEXT("mesh") : TEXT("debug (world.debug.draw_line)")),
+			bRendererIsMesh ? TEXT("paints") : TEXT("stays hidden"));
+	}
+	if (bRendererIsRacing != bRouteRendererIsRacing)
+	{
+		bRouteRendererIsRacing = bRendererIsRacing;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("route hint: renderer is %s, the racing line %s"),
+			bRendererIsRacing ? TEXT("racing") : TEXT("not racing"),
+			bRendererIsRacing ? TEXT("paints") : TEXT("stays hidden"));
 	}
 	Actor->SetHintVisible(bRouteHintVisible && bRouteRendererIsMesh);
 	if (bPolledRouteColorKnown)
@@ -2744,10 +2909,64 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 	}
 	}
 
+	// The racing line takes the same polled route/ego/visibility, but its width
+	// is a *world* width (a physical band on the road), not the hint's screen
+	// width: `racing_width_m` in metres is the authority, and lane_ratio * lane
+	// width is used only when the operator asked for a lane-relative band via
+	// racing_width_mode == "lane_ratio". It never reads the shared width_mode:
+	// that field describes the hint band and defaults to lane_ratio, which is
+	// exactly how a 3.5 m racing line used to ship as 0.98 m. This is the only
+	// clamp it gets -- no module/actor floor below it.
+	if (ARacingLineActor* Racing = RacingLineActor.Get())
+	{
+		const bool bRacingLaneRatio = PolledRacingWidthMode == TEXT("lane_ratio");
+		float RacingWidthCm = bRacingLaneRatio
+			? PolledRouteWidthLaneRatio * PolledRouteLaneWidthCm
+			: PolledRacingWidthCm;
+		// Overview only: keep the band readable as a band at the 676 m config
+		// view. It goes to the actor as a *separate* floor, not into the width:
+		// `width N cm` in the geometry log and everything the operator sets stay
+		// the world width, and the log prints the floor beside it.
+		//
+		// "Overview" is a *depth*, not a rig mode: the config screen has no ego
+		// (so no measured distance) yet its stand-in depth is already the 676 m
+		// map overview, and that is where the requirement lives. Anything below
+		// 150 m -- the chase view at 21.6 m -- keeps exactly racing_width_m.
+		const bool bOverviewDepth = DepthCm > kOverviewFloorMinDepthCm;
+		const float FloorPx = FMath::Clamp(
+			bPolledRacingOverviewFloorKnown ? PolledRacingOverviewFloorPx
+				: RacingOverviewMinPx,
+			kOverviewFloorMinPx, kOverviewFloorMaxPx);
+		const float OverviewFloorCm = bOverviewDepth
+			? FloorPx / FMath::Max(PixelsPerCm, 1.e-4f)
+			: 0.f;
+		// Floor first, then width: the actor rebuilds on the next tick when the
+		// effective width changed, and a rebuild triggered by the width must
+		// already see the floor (otherwise the geometry log prints the pair
+		// "width 350 cm | overview floor 0 cm" and reads like "the floor is off").
+		Racing->SetOverviewFloorCm(OverviewFloorCm);
+		Racing->SetWidthCm(FMath::Clamp(RacingWidthCm, 50.f, 2000.f));
+		// Arrow LOD: at the 676 m overview a fixed spacing turns the chevrons
+		// into noise, so keep them at least 14 screen pixels apart (~4 m at that
+		// depth) and never below the material's 4 m floor.
+		Racing->SetChevronSpacingCm(FMath::Max(400.f, 14.f / FMath::Max(PixelsPerCm, 1.e-4f)));
+		Racing->SetEgoPose(PolledEgoCm, bPolledEgoValid && bRunning);
+		Racing->SetHintVisible(bRouteHintVisible && bRendererIsRacing);
+		if (!PolledRouteMaterial.IsEmpty())
+		{
+			Racing->SetMaterialPath(PolledRouteMaterial);
+		}
+	}
+
 	if (UI.IsValid())
 	{
 		UI->SetRouteHintVisible(bRouteHintVisible);
-		UI->SetRouteRendererIsMesh(bRouteRendererIsMesh);
+		// The chip shows which of the three is painting, so it takes the string,
+		// not the mesh/debug bool (racing is "not mesh" and would label wrong).
+		UI->SetRouteRenderer(PolledRouteRenderer);
+		// Mirror the racing width so the panel's field/chip pair shows what the
+		// band is actually drawn at (the module is the only one that polls).
+		UI->SetRacingLineWidth(PolledRacingWidthCm * 0.01f, PolledRacingWidthMode);
 	}
 
 	// Diagnostics: one line every five seconds. A capture is only evidence if it
@@ -2766,14 +2985,29 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 		{
 			ViewSize = GEngine->GameViewport->Viewport->GetSizeXY();
 		}
+		// The racing actor has its own visibility, separate from the hint mesh
+		// above (which is expected to read `hidden (mesh 0)` whenever the racing
+		// renderer paints). Print its three independent facts together -- the
+		// requested switch, the actor-level hidden flag, and how much of the
+		// route the material's pac-man mask has eaten -- because the round-16
+		// failure had `visible 1` plus a full mesh while the actor was hidden /
+		// the mask was saturated, and no single one of them showed the bug.
+		const ARacingLineActor* RacingLine = RacingLineActor.Get();
 		UE_LOG(LogTestPlatform, Log,
 			TEXT("route hint: state %s | cam %s mode %s viewport %dx%d | hint %s (mesh %d) target width %.0f cm ")
-			TEXT("| actor bounds centre %s extent %s | points %d"),
+			TEXT("| actor bounds centre %s extent %s | points %d ")
+			TEXT("| backend route points %d visible %d from last run %d ")
+			TEXT("| racing %s (actor hidden %d progress %.0f/%.0f m)"),
 			*PolledSessionState, *CamLoc.ToCompactString(), *CameraRig.DescribeMode(),
 			ViewSize.X, ViewSize.Y, Actor->IsHintVisible() ? TEXT("visible") : TEXT("hidden"),
 			bRouteRendererIsMesh ? 1 : 0,
 			Actor->GetTargetWidthCm(), *Origin.ToCompactString(), *Extent.ToCompactString(),
-			Actor->GetRoutePointCount());
+			Actor->GetRoutePointCount(),
+			PolledRoutePoints, bPolledRouteVisible ? 1 : 0, bPolledRouteFromLastRun ? 1 : 0,
+			RacingLine != nullptr && RacingLine->IsHintVisible() ? TEXT("visible") : TEXT("hidden"),
+			RacingLine != nullptr && RacingLine->IsHidden() ? 1 : 0,
+			RacingLine != nullptr ? RacingLine->GetProgressCm() * 0.01f : 0.f,
+			RacingLine != nullptr ? RacingLine->GetTotalLengthCm() * 0.01f : 0.f);
 
 		// What the renderer is actually looking through: the rig pose above is only
 		// what the module *asked* for, and those two have disagreed on screen.
@@ -2837,6 +3071,13 @@ void FTestPlatformModule::OnRoutePlanResponse(const FString& SessionId, bool bOk
 		Actor->SetRoute(PointsCm);
 		Actor->SetHintVisible(bRouteHintVisible);
 	}
+	// The racing line follows the same plan: one fetch, two renderers, so the
+	// two can never disagree about where the route is.
+	RacingLineRouteCm = PointsCm;
+	if (ARacingLineActor* Racing = RacingLineActor.Get())
+	{
+		Racing->SetRoute(PointsCm);
+	}
 	UE_LOG(LogTestPlatform, Log, TEXT("route hint: plan %s -> %d points, %.0f m"),
 		*SessionId, PointsCm.Num(), RouteHintLengthCm / 100.f);
 }
@@ -2863,6 +3104,15 @@ void FTestPlatformModule::ApplySessionRouteState(const TSharedPtr<FJsonObject>& 
 			bPolledRouteVisible = bVisible;
 			bPolledRouteVisibleKnown = true;
 		}
+		// "These points are the run that just ended, not the active plan." The
+		// backend keeps the finished polyline on purpose so the configuration
+		// screen still shows the route; TickRouteHint reads this to tell that
+		// apart from "there is no route at all".
+		bool bFromLastRun = false;
+		if ((*Route)->TryGetBoolField(TEXT("from_last_run"), bFromLastRun))
+		{
+			bPolledRouteFromLastRun = bFromLastRun;
+		}
 		double Value = 0.0;
 		if ((*Route)->TryGetNumberField(TEXT("width_px_overview"), Value))
 		{
@@ -2880,7 +3130,28 @@ void FTestPlatformModule::ApplySessionRouteState(const TSharedPtr<FJsonObject>& 
 		{
 			PolledRouteLaneWidthCm = static_cast<float>(Value) * 100.f;
 		}
+		// World width of the racing-line renderer, in metres. Separate from the
+		// hint's px/ratio fields because it means a different thing: a physical
+		// band, not a screen width. The clamp lives in TickRouteHint, once.
+		if ((*Route)->TryGetNumberField(TEXT("racing_width_m"), Value) && Value > 0.0)
+		{
+			PolledRacingWidthCm = static_cast<float>(Value) * 100.f;
+		}
+		// Screen-space floor the band is lifted to in the map overview, in
+		// pixels. Polled so the operator can lower it (0 = paint the true world
+		// width everywhere) without a rebuild; the module clamps it to [0, 40]
+		// like the backend does, so a stale or wild value cannot make a slab.
+		if ((*Route)->TryGetNumberField(TEXT("racing_overview_floor_px"), Value))
+		{
+			PolledRacingOverviewFloorPx =
+				FMath::Clamp(static_cast<float>(Value), 0.f, 40.f);
+			bPolledRacingOverviewFloorKnown = true;
+		}
 		(*Route)->TryGetStringField(TEXT("width_mode"), PolledRouteWidthMode);
+		// Which field decides the racing band's width. Separate from width_mode
+		// on purpose: the hint band's mode defaults to lane_ratio while the
+		// racing line's default is the world size the user asked for.
+		(*Route)->TryGetStringField(TEXT("racing_width_mode"), PolledRacingWidthMode);
 		// Which renderer the backend says is painting. "debug" means the old
 		// world.debug.draw_line overlay is drawing the route and this actor must
 		// stay hidden, so the two never paint the same line twice.

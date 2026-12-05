@@ -1425,6 +1425,45 @@ void FTestPlatformApi::SetRouteRenderer(const FString& Renderer, FSimpleCallback
 		});
 }
 
+void FTestPlatformApi::SetRacingLineWidth(float WidthM, const FString& Mode, FSimpleCallback Done)
+{
+	// Two fields, one patch: the world width the operator set and the formula
+	// that decides it. Only these keys are sent, so the hint band's own width
+	// (and its mode) stay exactly as they were.
+	const FString Body = FString::Printf(
+		TEXT("{\"racing_width_m\":%.3f,\"racing_width_mode\":\"%s\"}"),
+		WidthM, *Mode);
+	PostJson(TEXT("/route/width"), Body,
+		[Done](bool bOk, const TSharedPtr<FJsonObject>&, const FString& Error)
+		{
+			if (Done)
+			{
+				Done(bOk, Error);
+			}
+		});
+}
+
+void FTestPlatformApi::SetRouteViewRect(const FVector4& Rect, const FVector2D& ViewportPx,
+	FSimpleCallback Done)
+{
+	// Both halves of the measurement travel together: the rect is normalized, so
+	// on its own it does not say how many pixels it covers, and the backend's fit
+	// is a pixel computation. Sending only the rect would make a 1280 capture and
+	// a 1920 capture frame the route differently for no reason.
+	const FString Body = FString::Printf(
+		TEXT("{\"x\":%.5f,\"y\":%.5f,\"w\":%.5f,\"h\":%.5f,")
+		TEXT("\"viewport_px\":[%.0f,%.0f]}"),
+		Rect.X, Rect.Y, Rect.Z, Rect.W, ViewportPx.X, ViewportPx.Y);
+	PostJson(TEXT("/route/view_rect"), Body,
+		[Done](bool bOk, const TSharedPtr<FJsonObject>&, const FString& Error)
+		{
+			if (Done)
+			{
+				Done(bOk, Error);
+			}
+		});
+}
+
 void FTestPlatformApi::FetchPlan(const FString& SessionId, FPlanCallback Done)
 {
 	GetJson(FString::Printf(TEXT("/sessions/%s/plan.json"), *SessionId),

@@ -148,6 +148,15 @@ _ROUTE_WIDTH_LIMITS = {
     "follow_px": (1.0, 200.0),
     "overview_px": (1.0, 200.0),
     "lane_ratio": (0.01, 3.0),
+    # World width of the racing line, in metres: "a real band on the road", so
+    # half a car's width ... wider than any lane. Half a metre is a hairline at
+    # the overview; 20 m is already a whole road. This is the only clamp.
+    "racing_width_m": (0.5, 20.0),
+    # Screen-space floor for the band in the map overview, in pixels: 0 = paint
+    # the true world width everywhere, 40 = a slab. It is a *rendering* fallback
+    # for the 676 m config view (the band would otherwise be ~5 px and read as
+    # "no route on the map"), so it lives beside racing_width_m, not inside it.
+    "racing_overview_floor_px": (0.0, 40.0),
 }
 
 
@@ -187,15 +196,35 @@ def _route_width_patch(body: object) -> dict:
                 status_code=400,
                 detail=f"mode 只能是 pixels 或 lane_ratio（收到 {mode}）")
         patch["mode"] = mode
+        # An explicit `mode` also says what the racing renderer should do: it is
+        # the pre-existing field and old callers post it, so "lane_ratio" there
+        # means "give me a lane-relative band" and "pixels" means "the world
+        # number is the authority". Without this, posting mode alone would leave
+        # a previous racing_width_mode behind and the two would disagree.
+        # `racing_width_mode` in the same body wins (applied below).
+        patch["racing_width_mode"] = ("lane_ratio" if mode == "lane_ratio"
+                                      else "racing_width")
+    if "racing_width_mode" in body:
+        racing_mode = body["racing_width_mode"]
+        if racing_mode not in session_runner._ROUTE_WIDTH_RACING_MODES:
+            accepted = " / ".join(session_runner._ROUTE_WIDTH_RACING_MODES)
+            raise HTTPException(
+                status_code=400,
+                detail=f"racing_width_mode 只能是 {accepted}（收到 {racing_mode}）")
+        patch["racing_width_mode"] = racing_mode
     for key, (low, high) in _ROUTE_WIDTH_LIMITS.items():
         if key in body:
             patch[key] = _route_width_number(body, key, low, high)
     if "renderer" in body:
         renderer = body["renderer"]
         if renderer not in session_runner._ROUTE_RENDERERS:
+            # One list, one message: the accepted values are the tuple the
+            # backend validates against, so adding a renderer cannot leave a
+            # stale "mesh 或 debug" text behind.
+            accepted = " / ".join(session_runner._ROUTE_RENDERERS)
             raise HTTPException(
                 status_code=400,
-                detail=f"renderer 只能是 mesh 或 debug（收到 {renderer}）")
+                detail=f"renderer 只能是 {accepted}（收到 {renderer}）")
         patch["renderer"] = renderer
     if "color" in body:
         colour = body["color"]
@@ -249,11 +278,64 @@ def _route_width_payload() -> dict:
                  / session_runner.ROUTE_FOLLOW_DISTANCE_M)
     overview_px = (overview_m * session_runner.ROUTE_FOCAL_PX
                    / session_runner.ROUTE_DEFAULT_OVERVIEW_HEIGHT_M)
+    # What the racing renderer paints, from the same two numbers the module
+    # uses: racing_width_m metres, or lane_ratio * lane width when the operator
+    # asked for a lane-relative band. `width_source` is the readback that says
+    # which of the two is in force -- the field that was missing when
+    # racing_width_m was silently ignored.
+    racing_width_mode = str(cfg.get("racing_width_mode", "racing_width"))
+    if racing_width_mode == "lane_ratio":
+        racing_m = float(cfg.get("lane_ratio", 0.28)) * lane_width_m
+        width_source = "lane_ratio"
+        width_source_label = "宽度来源：lane_ratio（车道比例）"
+    else:
+        racing_m = float(cfg.get("racing_width_m", 3.5))
+        width_source = "racing_width_m"
+        width_source_label = "宽度来源：racing_width_m（世界尺寸）"
+    # The overview is a different camera from the chase view, so it has a
+    # different focal length: ROUTE_FOCAL_PX (1604.6) is the CHASE calibration
+    # of record, and feeding it to an overview quantity under-reported the band
+    # by ~1.67x -- it printed `racing_drawn_overview_m` 4.213 m for a band the
+    # module logs as `width 715 cm` (and draws at 10 px, exactly as configured).
+    # The overview focal is half the viewport width (FOV 90, no aspect
+    # constraint); see session_runner._overview_focal_px.
+    overview_focal = session_runner._overview_focal_px()
+    racing_overview_px = (racing_m * overview_focal
+                          / session_runner.ROUTE_DEFAULT_OVERVIEW_HEIGHT_M)
+    racing_follow_px = (racing_m * session_runner.ROUTE_FOCAL_PX
+                        / session_runner.ROUTE_FOLLOW_DISTANCE_M)
+    # What the module will *draw* the band at in the overview: the world width,
+    # or the screen floor -- whichever is wider. Same rule as
+    # ARacingLineActor::GetEffectiveWidthCm (max(WidthCm, OverviewFloorCm)), so
+    # the number here is the number on screen and not a separate opinion. The
+    # module converts px -> cm with `PixelsPerCm = RouteHintFocalPx() / depth`,
+    # i.e. the *overview* focal, which is why this uses it too: both sides now
+    # divide by the same number, so the two numbers agree instead of differing
+    # by a constant factor that read as "the render is the wrong width".
+    floor_px = float(cfg.get("racing_overview_floor_px", 10.0))
+    overview_floor_m = (floor_px * session_runner.ROUTE_DEFAULT_OVERVIEW_HEIGHT_M
+                        / overview_focal)
     return {
         "mode": cfg["mode"],
         "follow_px": round(float(cfg["follow_px"]), 2),
         "overview_px": round(float(cfg["overview_px"]), 2),
         "lane_ratio": round(float(cfg["lane_ratio"]), 4),
+        # World width of the racing line, metres (default 3.5). Beside the
+        # on-screen width fields, never inside them: a racing line is a physical
+        # band, so it means something different from follow_px/lane_ratio.
+        "racing_width_m": round(float(cfg.get("racing_width_m", 3.5)), 2),
+        # Which field decides that width, and what it works out to right now.
+        "racing_width_mode": racing_width_mode,
+        "width_source": width_source,
+        "width_source_label": width_source_label,
+        "racing_width_cm": round(racing_m * 100.0, 1),
+        "racing_width_overview_px": round(racing_overview_px, 1),
+        "racing_width_follow_px": round(racing_follow_px, 1),
+        # The overview screen floor (px) and what it works out to on the ground at
+        # the 676 m preview depth. `racing_drawn_overview_m` is the width the band
+        # is actually painted at there: max(world width, floor).
+        "racing_overview_floor_px": round(floor_px, 2),
+        "racing_drawn_overview_m": round(max(racing_m, overview_floor_m), 3),
         # The width fields above keep meaning *width*; which renderer paints is a
         # separate field, so an existing caller that only sends follow_px cannot
         # accidentally change how the route is drawn.
@@ -270,6 +352,8 @@ def _route_width_payload() -> dict:
             "overview_m": round(overview_m, 2),
             "overview_px_on_screen": round(overview_px, 1),
             "overview_lane_pct": round(overview_m / lane_width_m * 100.0, 1),
+            "racing_overview_floor_m": round(overview_floor_m, 2),
+            "racing_overview_floor_px_on_screen": round(floor_px, 1),
         },
         "active_session": session.id if session is not None else None,
     }
@@ -301,6 +385,89 @@ async def post_route_width(request: Request):
         # refresh: the old lines carry the old world width.
         session.request_route_redraw()
     return _route_width_payload()
+
+
+@app.post("/route/view_rect")
+async def post_route_view_rect(request: Request):
+    """The panel's report of the 3D area its opaque cards do NOT cover.
+
+    Normalized 0..1, origin top-left: ``{"x","y","w","h"}``, plus an optional
+    ``viewport_px: [w, h]`` (the size it was measured in -- the fit is a pixel
+    computation, so this is what makes the two agree). ``{}`` / ``null`` clears
+    it and the overview falls back to the whole-network framing.
+
+    Why the panel sends it: the frontend cannot see the Slate layout, and the
+    layout is what covers the route (round 13: the band was drawn correctly and
+    completely hidden behind the vehicle cards). This endpoint therefore exists
+    to carry *geometry* only -- it cannot move a card, and a wrong rect changes
+    nothing but the camera.
+    """
+    try:
+        body = await request.json()
+    except Exception as exc:  # noqa: BLE001  (a malformed body is a 400, not a 500)
+        raise HTTPException(status_code=400,
+                            detail=f"请求体不是合法 JSON：{exc}") from exc
+
+    if body is None or (isinstance(body, dict) and not body):
+        session_runner._route_view_rect_update(None)
+        return {"view_rect": None, "cleared": True}
+
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+
+    rect: dict = {}
+    for key in ("x", "y", "w", "h"):
+        if key not in body:
+            raise HTTPException(status_code=400, detail=f"缺少字段 {key}")
+        value = body[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise HTTPException(
+                status_code=400, detail=f"{key} 必须是数字（收到 {value!r}）")
+        number = float(value)
+        if not math.isfinite(number):
+            raise HTTPException(
+                status_code=400, detail=f"{key} 必须是有限数字（收到 {number}）")
+        if number < 0.0 or number > 1.0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{key} 必须在 0–1 之间（归一化屏幕坐标，收到 {number:g}）")
+        rect[key] = number
+    if rect["w"] <= 0.0 or rect["h"] <= 0.0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"w/h 必须大于 0（收到 w={rect['w']:g} h={rect['h']:g}）")
+    if rect["x"] + rect["w"] > 1.0 + 1e-6 or rect["y"] + rect["h"] > 1.0 + 1e-6:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"矩形超出屏幕：x+w={rect['x'] + rect['w']:.3f} "
+                    f"y+h={rect['y'] + rect['h']:.3f}（都不得超过 1）"))
+
+    viewport = body.get("viewport_px")
+    if viewport is not None:
+        if (not isinstance(viewport, (list, tuple)) or len(viewport) < 2
+                or isinstance(viewport[0], bool) or isinstance(viewport[1], bool)
+                or not isinstance(viewport[0], (int, float))
+                or not isinstance(viewport[1], (int, float))):
+            raise HTTPException(
+                status_code=400,
+                detail="viewport_px 必须是 [宽, 高]（像素）")
+        if float(viewport[0]) <= 0.0 or float(viewport[1]) <= 0.0:
+            raise HTTPException(status_code=400, detail="viewport_px 必须大于 0")
+
+    stored = session_runner._route_view_rect_update(rect, viewport)
+
+    # Re-frame the live preview, but not by touching the camera from this
+    # thread: a load in flight owns the pose and would overwrite it. The session
+    # recomputes on its own tick when the rect changed (see the tick loop).
+    session = session_runner.manager.current()
+    if session is not None:
+        session.request_preview_reframe()
+
+    return {
+        "view_rect": stored,
+        "viewport_px": list(viewport) if viewport else None,
+        "active_session": session.id if session is not None else None,
+    }
 
 
 @app.get("/maps")

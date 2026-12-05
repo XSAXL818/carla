@@ -53,6 +53,39 @@ namespace
 			: FString::Printf(TEXT("%.1f"), Hz);
 	}
 
+	// ---- route renderer: three values, one order -----------------------------
+	// The backend owns the setting (`renderer` in /route/width, three values);
+	// both the config chips and the run-bar button walk this same order, so the
+	// button can never send a value the chips do not show.
+	const TCHAR* const RouteRendererValues[] = { TEXT("mesh"), TEXT("racing"), TEXT("debug") };
+
+	FString NextRouteRenderer(const FString& Current)
+	{
+		int32 Index = 0;
+		for (int32 Candidate = 0; Candidate < UE_ARRAY_COUNT(RouteRendererValues); ++Candidate)
+		{
+			if (Current == RouteRendererValues[Candidate])
+			{
+				Index = Candidate;
+				break;
+			}
+		}
+		return RouteRendererValues[(Index + 1) % UE_ARRAY_COUNT(RouteRendererValues)];
+	}
+
+	FString RouteRendererLabel(const FString& Renderer)
+	{
+		if (Renderer == TEXT("racing"))
+		{
+			return TEXT("渲染：赛车线");
+		}
+		if (Renderer == TEXT("debug"))
+		{
+			return TEXT("渲染：线条");
+		}
+		return TEXT("渲染：几何");
+	}
+
 	const FSlateBrush& Brush(const FLinearColor& Color)
 	{
 		static TMap<FString, TSharedPtr<FSlateColorBrush>> Cache;
@@ -713,6 +746,26 @@ void STestPlatformUI::SetSessionRunning(bool bRunning)
 			// fact (StopSessionNow knows the session id, the poll knows the state)
 			// overwrites this immediately after.
 			SetStatus(LOCTEXT("RunEnded", "运行已结束，配置已解锁").ToString());
+			// The run reported the whole screen as free; the config layout must take
+			// that back, or the overview stays framed for a screen the operator is
+			// no longer looking at (observed: after a run ended the backend still
+			// held {0,0,1,1} and framed the route into the full screen, i.e. the
+			// cards covered it again -- the exact defect this round fixes).
+			//
+			// Re-publishing the *cached* catcher rect, not waiting for the next
+			// measurement: the catcher only reports when its own geometry changes,
+			// and after a run it comes back at exactly the size it left at, so no
+			// change would ever arrive.
+			if (bHasCatcherRect)
+			{
+				PublishViewRect(CachedCatcherRect, CachedCatcherViewport);
+			}
+			else
+			{
+				// Nothing measured yet: allow the next paint to report even if the
+				// geometry happens to equal the last value.
+				bViewRectReported = false;
+			}
 		}
 	}
 	else if (bChanged)
@@ -720,6 +773,10 @@ void STestPlatformUI::SetSessionRunning(bool bRunning)
 		// Entering a run always starts collapsed: the world gets the screen.
 		bRunExpanded = false;
 		bStopArmed = false;
+		// The panel is collapsed, so the free 3D area is the whole screen. Sent
+		// from here rather than measured, because the catcher is collapsed with
+		// the rest of the config layout and its geometry stops being painted.
+		ReportFullViewRect();
 	}
 	UpdateChrome();
 }
@@ -830,30 +887,30 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			.Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 			[
-				// 渲染方式: the same two-renderer switch the config screen has, so
-				// "this looks wrong, show me the old line" is one click mid-run.
+				// 渲染方式: the same three-renderer switch the config screen has,
+				// so "this looks wrong, show me the old line" is one click
+				// mid-run. mesh -> racing -> debug -> mesh.
 				SNew(SButton)
 				.ButtonStyle(&BtnGhost())
 				.ContentPadding(FMargin(12.f, 7.f))
 				.OnClicked_Lambda([this]()
 				{
-					const bool bMesh = !bRendererIsMesh;
-					bRendererIsMesh = bMesh;
+					const FString Next = NextRouteRenderer(RendererValue);
+					RendererValue = Next;
 					if (Api.IsValid())
 					{
-						Api->SetRouteRenderer(bMesh ? TEXT("mesh") : TEXT("debug"), nullptr);
+						Api->SetRouteRenderer(Next, nullptr);
 					}
 					RebuildRouteChips();
 					if (RunRendererLabel.IsValid())
 					{
-						RunRendererLabel->SetText(FText::FromString(
-							bMesh ? TEXT("渲染：几何") : TEXT("渲染：线条")));
+						RunRendererLabel->SetText(FText::FromString(RouteRendererLabel(Next)));
 					}
 					return FReply::Handled();
 				})
 				[
 					SAssignNew(RunRendererLabel, STextBlock)
-					.Text(FText::FromString(bRendererIsMesh ? TEXT("渲染：几何") : TEXT("渲染：线条")))
+					.Text(FText::FromString(RouteRendererLabel(RendererValue)))
 					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColText))
 				]
 			]
@@ -1708,32 +1765,37 @@ void STestPlatformUI::RebuildRouteChips()
 			},
 			LOCTEXT("ShowRouteTip", "显示/隐藏规划路线提示（配置视角和追车视角用同一套）").ToString())
 	];
-	// Two renderers, one setting: the backend paints the debug overlay itself when
-	// told "debug", and the panel's geometry actor paints when told "mesh". The
-	// pair is here, in the run bar, so both can be compared without a rebuild.
-	for (const bool bThisChipIsMesh : {true, false})
+	// Three renderers, one setting: the backend paints the debug overlay itself
+	// when told "debug", the panel's geometry actor paints when told "mesh", and
+	// the racing line (the T-008 material) paints when told "racing". The trio is
+	// here, in the run bar, so all three can be compared without a rebuild.
+	for (const TCHAR* const RendererOption : RouteRendererValues)
 	{
-		const bool bActive = bRendererIsMesh == bThisChipIsMesh;
+		const FString ChipRenderer(RendererOption);
+		const bool bActive = ChipRenderer == RendererValue;
+		const bool bIsMesh = ChipRenderer == TEXT("mesh");
+		const bool bIsRacing = ChipRenderer == TEXT("racing");
 		Wrap->AddSlot()
 		[
-			Chip(bThisChipIsMesh ? LOCTEXT("RendererMesh", "渲染：几何").ToString()
-				: LOCTEXT("RendererDebug", "渲染：线条").ToString(),
+			Chip(RouteRendererLabel(ChipRenderer),
 				bActive,
-				[this, bThisChipIsMesh]()
+				[this, ChipRenderer]()
 				{
-					bRendererIsMesh = bThisChipIsMesh;
+					RendererValue = ChipRenderer;
 					if (Api.IsValid())
 					{
-						Api->SetRouteRenderer(bThisChipIsMesh ? TEXT("mesh") : TEXT("debug"),
-							nullptr);
+						Api->SetRouteRenderer(ChipRenderer, nullptr);
 					}
 					RebuildRouteChips();
 				},
-				bThisChipIsMesh
+				bIsMesh
 					? LOCTEXT("RendererMeshTip",
 						"贴地几何带：半透明、带方向箭头，运行时会吃掉走过的路段").ToString()
-					: LOCTEXT("RendererDebugTip",
-						"原来的 debug 线：只画线，不支持「走过的路径消失」").ToString())
+					: (bIsRacing
+						? LOCTEXT("RendererRacingTip",
+							"赛车线：T-008 材质（沿路 UV、箭头流动、车头前导光），宽度是真实路面宽度").ToString()
+						: LOCTEXT("RendererDebugTip",
+							"原来的 debug 线：只画线，不支持「走过的路径消失」").ToString()))
 		];
 	}
 	Wrap->AddSlot()
@@ -1741,7 +1803,123 @@ void STestPlatformUI::RebuildRouteChips()
 		Chip(LOCTEXT("CustomRoute", "自定义 road / lane / s").ToString(), false, nullptr,
 			LOCTEXT("CustomRouteTip", "自定义路线（下一步接入）").ToString())
 	];
+	// 赛车线宽度: the one number the user gave by name ("一般是3.5米"), so it gets
+	// a field of its own instead of living behind an HTTP call. The mode pair
+	// beside it says what that number means: 世界尺寸 (racing_width_m is the
+	// authority -- the default) or 按车道比例 (lane_ratio * lane width, opt-in).
+	// Committing a value posts both fields; the module polls the backend's
+	// answer back into this box, so the panel can never show a number the band
+	// is not drawn at.
+	Wrap->AddSlot()
+	[
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
+		[
+			Text(LOCTEXT("RacingWidthLabel", "赛车线宽度").ToString(), 10, false, ColMuted)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
+		[
+			SNew(SBox).WidthOverride(58.f)
+			[
+				SAssignNew(RacingWidthBox, SEditableTextBox)
+				.Text(FText::FromString(FString::Printf(TEXT("%.1f"), RacingWidthM)))
+				.HintText(LOCTEXT("RacingWidthHint", "3.5"))
+				.Font(F(10))
+				.SelectAllTextWhenFocused(true)
+				.OnTextCommitted_Lambda([this](const FText& Value, ETextCommit::Type Commit)
+				{
+					if (Commit != ETextCommit::OnEnter && Commit != ETextCommit::OnUserMovedFocus)
+					{
+						return;
+					}
+					const float Parsed = FCString::Atof(*Value.ToString());
+					// The backend's own bounds, so a typo is corrected here
+					// instead of turning into a 400 the operator cannot see.
+					if (Parsed >= 0.5f && Parsed <= 20.f)
+					{
+						RacingWidthM = Parsed;
+						ApplyRacingWidth();
+					}
+					else if (RacingWidthBox.IsValid())
+					{
+						RacingWidthBox->SetText(
+							FText::FromString(FString::Printf(TEXT("%.1f"), RacingWidthM)));
+					}
+				})
+			]
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		.Padding(FMargin(4.f, 0.f, 0.f, 0.f))
+		[
+			Text(LOCTEXT("RacingWidthUnit", "m").ToString(), 10, false, ColMuted)
+		]
+	];
+	const bool bWorldWidth = RacingWidthMode != TEXT("lane_ratio");
+	Wrap->AddSlot()
+	[
+		Chip(LOCTEXT("RacingWidthWorld", "宽度：世界尺寸").ToString(), bWorldWidth,
+			[this]()
+			{
+				RacingWidthMode = TEXT("racing_width");
+				ApplyRacingWidth();
+			},
+			LOCTEXT("RacingWidthWorldTip",
+				"按米数画：面板里的米数就是路面上的真实宽度（默认 3.5 m，与车道宽无关）")
+				.ToString())
+	];
+	Wrap->AddSlot()
+	[
+		Chip(LOCTEXT("RacingWidthLane", "宽度：按车道比例").ToString(), !bWorldWidth,
+			[this]()
+			{
+				RacingWidthMode = TEXT("lane_ratio");
+				ApplyRacingWidth();
+			},
+			LOCTEXT("RacingWidthLaneTip",
+				"按车道比例画：宽度 = lane_ratio × 车道宽（只有显式选择时才生效）")
+				.ToString())
+	];
 	RouteChipsBox->AddSlot().AutoHeight()[Wrap];
+}
+
+void STestPlatformUI::ApplyRacingWidth()
+{
+	// The chip and the field are the two halves of one setting, so both go out
+	// in one patch: the backend keeps racing_width_m and the mode together, and
+	// a half-applied pair would draw a width nobody asked for.
+	if (Api.IsValid())
+	{
+		Api->SetRacingLineWidth(RacingWidthM, RacingWidthMode, nullptr);
+	}
+	RebuildRouteChips();
+}
+
+void STestPlatformUI::SetRacingLineWidth(float WidthM, const FString& Mode)
+{
+	const FString WantedMode =
+		(Mode == TEXT("lane_ratio")) ? TEXT("lane_ratio") : TEXT("racing_width");
+	const float WantedWidth = FMath::Clamp(WidthM, 0.5f, 20.f);
+	if (WantedMode == RacingWidthMode && FMath::IsNearlyEqual(WantedWidth, RacingWidthM, 0.001f))
+	{
+		return;
+	}
+	RacingWidthM = WantedWidth;
+	if (WantedMode != RacingWidthMode)
+	{
+		// The chip pair has to move: a full rebuild is the only way the chip
+		// styles follow the value here.
+		RacingWidthMode = WantedMode;
+		RebuildRouteChips();
+		return;
+	}
+	// Same mode, a new number: update the text in place instead of rebuilding
+	// the row under the operator's caret.
+	if (RacingWidthBox.IsValid())
+	{
+		RacingWidthBox->SetText(FText::FromString(FString::Printf(TEXT("%.1f"), RacingWidthM)));
+	}
 }
 
 void STestPlatformUI::SetRouteHintVisible(bool bVisible)
@@ -1759,19 +1937,31 @@ void STestPlatformUI::SetRouteHintVisible(bool bVisible)
 	}
 }
 
-void STestPlatformUI::SetRouteRendererIsMesh(bool bMesh)
+void STestPlatformUI::SetRouteRenderer(const FString& Renderer)
 {
-	if (bRendererIsMesh == bMesh)
+	// Empty / unknown means the backend did not say; keep what is shown rather
+	// than blanking the chip (the module always sends a real value).
+	const FString Wanted = (Renderer == TEXT("mesh") || Renderer == TEXT("racing")
+		|| Renderer == TEXT("debug"))
+		? Renderer
+		: RendererValue;
+	if (RendererValue == Wanted)
 	{
 		return;
 	}
-	bRendererIsMesh = bMesh;
+	RendererValue = Wanted;
 	RebuildRouteChips();
 	if (RunRendererLabel.IsValid())
 	{
-		RunRendererLabel->SetText(
-			FText::FromString(bMesh ? TEXT("渲染：几何") : TEXT("渲染：线条")));
+		RunRendererLabel->SetText(FText::FromString(RouteRendererLabel(RendererValue)));
 	}
+}
+
+void STestPlatformUI::SetRouteRendererIsMesh(bool bMesh)
+{
+	// The two-renderer form of the switch, kept for callers that predate the
+	// third renderer. "racing" is not reachable through it by design.
+	SetRouteRenderer(bMesh ? TEXT("mesh") : TEXT("debug"));
 }
 
 FString STestPlatformUI::PresetLabel(const FMapPreset& Preset) const{
@@ -4354,6 +4544,18 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 
 // ---------------------------------------------------------------------- //
 // A transparent area over the world: drag pans, wheel zooms, double click resets.
+//
+// It also measures itself. This widget *is* the free 3D area of the
+// configuration screen: it is the middle column's FillHeight row, so the only
+// opaque things above and below it inside that column are the route chips and
+// the legend, and the columns either side are the map rail and the settings
+// rail. Reporting its own screen rectangle is therefore the same measurement as
+// "the part of the world the operator can see", and it needs no knowledge of the
+// cards at all -- which is what keeps this out of the layout. The backend frames
+// the overview camera in the rectangle it receives (POST /route/view_rect).
+DECLARE_DELEGATE_TwoParams(FOnCatcherGeometryChanged,
+	const FVector2D& /*AbsolutePosition*/, const FVector2D& /*LocalSize*/);
+
 class SViewportCatcher : public SCompoundWidget
 {
 public:
@@ -4371,6 +4573,50 @@ public:
 		SetCursor(EMouseCursor::GrabHandClosed);
 		SetToolTipText(FText::FromString(TEXT("左键拖动平移 · 滚轮缩放 · 双击复位")));
 		ChildSlot[SNew(SBox)];
+	}
+
+	/** This widget's own on-screen rect, in slate units, after it moved. */
+	void SetOnGeometryChanged(FOnCatcherGeometryChanged InHandler)
+	{
+		GeometryHandler = MoveTemp(InHandler);
+	}
+
+	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry,
+		const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements,
+		int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override
+	{
+		// The measurement point. AllottedGeometry is this widget's own geometry in
+		// absolute space, so GetAbsolutePosition() is where it sits on screen and
+		// GetAbsoluteSize() is how big it is -- exactly the free 3D area, with no
+		// card coordinates hard-coded anywhere.
+		//
+		// *Absolute*Size, not GetLocalSize(): the position above is in absolute
+		// units (which include the Slate render scale) while the local size is
+		// unscaled, so mixing them made the reported width 1351 when the widget
+		// really covers 1275 absolute units -- a rect that ran 77 px under the
+		// right-hand settings column. Measured here rather than in Tick because
+		// that is where a valid geometry exists: a tick can run before the first
+		// layout pass, and GetCachedGeometry() returns identity until then.
+		const FVector2D Position = FVector2D(AllottedGeometry.GetAbsolutePosition());
+		const FVector2D Size = FVector2D(AllottedGeometry.GetAbsoluteSize());
+		const bool bMoved = !bHasGeometry
+			|| !Position.Equals(LastPosition, 0.5f)
+			|| !Size.Equals(LastSize, 0.5f);
+		if (bMoved)
+		{
+			bHasGeometry = true;
+			LastPosition = Position;
+			LastSize = Size;
+		}
+		const int32 Result = SCompoundWidget::OnPaint(Args, AllottedGeometry, MyCullingRect,
+			OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
+		// After the base paint, so the handler sees the geometry of the frame it is
+		// reporting and cannot affect this paint.
+		if (bMoved && GeometryHandler.IsBound())
+		{
+			GeometryHandler.Execute(LastPosition, LastSize);
+		}
+		return Result;
 	}
 
 	virtual FReply OnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override
@@ -4424,12 +4670,16 @@ private:
 	FPointerEventHandler DragHandler;
 	FPointerEventHandler WheelHandler;
 	FPointerEventHandler DoubleClickHandler;
+	FOnCatcherGeometryChanged GeometryHandler;
 	bool bDragging = false;
+	mutable bool bHasGeometry = false;
+	mutable FVector2D LastPosition = FVector2D::ZeroVector;
+	mutable FVector2D LastSize = FVector2D::ZeroVector;
 };
 
 TSharedRef<SWidget> STestPlatformUI::MakeViewportCatcher()
 {
-	return SNew(SViewportCatcher)
+	TSharedRef<SViewportCatcher> Catcher = SNew(SViewportCatcher)
 		.OnDrag(FPointerEventHandler::CreateLambda(
 			[this](const FGeometry&, const FPointerEvent& Event) -> FReply
 			{
@@ -4457,6 +4707,174 @@ TSharedRef<SWidget> STestPlatformUI::MakeViewportCatcher()
 				}
 				return FReply::Handled();
 			}));
+	Catcher->SetOnGeometryChanged(FOnCatcherGeometryChanged::CreateLambda(
+		[this](const FVector2D& Position, const FVector2D& Size)
+		{
+			OnCatcherGeometry(Position, Size);
+		}));
+	return Catcher;
+}
+
+// ---------------------------------------------------------------------- //
+// measuring the free 3D area
+// ---------------------------------------------------------------------- //
+void STestPlatformUI::OnCatcherGeometry(const FVector2D& AbsolutePosition,
+	const FVector2D& LocalSize)
+{
+	// The catcher reports absolute slate units. Turn that into the normalized rect
+	// the backend frames the overview in -- but only while the config layout is
+	// actually the thing on screen: during a run the catcher is collapsed, its
+	// geometry is stale, and the world owns the whole screen (ReportFullViewRect
+	// covers that case).
+	if (!IsConfigLayoutShown())
+	{
+		return;
+	}
+	FVector2D ViewportSize = FVector2D::ZeroVector;
+	if (!GetViewportSize(ViewportSize) || ViewportSize.X <= 0.0 || ViewportSize.Y <= 0.0)
+	{
+		return;
+	}
+	// Two spaces, two denominators, on purpose:
+	//   * the *ratio* is measured in the catcher's own space (absolute slate
+	//     units against the panel's absolute size), so the rect is the fraction
+	//     of the screen the free strip really occupies;
+	//   * the viewport sent alongside is in real pixels, because the backend's
+	//     fit is a pixel computation (focal = width / 2) and must not be told a
+	//     Slate number instead.
+	const FVector2D CatcherSpace = GetCatcherSpaceSize();
+	if (CatcherSpace.X <= 0.0 || CatcherSpace.Y <= 0.0)
+	{
+		return;
+	}
+	UE_LOG(LogTestPlatformUI, Log,
+		TEXT("view rect: catcher pos (%.1f,%.1f) size (%.1f,%.1f) | panel space (%.1f,%.1f) | pixels (%.1f,%.1f)"),
+		AbsolutePosition.X, AbsolutePosition.Y, LocalSize.X, LocalSize.Y,
+		CatcherSpace.X, CatcherSpace.Y, ViewportSize.X, ViewportSize.Y);
+	const FVector4 Rect(
+		FMath::Clamp(AbsolutePosition.X / CatcherSpace.X, 0.f, 1.f),
+		FMath::Clamp(AbsolutePosition.Y / CatcherSpace.Y, 0.f, 1.f),
+		FMath::Clamp(LocalSize.X / CatcherSpace.X, 0.f, 1.f),
+		FMath::Clamp(LocalSize.Y / CatcherSpace.Y, 0.f, 1.f));
+	// Remembered so leaving a run can restore this rect without waiting for a
+	// measurement that will never come (the catcher comes back at its old size,
+	// so "geometry changed" is false and nothing would be reported).
+	if (Rect.Z > 0.f && Rect.W > 0.f)
+	{
+		CachedCatcherRect = Rect;
+		CachedCatcherViewport = ViewportSize;
+		bHasCatcherRect = true;
+	}
+	PublishViewRect(Rect, ViewportSize);
+}
+
+void STestPlatformUI::ReportFullViewRect()
+{
+	FVector2D ViewportSize = FVector2D::ZeroVector;
+	if (!GetViewportSize(ViewportSize) || ViewportSize.X <= 0.0 || ViewportSize.Y <= 0.0)
+	{
+		return;
+	}
+	// The panel is collapsed: nothing covers the world, so the free area is the
+	// whole screen. Reporting it (instead of clearing the rect) is deliberate --
+	// "cleared" is the backend's fallback to the whole-map pose, which is a much
+	// wider view than a running session wants when it snaps back.
+	PublishViewRect(FVector4(0.f, 0.f, 1.f, 1.f), ViewportSize);
+}
+
+void STestPlatformUI::PublishViewRect(const FVector4& Rect, const FVector2D& ViewportSize)
+{
+	// Only on a real change: the catcher re-measures whenever a chip label
+	// changes width, and posting on every one of those would be a request per
+	// frame for a sub-pixel difference.
+	const bool bChanged =
+		!bViewRectReported
+		|| FMath::Abs(Rect.X - LastViewRect.X) > ViewRectEpsilon
+		|| FMath::Abs(Rect.Y - LastViewRect.Y) > ViewRectEpsilon
+		|| FMath::Abs(Rect.Z - LastViewRect.Z) > ViewRectEpsilon
+		|| FMath::Abs(Rect.W - LastViewRect.W) > ViewRectEpsilon
+		|| !ViewportSize.Equals(LastViewRectViewport, 0.5f);
+	if (!bChanged)
+	{
+		return;
+	}
+	// A rect with no area would ask the backend to fit the route into nothing.
+	if (Rect.Z <= KINDA_SMALL_NUMBER || Rect.W <= KINDA_SMALL_NUMBER)
+	{
+		return;
+	}
+	bViewRectReported = true;
+	LastViewRect = Rect;
+	LastViewRectViewport = ViewportSize;
+	UE_LOG(LogTestPlatformUI, Log,
+		TEXT("view rect publish: (%.4f,%.4f,%.4f,%.4f) viewport (%.0f,%.0f) run=%d cached=%d"),
+		Rect.X, Rect.Y, Rect.Z, Rect.W, ViewportSize.X, ViewportSize.Y,
+		bRunMode ? 1 : 0, bHasCatcherRect ? 1 : 0);
+	if (OnViewRectChanged)
+	{
+		OnViewRectChanged(Rect, ViewportSize);
+	}
+}
+
+bool STestPlatformUI::GetViewportSize(FVector2D& OutSize) const
+{
+	// The *real* pixel size of the rendered frame, which is what the backend's
+	// projection needs: it computes a focal length in pixels (viewport width / 2)
+	// and converts a route extent in metres into pixels with it.
+	//
+	// Deliberately NOT the panel's Slate local size. The two are not the same
+	// number -- this panel measures 2035x1080 slate units in a 1920x1019 pixel
+	// window at the project's screen percentage, because Slate applies its own
+	// scale -- and using the slate number made the backend frame the route for a
+	// focal length 6 % too long. The normalized rect is unaffected (it is a ratio
+	// of two lengths in the same space); only this denominator is in pixels.
+	if (GEngine != nullptr && GEngine->GameViewport != nullptr &&
+		GEngine->GameViewport->Viewport != nullptr)
+	{
+		const FIntPoint Size = GEngine->GameViewport->Viewport->GetSizeXY();
+		if (Size.X > 0 && Size.Y > 0)
+		{
+			OutSize = FVector2D(Size.X, Size.Y);
+			return true;
+		}
+	}
+	if (const FGeometry* Geometry = GetCachedGeometry_Maybe())
+	{
+		const FVector2D LocalSize = FVector2D(Geometry->GetLocalSize());
+		if (LocalSize.X > 0.0 && LocalSize.Y > 0.0)
+		{
+			OutSize = LocalSize;
+			return true;
+		}
+	}
+	return false;
+}
+
+FVector2D STestPlatformUI::GetCatcherSpaceSize() const
+{
+	// The space the catcher's absolute coordinates live in -- the panel's own
+	// absolute size. The normalized rect must divide two lengths from *this*
+	// space; mixing it with the pixel size above would be a scale error in the
+	// ratio as well.
+	if (const FGeometry* Geometry = GetCachedGeometry_Maybe())
+	{
+		const FVector2D AbsoluteSize = FVector2D(Geometry->GetAbsoluteSize());
+		if (AbsoluteSize.X > 0.0 && AbsoluteSize.Y > 0.0)
+		{
+			return AbsoluteSize;
+		}
+	}
+	return FVector2D::ZeroVector;
+}
+
+const FGeometry* STestPlatformUI::GetCachedGeometry_Maybe() const
+{
+	// GetCachedGeometry() is only meaningful after a layout pass, and it is a
+	// protected member of SWidget; the panel asks from a paint callback it
+	// scheduled itself, so the cached geometry is valid by then. Guarded so a
+	// first-frame call (identity geometry, zero size) falls through to the
+	// engine viewport instead of normalizing by zero.
+	return &GetCachedGeometry();
 }
 
 // ---------------------------------------------------------------------- //

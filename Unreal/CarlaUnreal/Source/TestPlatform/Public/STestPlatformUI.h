@@ -57,9 +57,29 @@ public:
 	 * bar and the backend cannot disagree.
 	 */
 	void SetRouteHintVisible(bool bVisible);
+	/**
+	 * Which renderer the backend says is painting: "mesh", "racing" or "debug".
+	 *
+	 * The panel's chip cycles mesh -> racing -> debug -> mesh and posts the next
+	 * value; it never decides on its own. The bool setter is kept as the
+	 * mesh/debug-only form (racing maps to "not mesh") for callers that predate
+	 * the third renderer.
+	 */
+	void SetRouteRenderer(const FString& Renderer);
 	void SetRouteRendererIsMesh(bool bMesh);
+	/**
+	 * The racing line's width, mirrored down from the module (which polls
+	 * `route.racing_width_m` / `route.racing_width_mode`). Shown as an editable
+	 * metres field plus a 世界尺寸 / 按车道比例 chip pair; a committed value posts
+	 * POST /route/width and the backend stays the authority.
+	 */
+	void SetRacingLineWidth(float WidthM, const FString& Mode);
+	/** "世界尺寸" = racing_width (the metres field decides), "车道比例" = lane_ratio. */
+	const FString& GetRacingWidthMode() const { return RacingWidthMode; }
 	bool IsRouteHintVisible() const { return bShowRoute; }
-	bool IsRouteRendererMesh() const { return bRendererIsMesh; }
+	bool IsRouteRendererMesh() const { return RendererValue == TEXT("mesh"); }
+	/** The renderer string last shown ("mesh" / "racing" / "debug"). */
+	const FString& GetRouteRenderer() const { return RendererValue; }
 	/**
 	 * Live frame rate for the top bar chip. The module measures it (see
 	 * FTestPlatformModule::TickRuntime) and calls this only when the displayed
@@ -153,6 +173,30 @@ public:
 	 * to run by hand), not a path the panel could hand to Explorer.
 	 */
 	TFunction<FString()> GetBackendLogLocation;
+	/**
+	 * The 3D area the operator can actually SEE, in normalized screen space, plus
+	 * the viewport it was measured in.
+	 *
+	 * The map overview camera is chosen by the backend from the route's bounding
+	 * box, and it used to be centred on the *screen* -- which on the
+	 * configuration screen is 60 % opaque vehicle cards. The route was therefore
+	 * drawn, complete and correct, underneath the card and the operator saw an
+	 * empty map (round 13: 676 m render showed a continuous cyan loop with
+	 * arrows; the same frame with the panel up showed nothing).
+	 *
+	 * The panel is the only party that knows where its opaque cards are, so it
+	 * reports the one rectangle it owns that is *not* covered: the SViewportCatcher
+	 * slot (the middle column's FillHeight row, between the route chips and the
+	 * legend). This is measurement, not layout: no card moves, no size changes.
+	 * The module forwards it to POST /route/view_rect and the backend frames the
+	 * route inside it.
+	 *
+	 * Rect is (X, Y, W, H) normalized 0..1, origin top-left; ViewportPx is the
+	 * measured size in slate units, which the backend needs because the fit is
+	 * computed in pixels (a normalized width alone does not say how many pixels
+	 * it is).
+	 */
+	TFunction<void(const FVector4& /*Rect*/, const FVector2D& /*ViewportPx*/)> OnViewRectChanged;
 
 private:
 	// ---- construction
@@ -624,11 +668,24 @@ private:
 	bool IsDraggingView = false;
 	bool bShowRoute = true;
 	/**
-	 * Which renderer the backend says is painting ("mesh" = the panel's own
-	 * geometry, "debug" = the original world.debug.draw_line overlay). Kept as a
-	 * mirror of the backend, shown as a two-chip pair next to the hint switch.
+	 * Which renderer the backend says is painting. Three values, mirroring
+	 * /route/width's `renderer`: "mesh" = ARouteHintActor, "racing" =
+	 * ARacingLineActor (the T-008 material), "debug" = the original
+	 * world.debug.draw_line overlay. Shown as a chip trio next to the hint switch.
 	 */
-	bool bRendererIsMesh = true;
+	FString RendererValue = TEXT("mesh");
+	/**
+	 * 赛车线宽度: the world width in metres the operator set (0.5..20) and which
+	 * formula decides it. "racing_width" = the metres are authoritative (the
+	 * product rule: the user asked for 3.5 m); "lane_ratio" = ratio * lane width,
+	 * opt-in. Both are backend fields, mirrored here and posted on change.
+	 */
+	float RacingWidthM = 3.5f;
+	FString RacingWidthMode = TEXT("racing_width");
+	/** The editable box, so a poll can update the text without rebuilding it. */
+	TSharedPtr<class SEditableTextBox> RacingWidthBox;
+	/** Push the current metres/mode to POST /route/width and refresh the chips. */
+	void ApplyRacingWidth();
 	/** turntable frames rendered by tools/render_vehicle_turntable.py */
 	static constexpr int32 SpinFrames = 16;
 	double LoadStartedAt = 0.0;
@@ -655,6 +712,67 @@ private:
 	double StopArmedAt = 0.0;
 	/** Stop confirmation window, in seconds: no modal, the button is its own dialog. */
 	static constexpr double StopConfirmSeconds = 3.0;
+
+	// ---- the free 3D rect the overview camera must frame the route in --------
+	/**
+	 * The catcher re-measured itself (it is the middle column's FillHeight row,
+	 * i.e. the free 3D area). Normalizes it and publishes it if it changed.
+	 *
+	 * Nothing in the layout depends on this: no card moves, no size changes.
+	 * The measurement is of the layout that already exists.
+	 */
+	void OnCatcherGeometry(const FVector2D& AbsolutePosition, const FVector2D& LocalSize);
+	/** The panel is collapsed (a run is live): the whole screen is free. */
+	void ReportFullViewRect();
+	/**
+	 * Send ``Rect`` (normalized 0..1, origin top-left) to the module, if it
+	 * differs from the last one sent by more than {@link ViewRectEpsilon}.
+	 *
+	 * The threshold exists because the catcher re-measures whenever a chip label
+	 * changes width; posting each of those would be a request per frame for a
+	 * sub-pixel difference.
+	 */
+	void PublishViewRect(const FVector4& Rect, const FVector2D& ViewportSize);
+	/**
+	 * The viewport a normalized rect is relative to: the panel's own local size.
+	 * The catcher's absolute coordinates and this are the same space, so the
+	 * normalization cannot mix two.
+	 */
+	bool GetViewportSize(FVector2D& OutSize) const;
+	/** The panel's cached geometry, or nullptr before its first layout pass. */
+	const FGeometry* GetCachedGeometry_Maybe() const;
+	/**
+	 * The size of the space the catcher's absolute coordinates live in (the
+	 * panel's own absolute size), used as the denominator of the normalized
+	 * rect. Kept apart from {@link GetViewportSize} on purpose: that one is in
+	 * real pixels because the backend's focal length is, and this one is in the
+	 * Slate units the measurement was taken in. The two differ by the Slate
+	 * scale (2035 vs 1920 slate units at the project's screen percentage).
+	 */
+	FVector2D GetCatcherSpaceSize() const;
+	/** The last rect the module was told about; (0,0,1,1) until the first report. */
+	FVector4 LastViewRect = FVector4(0.f, 0.f, 1.f, 1.f);
+	/** Has anything been reported at all? The first measurement always is. */
+	bool bViewRectReported = false;
+	/** Viewport size the current LastViewRect was measured in, in slate units. */
+	FVector2D LastViewRectViewport = FVector2D::ZeroVector;
+	/**
+	 * The last rect the *catcher* measured (unlike LastViewRect, which is
+	 * whatever was last published, including the run's whole screen). Leaving a
+	 * run republishes this: the catcher comes back at exactly the size it left
+	 * at, so waiting for a new measurement would wait forever.
+	 */
+	FVector4 CachedCatcherRect = FVector4(0.f, 0.f, 0.f, 0.f);
+	FVector2D CachedCatcherViewport = FVector2D::ZeroVector;
+	bool bHasCatcherRect = false;
+	/** Ignore changes smaller than this (fraction of the screen, per axis). */
+	static constexpr float ViewRectEpsilon = 0.005f;
+	/**
+	 * Is the config layout the thing on screen? Only then does the catcher have
+	 * meaningful geometry; during a run with the panel collapsed the free area is
+	 * the whole screen and is reported as such.
+	 */
+	bool IsConfigLayoutShown() const { return !bRunMode || bRunExpanded; }
 };
 
 

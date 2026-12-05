@@ -15,7 +15,9 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import random
+import socket
 import threading
 import time
 import traceback
@@ -131,7 +133,12 @@ ROUTE_DEFAULT_FOLLOW_HEIGHT_M = 20.0
 # flush the previous view's lines when the view switches (their world width was
 # calibrated for a camera two orders of magnitude away).
 _FOLLOW_STATES = ("running", "stopping")
-# FDebugShapeDrawer draws with SDPG_World, so a line laid on the road surface is
+# States in which the tick loop is running, so it -- not an HTTP thread -- is the
+# one that must recompute the overview pose when the panel reports a new free
+# rectangle. `preview` and `running` are the two that own a loop (`preview` also
+# covers its degraded variant). `stopped`/`error`/`created` have no loop, and a
+# config restore arriving in one of those has to be applied in place.
+_LIVE_STATES_WITH_TICK = ("preview", "running")# FDebugShapeDrawer draws with SDPG_World, so a line laid on the road surface is
 # depth-tested away by the road mesh and by the ego. Lifting it clears both.
 ROUTE_LIFT_M = 0.10
 # Cyan, picked against the scene rather than for taste: the asphalt is grey, the
@@ -177,12 +184,44 @@ _ROUTE_WIDTH = {
     "follow_px": 26.0,
     "overview_px": 4.0,
     "lane_ratio": 0.28,        # only used when mode == "lane_ratio"
-    # Which of the two renderers paints the route.
-    # "mesh"  -- the panel's own geometry (ARouteHintActor: a translucent, unlit
+    # World width of the *racing line* renderer, in metres. It is a separate
+    # field on purpose: the fields above describe the hint band's on-screen
+    # width (a pixel target, or a fraction of the lane), while a racing line is
+    # a physical band painted on the road, so it is specified in metres and
+    # rendered at that width wherever the camera is.
+    "racing_width_m": 3.5,
+    # What decides the racing line's width. This is a field of its own, not the
+    # shared `mode` above, and the default is the world size:
+    #
+    #  * "racing_width" -- the band's width is `racing_width_m` metres, full stop.
+    #    This is the product rule: the user asked for a 3.5 m line, so the number
+    #    they set is the number on the ground, whatever the lane width is.
+    #  * "lane_ratio"   -- ratio * lane width, the same formula as the hint band.
+    #    Only when an operator asks for it explicitly; a lane-relative band is a
+    #    different product decision, not the default.
+    #
+    # Before this field existed the racing renderer read the shared `mode`, whose
+    # default is lane_ratio -- so `racing_width_m` was inert at the shipped
+    # default and the line was 0.98 m instead of 3.5 m.
+    "racing_width_mode": "racing_width",
+    # Screen-space floor for the racing band in the map overview, in pixels
+    # ([0, 40]). The config screen looks at the route from 676 m, where a 3.5 m
+    # band is ~5 px wide and the material's feathered edges leave a ~2 px bright
+    # core: "no route on the map". The module lifts the band to at least this
+    # many pixels whenever the camera is more than 150 m from the road, and
+    # leaves the band at exactly racing_width_m in the chase view. 0 disables the
+    # floor everywhere. Round 12 shipped 6, which measured back as a 4 px core --
+    # still a hairline in the panel's map area, hence 10.
+    "racing_overview_floor_px": 10.0,
+    # Which of the renderers paints the route.
+    # "mesh"   -- the panel's own geometry (ARouteHintActor: a translucent, unlit
     #            band on the road that the module draws from /plan.json). It is
     #            the default because it is the nicer of the two and it is the
     #            only one that can eat the part already driven.
-    # "debug" -- the original world.debug.draw_line overlay, kept exactly as it
+    # "racing" -- ARacingLineActor: the T-008 material (/Game/PathLine), a
+    #            continuous ribbon whose UV.x is arc length over the whole route
+    #            (0..1), with flowing chevrons and a lead glow ahead of the ego.
+    # "debug"  -- the original world.debug.draw_line overlay, kept exactly as it
     #            was so the two can be compared side by side and so a run can
     #            fall back to it without a rebuild. It does not do the "pacman"
     #            cut: debug lines are painted per segment with a lifetime, and
@@ -201,7 +240,13 @@ _ROUTE_WIDTH = {
 }
 _ROUTE_WIDTH_LOCK = threading.Lock()
 _ROUTE_WIDTH_MODES = ("pixels", "lane_ratio")
-_ROUTE_RENDERERS = ("mesh", "debug")
+# Width source of the racing renderer. "racing_width" = racing_width_m is the
+# authority (default); "lane_ratio" = lane_width * lane_ratio, opt-in only.
+_ROUTE_WIDTH_RACING_MODES = ("racing_width", "lane_ratio")
+# Three renderers: the hint mesh, the racing line (T-008 material), the debug
+# overlay. The panel's chip cycles them in this order and the API validates
+# against this tuple, so the two cannot drift apart.
+_ROUTE_RENDERERS = ("mesh", "racing", "debug")
 # Distance from the chase camera to the ego's route (12 m back, 18 m up); the
 # /route/width `derived` block uses it to say what the current setting looks
 # like from the follow view. New constant, no existing value changes.
@@ -209,6 +254,328 @@ ROUTE_FOLLOW_DISTANCE_M = 21.6
 # CARLA's default lane width, used when no waypoint lane width is available
 # (session not loaded yet, or a plan whose waypoints do not expose it).
 ROUTE_FALLBACK_LANE_WIDTH_M = 3.5
+
+# ---- overview framing: the panel's free rectangle --------------------------
+# The map overview used to be framed from the *screen*: centred on the whole road
+# network's bounding box at max(60, span*2.2), pitch -89.5, yaw 0. On the
+# configuration screen that centre is behind opaque cards -- round 13 measured
+# the drawn band at x[805..900] y[430..585] on a 1920x1019 capture whose vehicle
+# card starts at y=392, so every pixel of it was covered, while the same frame
+# with the panel hidden (overview-676m-nopanel.png) showed the complete cyan
+# loop, arrows and all. Draw-only was never the problem; framing was.
+#
+# The panel is the only party that knows where its opaque cards are, so it
+# reports the one rectangle it owns that is *not* covered and the camera frames
+# the route inside it (STestPlatformUI::ReportViewRect -> POST /route/view_rect).
+# Fields are normalized 0..1, origin top-left.
+_ROUTE_VIEW_RECT_LOCK = threading.Lock()
+# None = the panel has never reported (or was told "no rect"): the old
+# whole-network framing stays in force, so a panel that cannot measure is never
+# worse off than before.
+_ROUTE_VIEW_RECT: dict | None = None
+# Viewport the rect was measured in, in pixels, when the panel sent it. The fit
+# is a pixel computation (a normalized width alone does not say how many pixels
+# it is), so this is what makes the two agree; absent -> ROUTE_OVERVIEW_VIEWPORT.
+_ROUTE_VIEW_RECT_VIEWPORT: tuple | None = None
+# Margin kept inside the reported rect, as a fraction of its own size. The fit
+# must not touch the border: the band has width, the border is where the card
+# begins, and a 5 px band drawn exactly on the edge reads as clipped. 0.12 rather
+# than 0.08 because the fit solves for the route's *centreline* extent: at 1280
+# the drawn band is ~16 px wide, so half of it (~8 px) hangs outside the box the
+# margin was computed for and the bottom arc got clipped by the legend row.
+ROUTE_VIEW_RECT_MARGIN = 0.12
+# No closer than this, whatever the route's size: below ~60 m the view stops
+# being a map overview (a 40 m route would fill the frame with asphalt).
+ROUTE_OVERVIEW_MIN_HEIGHT_M = 60.0
+# Focal length of the *overview* camera, in pixels: half the viewport width.
+# ROUTE_FOCAL_PX above (1604.6) is measured in the CHASE view and is the
+# calibration of record for the hint band; the top-down camera has a different
+# one. FTestPlatformModule::EnsureCamera sets FOVAngle 90 with
+# bConstrainAspectRatio false, and the module's own RouteHintFocalPx() is
+# viewport width * 0.5, so a 1920 px capture is 960 px. Using the chase focal
+# here is what made `racing_drawn_overview_m` read 4.213 m for a band the module
+# logs as 715 cm wide -- a 0.6x under-report of a *correct* render.
+ROUTE_OVERVIEW_VIEWPORT_W = 1920.0
+# Camera pitch for the overview, degrees. Was -89.5 (as near to straight down as
+# the rig tolerates: a perfectly degenerate top-down basis makes the yaw axis
+# ambiguous), which reads as a flat map with no perspective cue -- the operator's
+# note was "向下一点，感觉有点离地面太远了". Tilting to -75 gives the ground plane
+# a visible convergence (the near edge of the route is magnified, the far edge
+# compressed) without turning the overview into a chase view; the height is
+# still solved from the free rect by _fit_overview_camera, so lowering the pitch
+# does not lower the camera into a clipped route. See the constant's history:
+# the headroom the tilt frees up is real (the fit stops saturating the short
+# axis), and -75 is the value checked in the 1920 and 1280 captures.
+ROUTE_OVERVIEW_PITCH_DEG = -75.0
+
+
+def _bounds_from_xy(points) -> tuple | None:
+    """``(xmin, ymin, xmax, ymax)`` in metres from Locations or (x, y) pairs.
+
+    Accepts either so the projection helpers below stay pure: the unit tests
+    drive them with tuples (no ``carla`` import, no engine), the session drives
+    them with ``carla.Location``. Unusable entries are skipped rather than
+    raising -- a width or a camera hint must never break the tick loop.
+    """
+    xs: list = []
+    ys: list = []
+    for point in points or []:
+        try:
+            if isinstance(point, (tuple, list)):
+                x, y = float(point[0]), float(point[1])
+            else:
+                x, y = float(point.x), float(point.y)
+        except (TypeError, ValueError, AttributeError, IndexError):
+            continue
+        xs.append(x)
+        ys.append(y)
+    if not xs or not ys:
+        return None
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _overview_focal_px(viewport_w=None) -> float:
+    """Focal length of the overview camera, in pixels (see the constant)."""
+    try:
+        width = float(viewport_w) if viewport_w else ROUTE_OVERVIEW_VIEWPORT_W
+    except (TypeError, ValueError):
+        width = ROUTE_OVERVIEW_VIEWPORT_W
+    return max(1.0, width * 0.5)
+
+
+def _overview_viewport(viewport=None) -> tuple:
+    """``(width, height)`` in pixels, defaulting to a 1920x1080 capture.
+
+    The height only decides where "screen middle" is vertically, so the default
+    aspect is enough when the panel did not send one; the panel always does.
+    """
+    if viewport and len(viewport) >= 2:
+        try:
+            w, h = float(viewport[0]), float(viewport[1])
+            if w > 0.0 and h > 0.0:
+                return (w, h)
+        except (TypeError, ValueError):
+            pass
+    return (ROUTE_OVERVIEW_VIEWPORT_W, ROUTE_OVERVIEW_VIEWPORT_W * 9.0 / 16.0)
+
+
+def _project_overview_point(offset_x, offset_y, cam_height, pitch_deg,
+                            camera_origin_x, camera_origin_y,
+                            viewport, focal_px) -> tuple:
+    """Where one world point lands on screen, in pixels.
+
+    The camera is the top-down preview rig: yaw 0, pitch ROUTE_OVERVIEW_PITCH_DEG,
+    so *screen right* is +world Y and *screen up* is +world X (UE basis for a
+    rotation about Y alone), and a point's depth is the component along the view
+    axis rather than a constant height. That last point is what makes the fit
+    still correct after the pitch was tilted from -89.5 to -75: the tilt is a
+    rotation about Y, so the two axes above and the whole (depth, up) algebra
+    hold unchanged, and only the numbers move. Skipping the tilt would be an
+    0.4 % depth error at -89.5 and, more importantly, a ~2.6 m sideways shift of
+    the frame centre at 300 m -- enough to push a narrow route into the card --
+    so it is modelled exactly rather than approximated as straight down.
+
+    ``offset_x``/``offset_y`` are the point's world position minus the camera's,
+    all in metres (the unit the fit works in); the result is pixels.
+    """
+    vw, vh = viewport
+    pitch = math.radians(pitch_deg)
+    axis_x = math.cos(pitch)     # forward component along +X
+    axis_z = -math.sin(pitch)    # forward component along -Z  (≈1, straight down)
+    depth = axis_x * offset_x + axis_z * cam_height
+    if depth <= 1e-6:
+        depth = 1e-6
+    up = axis_z * offset_x - axis_x * cam_height
+    screen_x = vw * 0.5 + focal_px * offset_y / depth
+    screen_y = vh * 0.5 - focal_px * up / depth
+    return (screen_x, screen_y)
+
+
+def _fit_overview_camera(bounds, rect, viewport=None) -> dict:
+    """Camera pose that puts ``bounds`` inside ``rect``, centred, 8 % margin.
+
+    ``bounds`` is ``(xmin, ymin, xmax, ymax)`` in metres (world x/y), ``rect`` is
+    ``{"x","y","w","h"}`` normalized 0..1 with origin top-left. The returned
+    pose is the same shape ``_compute_preview_camera`` has always produced:
+    world centimetres plus pitch/yaw/roll, so nothing downstream changes.
+
+    Two steps, both closed form:
+
+    1. *Height* -- the route must fit BOTH ways, so the camera goes as far away
+       as the tighter of the two axes demands (farther = smaller, never clipped):
+       ``H >= f * extent_x / usable_height_px`` and
+       ``H >= f * extent_y / usable_width_px``. Note the axis swap: screen up is
+       +world X, screen right is +world Y (see _project_overview_point).
+    2. *Offset* -- the route's centre must land on the *rect's* centre, not the
+       screen's. Solving the tilted projection for the camera position that does
+       that is the explicit two-unknown system below.
+
+    The tilt makes the projected extent very slightly non-linear in H, so the
+    result is then checked against the rect's corners-of-the-route and the height
+    is raised until they are inside (bounded iterations; each one only ever
+    pulls the camera back, so it cannot oscillate).
+    """
+    vw, vh = _overview_viewport(viewport)
+    focal = _overview_focal_px(vw)
+    xmin, ymin, xmax, ymax = bounds
+    cx = (xmin + xmax) * 0.5
+    cy = (ymin + ymax) * 0.5
+    extent_x = max(0.0, xmax - xmin)   # screen *vertical* extent
+    extent_y = max(0.0, ymax - ymin)   # screen *horizontal* extent
+
+    rx = float(rect.get("x", 0.0))
+    ry = float(rect.get("y", 0.0))
+    rw = float(rect.get("w", 1.0))
+    rh = float(rect.get("h", 1.0))
+    usable_w = max(0.0, rw * (1.0 - ROUTE_VIEW_RECT_MARGIN) * vw)
+    usable_h = max(0.0, rh * (1.0 - ROUTE_VIEW_RECT_MARGIN) * vh)
+
+    height = ROUTE_OVERVIEW_MIN_HEIGHT_M
+    if usable_w > 0.0 and extent_y > 0.0:
+        height = max(height, focal * extent_y / usable_w)
+    if usable_h > 0.0 and extent_x > 0.0:
+        height = max(height, focal * extent_x / usable_h)
+
+    # Rect centre in pixels, as an offset from the viewport centre. Screen y
+    # grows downwards, so a rect above the middle has a negative dy.
+    offset_px_x = ((rx + rw * 0.5) - 0.5) * vw
+    offset_px_y = ((ry + rh * 0.5) - 0.5) * vh
+
+    pitch = math.radians(ROUTE_OVERVIEW_PITCH_DEG)
+    axis_x = math.cos(pitch)
+    axis_z = -math.sin(pitch)
+
+    def solve(use_height: float) -> tuple:
+        """Camera (x, y) in metres putting the bounds centre on the rect centre.
+
+        From the two projection equations
+            screen_x = vw/2 + f * dy  / depth
+            screen_y = vh/2 - f * up  / depth
+        with depth = axis_x*dx + axis_z*H and up = axis_z*dx - axis_x*H, set them
+        equal to the rect centre and eliminate dy, which leaves one equation in
+        dx; dy follows from depth.
+        """
+        denominator = axis_z + offset_px_y * axis_x / focal
+        if abs(denominator) < 1e-9:
+            denominator = 1e-9
+        dx = use_height * (axis_x - offset_px_y * axis_z / focal) / denominator
+        depth = axis_x * dx + axis_z * use_height
+        if depth <= 1e-6:
+            depth = 1e-6
+        dy = offset_px_x * depth / focal
+        return (cx - dx, cy - dy)
+
+    cam_x, cam_y = solve(height)
+
+    # Corner check: the tilt shifts the projection by a fraction of a percent,
+    # which the 8 % margin already absorbs -- but the *guarantee* the acceptance
+    # asks for ("the route projects inside the rect") should not rest on a
+    # judgement about how big "a fraction" is. Pull back until it is literally
+    # true.
+    for _ in range(6):
+        worst = 1.0
+        for corner_x in (xmin, xmax):
+            for corner_y in (ymin, ymax):
+                px, py = _project_overview_point(
+                    corner_x - cam_x, corner_y - cam_y, height,
+                    ROUTE_OVERVIEW_PITCH_DEG, cam_x, cam_y, (vw, vh), focal)
+                half_w = usable_w * 0.5
+                half_h = usable_h * 0.5
+                centre_px_x = vw * 0.5 + offset_px_x
+                centre_px_y = vh * 0.5 + offset_px_y
+                if half_w > 0.0:
+                    worst = max(worst, abs(px - centre_px_x) / half_w)
+                if half_h > 0.0:
+                    worst = max(worst, abs(py - centre_px_y) / half_h)
+        if worst <= 1.0:
+            break
+        height *= worst * 1.02
+        cam_x, cam_y = solve(height)
+
+    return {
+        "x": cam_x * 100.0,
+        "y": cam_y * 100.0,
+        "z": height * 100.0,
+        "pitch": ROUTE_OVERVIEW_PITCH_DEG,
+        "yaw": 0.0,
+        "roll": 0.0,
+    }
+
+
+def _project_bounds_to_pixels(bounds, camera, viewport=None) -> dict | None:
+    """Screen-space bbox of ``bounds`` under ``camera`` (the fit's own model).
+
+    Used by the unit tests (assert the route lands inside the rect) and by the
+    session's diagnostic log, so "the number in the log" and "the pixels in the
+    capture" are the same computation and a screenshot can be checked against it
+    instead of against an opinion.
+    """
+    if not bounds or not camera:
+        return None
+    vw, vh = _overview_viewport(viewport)
+    focal = _overview_focal_px(vw)
+    cam_x = float(camera.get("x", 0.0)) / 100.0
+    cam_y = float(camera.get("y", 0.0)) / 100.0
+    cam_h = float(camera.get("z", 0.0)) / 100.0
+    pitch = float(camera.get("pitch", ROUTE_OVERVIEW_PITCH_DEG))
+    xmin, ymin, xmax, ymax = bounds
+    xs: list = []
+    ys: list = []
+    for corner_x in (xmin, xmax):
+        for corner_y in (ymin, ymax):
+            px, py = _project_overview_point(
+                corner_x - cam_x, corner_y - cam_y, cam_h, pitch,
+                cam_x, cam_y, (vw, vh), focal)
+            xs.append(px)
+            ys.append(py)
+    return {
+        "x0": min(xs), "y0": min(ys), "x1": max(xs), "y1": max(ys),
+        "width_px": max(xs) - min(xs), "height_px": max(ys) - min(ys),
+        "centre_x": (min(xs) + max(xs)) * 0.5,
+        "centre_y": (min(ys) + max(ys)) * 0.5,
+        "viewport_w": vw, "viewport_h": vh,
+        "height_m": cam_h,
+        "focal_px": focal,
+    }
+
+
+def _route_view_rect_snapshot() -> dict | None:
+    """The panel's reported free rectangle, or None when it never reported one.
+
+    A copy for the same reason as ``_route_width_snapshot``: an HTTP thread
+    writes it while the tick thread and the load worker read it.
+    """
+    with _ROUTE_VIEW_RECT_LOCK:
+        return dict(_ROUTE_VIEW_RECT) if _ROUTE_VIEW_RECT is not None else None
+
+
+def _route_view_rect_viewport_snapshot() -> tuple | None:
+    with _ROUTE_VIEW_RECT_LOCK:
+        return _ROUTE_VIEW_RECT_VIEWPORT
+
+
+def _route_view_rect_update(rect, viewport=None) -> dict | None:
+    """Store (or clear) the reported rectangle and return what is stored now.
+
+    ``rect=None`` clears it -- the backend then falls back to the whole-network
+    framing, which is exactly the pre-existing behaviour (see
+    _compute_preview_camera). Validation of numbers is the API's job; this only
+    keeps the write atomic and copies the values.
+    """
+    global _ROUTE_VIEW_RECT, _ROUTE_VIEW_RECT_VIEWPORT
+    with _ROUTE_VIEW_RECT_LOCK:
+        if rect is None:
+            _ROUTE_VIEW_RECT = None
+            _ROUTE_VIEW_RECT_VIEWPORT = None
+            return None
+        _ROUTE_VIEW_RECT = {
+            "x": float(rect["x"]),
+            "y": float(rect["y"]),
+            "w": float(rect["w"]),
+            "h": float(rect["h"]),
+        }
+        _ROUTE_VIEW_RECT_VIEWPORT = _overview_viewport(viewport) if viewport else None
+        return dict(_ROUTE_VIEW_RECT)
 
 
 def _route_colour_rgb(text) -> tuple:
@@ -247,7 +614,8 @@ def _route_width_update(patch: dict) -> dict:
     POSTs cannot lose each other's field.
     """
     with _ROUTE_WIDTH_LOCK:
-        for key in ("mode", "follow_px", "overview_px", "lane_ratio", "renderer",
+        for key in ("mode", "follow_px", "overview_px", "lane_ratio", "racing_width_m",
+                    "racing_width_mode", "racing_overview_floor_px", "renderer",
                     "color", "material"):
             if key in patch:
                 _ROUTE_WIDTH[key] = patch[key]
@@ -304,6 +672,71 @@ TURN_THRESHOLD_DEG = 35.0
 # broken map fails visibly instead of hanging the preview.
 MAP_READY_TIMEOUT_S = 30.0
 MAP_READY_POLL_S = 0.2
+
+# ---- client timeouts: steady state vs. a world load ---------------------- #
+# Every CARLA call made by this backend shares one ``carla.Client``, and its
+# timeout is a property of that client, not of the call. The steady-state value
+# (the tick loop, a status read) is 30 s.
+CLIENT_TIMEOUT_S = 30.0
+# A world load needs much more. Measured on this machine (acceptance R2,
+# 2026-12-04): ``LogLoad: Took 41.5 s to LoadMap(Town10HD_Opt.umap)`` in a cold
+# editor process, and the simulator keeps the episode busy for tens of seconds
+# after ``load_world`` returns -- the lights update, the Traffic Manager reset
+# and the first ``apply_settings`` all wait on a server thread that is still
+# finishing the map. With a flat 30 s, those waits expired and the session was
+# declared ``state=error`` on a load that would have completed a moment later
+# (2 of 4 preview_map attempts). So: one configurable timeout, default 120 s,
+# held for the whole load *and settle* window and restored to 30 s afterwards.
+MAP_LOAD_TIMEOUT_S = 120.0
+MAP_LOAD_TIMEOUT_ENV = "TESTPLATFORM_MAP_LOAD_TIMEOUT_S"
+# Bounds for the override: below 30 s would re-break a warm load, above 15 min
+# stops being a timeout and becomes a hang nobody notices.
+MAP_LOAD_TIMEOUT_RANGE = (30.0, 900.0)
+
+
+def map_load_timeout_s() -> float:
+    """The load/settle client timeout, seconds. Default 120, env-overridable.
+
+    The override exists because the right number is a property of the machine
+    (spinning disk vs NVMe, cold DDC vs warm): an operator whose first load takes
+    90 s can raise it without a rebuild, and one on fast storage can tighten it.
+    An unparseable or out-of-range value falls back to the default instead of
+    raising -- a typo in an environment variable must not take the backend down.
+    """
+    raw = os.environ.get(MAP_LOAD_TIMEOUT_ENV, "")
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return MAP_LOAD_TIMEOUT_S
+    if not math.isfinite(value):
+        return MAP_LOAD_TIMEOUT_S
+    low, high = MAP_LOAD_TIMEOUT_RANGE
+    return min(max(value, low), high)
+
+
+
+# What the shared client's timeout is *currently* set to. Probes that borrow the
+# client for one cheap call set their own short timeout and used to restore a
+# hard-coded 30 s, which could shorten an in-flight load's window back to 30 s
+# mid-load (that is where the `time-out of 1500ms` lights updates came from).
+# They restore this value instead, so the load's window survives them.
+_CLIENT_TIMEOUT_NOW = CLIENT_TIMEOUT_S
+_CLIENT_TIMEOUT_LOCK = threading.Lock()
+
+
+def _set_client_timeout(client, seconds: float) -> None:
+    """Set one client's timeout and remember it for the probing code."""
+    global _CLIENT_TIMEOUT_NOW
+    client.set_timeout(seconds)
+    with _CLIENT_TIMEOUT_LOCK:
+        _CLIENT_TIMEOUT_NOW = seconds
+
+
+def _restore_client_timeout(client) -> None:
+    """Undo a probe's short timeout without shortening an active load."""
+    with _CLIENT_TIMEOUT_LOCK:
+        seconds = _CLIENT_TIMEOUT_NOW
+    client.set_timeout(seconds)
 
 # start() briefly runs the world asynchronously so the spawn requests it issues
 # (walkers, recorder) complete on a server tick, then re-applies synchronous
@@ -706,9 +1139,10 @@ def _client_still_connected(client) -> bool:
         _record_shared_probe(True, None, time.monotonic() - started)
         return True
     finally:
-        # Every session sets 30 s in _connect(); restore it so a probe can
-        # never leave the shared client on a timeout nobody asked for.
-        client.set_timeout(30.0)
+        # Restore whatever the caller had (steady state 30 s, or the long load
+        # window of a preview that is in flight) so a probe can never shorten an
+        # active load -- or leave the client on a timeout nobody asked for.
+        _restore_client_timeout(client)
 
 
 def _validate_client_world(client) -> bool:
@@ -733,7 +1167,7 @@ def _validate_client_world(client) -> bool:
         _record_shared_world(True, None, time.monotonic() - started)
         return True
     finally:
-        client.set_timeout(30.0)
+        _restore_client_timeout(client)
 
 
 def _client_rebuild_reason(client) -> str | None:
@@ -993,6 +1427,210 @@ class SessionError(RuntimeError):
     pass
 
 
+
+# ---- Traffic Manager RPC port ------------------------------------------- #
+# The TM's RPC server is created *in this backend process* (LibCarla
+# TrafficManager::CreateTrafficManagerServer), listening on
+# carla::traffic_manager::constants::Networking::TM_DEFAULT_PORT = 8000, and the
+# simulator is told where to find it. It is not one of the simulator's own
+# ports: carla_port+1/+2 are streaming/secondary and belong to the editor, so
+# probing those would answer a different question and could never explain this
+# failure.
+#
+# When the bind fails, TrafficManagerServer's constructor retries the *same*
+# port MIN_TRY_COUNT (20) times, 500 ms apart, and then throws -- which is why
+# the symptom is a 10-second stall followed by "trying to create rpc server for
+# traffic manager; but the system failed to create because of bind error."
+# surfacing at spawn_ego (set_autopilot -> TM ctor -> CreateTrafficManagerServer).
+# Observed 2026-12-04 round 13: 2 of 4 preview_map attempts died this way with a
+# *different* Traffic Manager already holding 8000 in that interpreter.
+#
+# So the port is checked and, when taken, re-bound BEFORE the first TM call: a
+# TM is keyed by port (TrafficManager::_tm_map), so a free port both fixes the
+# bind and gives this backend its own TM rather than attaching to one that will
+# never step our world. get_trafficmanager(port) and set_autopilot(…, tm_port)
+# both take the port, so this needs no simulator restart and no fork change.
+CARLA_TM_PORT_ENV = "CARLA_TM_PORT"
+# How far past the configured port the search may walk before giving up. TM
+# ports are cheap (one listening socket) and nothing else uses this range, but a
+# scan has to end: 32 consecutive taken ports means something is wrong with the
+# machine, not with us.
+TM_PORT_REBIND_SPAN = 32
+# One probe is a non-blocking bind, but the wait-and-reprobe exists because the
+# common collision is a TM that is *shutting down* (a previous backend exiting,
+# a session destroy that is still in flight). 3 s is the number the round-13
+# evidence supports: the failed loads had spent 57.5 s, so the port had been held
+# for a while, and a transient holder releases well inside this window.
+TM_PORT_RECHECK_S = 3.0
+TM_PROBE_TIMEOUT_S = 0.3
+
+
+def tm_port() -> int:
+    """The Traffic Manager RPC port this backend should use.
+
+    Read at call time rather than import time so a test (or an operator) can
+    change ``CARLA_TM_PORT`` without reloading the module.
+    """
+    raw = os.environ.get(CARLA_TM_PORT_ENV, "")
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        value = paths.CARLA_TM_PORT
+    if value <= 0 or value > 65535:
+        value = paths.CARLA_TM_PORT
+    return value
+
+
+def _port_is_free(port: int, host: str = "127.0.0.1") -> bool:
+    """True when we can bind ``port`` -- i.e. the TM could bind it.
+
+    Bind, not connect: the TM's failure is a *bind* failure, and a port held by
+    a process in a different network namespace or with SO_REUSEADDR would answer
+    a connect() probe differently from what the bind will do. SO_REUSEADDR is
+    cleared so this answers the question the TM will ask.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+        sock.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _port_holder(port: int) -> str:
+    """Who holds ``port``, as "pid 1234 (UnrealEditor.exe)", or "" if unknown.
+
+    Best effort on purpose: the answer is operator-facing evidence, and the code
+    path that needs it must still work on a machine without psutil or where the
+    holder is another user's process and cannot be inspected. Never raises.
+    """
+    pid = _port_owner_pid(port)
+    if pid is None:
+        return ""
+    return f"pid {pid} ({_pid_name(pid)})"
+
+
+def _pid_name(pid: int) -> str:
+    """"python.exe" for a readable pid, "?" when it cannot be inspected."""
+    try:
+        import psutil  # noqa: PLC0415
+
+        return psutil.Process(pid).name()
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def _port_owner_pid(port: int) -> int | None:
+    """PID listening on ``port``, or None when that cannot be determined.
+
+    None is ambiguous on purpose ("no listener *or* no permission to see it"),
+    and every caller treats it as "not known to be ours", which is the safe
+    reading: an unattributable holder is reported, never assumed to be us.
+    """
+    try:
+        import psutil  # noqa: PLC0415  (optional, only needed for this message)
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        for conn in psutil.net_connections(kind="inet"):
+            if (conn.laddr and conn.laddr.port == port
+                    and conn.status == psutil.CONN_LISTEN):
+                return conn.pid
+    except Exception:  # noqa: BLE001  (no permission, no net_connections support)
+        return None
+    return None
+
+
+class TmPortError(SessionError):
+    """The Traffic Manager's RPC port is held and no free one was found."""
+
+
+def ensure_tm_port() -> dict:
+    """Make sure the Traffic Manager can bind a port; re-bind if it cannot.
+
+    Returns a report ``{"port", "configured_port", "rebound", "holder",
+    "waited_s", "owned_by_self"}`` where ``port`` is the one the caller must
+    pass to every TM call. Raises :class:`TmPortError` with the holder's identity
+    when no port in the scan window is free -- that message says "port in use",
+    never "timed out", because the whole point of this preflight is that the
+    round-13 failure looked like a timeout for 57.5 s while the actual cause was
+    a taken port.
+
+    A port held by *this* process is not a conflict: the TM's RPC server is
+    created in the backend process, so after the first ``set_autopilot`` the
+    configured port is held by our own TM and reusing it is exactly right. Only
+    a *foreign* holder can cause the bind failure, so only a foreign holder can
+    trigger a rebind (``owned_by_self`` vs ``holder``).
+
+    A rebind is recorded in the report (and logged) rather than done silently:
+    ``port_rebound: 8000 -> 8001`` is the answer to "why is the TM on a
+    different port than I configured?".
+    """
+    configured = tm_port()
+    report = {
+        "port": configured,
+        "configured_port": configured,
+        "rebound": None,
+        "holder": "",
+        "waited_s": 0.0,
+        "owned_by_self": False,
+    }
+    if _port_is_free(configured):
+        return report
+
+    # Not free. Before calling that a collision, ask *who* holds it: this
+    # process's own TM is the expected steady state once a session has run once,
+    # and rebinding away from it would create a second TM for no reason.
+    owner = _port_owner_pid(configured)
+    if owner is not None and owner == os.getpid():
+        report["owned_by_self"] = True
+        return report
+
+    # Genuinely foreign. It may be a TM on its way out (a backend exiting, a
+    # destroy still in flight), so ask again before moving: rebinding when the
+    # configured port would have come free is worse than waiting briefly,
+    # because the configured port is what the operator expects.
+    holder = _port_holder(configured)
+    deadline = time.monotonic() + TM_PORT_RECHECK_S
+    while time.monotonic() < deadline:
+        time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+        if _port_is_free(configured):
+            report["waited_s"] = round(TM_PORT_RECHECK_S, 2)
+            report["holder"] = holder
+            return report
+        # It can also become *ours* mid-wait (a TM shutting down hands the port
+        # back and ours picks it up); same verdict as the initial check.
+        owner = _port_owner_pid(configured)
+        if owner is not None and owner == os.getpid():
+            report["owned_by_self"] = True
+            return report
+
+    report["waited_s"] = round(TM_PORT_RECHECK_S, 2)
+    report["holder"] = _port_holder(configured) or holder
+
+    # Still taken. Walk the scan window for a free port.
+    for candidate in range(configured + 1, configured + 1 + TM_PORT_REBIND_SPAN):
+        if candidate > 65535:
+            break
+        if _port_is_free(candidate):
+            report["port"] = candidate
+            report["rebound"] = f"{configured} -> {candidate}"
+            detail = (
+                f"TM 端口 {configured} 被占用（{report['holder'] or '占用者未知'}），"
+                f"已改绑到 {candidate}（port_rebound: {report['rebound']}）")
+            print(f"[tm-port] {detail}", flush=True)
+            return report
+
+    raise TmPortError(
+        f"TM 端口被占，不是超时：{configured} 被 "
+        f"{report['holder'] or '其它进程'} 占用，"
+        f"且随后 {TM_PORT_REBIND_SPAN} 个端口也都被占用"
+        f"（已等 {report['waited_s']:.0f} s 复查）。"
+        "请结束占用该端口的进程，或设置 CARLA_TM_PORT 指到空闲端口后重启后端")
+
 # --------------------------------------------------------------------------- #
 # map validation (world-free)
 #
@@ -1212,6 +1850,13 @@ class Session:
         # TM is a process-wide singleton keyed by port and is otherwise never
         # released, which is one half of the long-lived-backend wedge (D1).
         self.traffic_manager = None
+        # Which TM port THIS session bound. Every TM call has to use the same
+        # one -- a TM is keyed by port, so a set_autopilot on a different port
+        # would create a second TM rather than talk to this one. Resolved by the
+        # preflight in preview()/start() (see ensure_tm_port) and defaulting to
+        # the configured port so a status read before then still answers.
+        self._tm_port = tm_port()
+        self._tm_port_report: dict | None = None
         self.traffic: list[Any] = []
         self.walkers: list[Any] = []
         self.spectator = None
@@ -1245,6 +1890,14 @@ class Session:
         self._preview_overruns = 0
         self._run_overruns = 0
         self.last_error: str | None = None
+        # Full traceback behind last_error (not exposed over HTTP: the one-line
+        # summary above says which step and how many seconds, which is what the
+        # operator needs; the stack is for whoever reads the process log).
+        self.last_error_traceback: str | None = None
+        # Where the last preview load spent its time: {"step", "elapsed_s",
+        # "timeout_s"}. Reported by /sessions/current so a slow map is visible
+        # as a number instead of a mystery.
+        self._load_timing: dict | None = None
 
         self._thread: threading.Thread | None = None
         self._stop_evt = threading.Event()
@@ -1292,6 +1945,16 @@ class Session:
         # assignment is atomic under the GIL, and the worst case of a lost race
         # is one refresh interval of the old width.
         self._route_redraw_pending = False
+        # Set by request_preview_reframe() (an HTTP thread, from POST
+        # /route/view_rect) when the panel reported a different free rectangle;
+        # the tick loop recomputes the overview pose on that tick. A separate
+        # flag from the redraw one: the rect moves the camera, not the width.
+        self._preview_reframe_pending = False
+        # Why the overview pose is what it is: "route" (the route's own bounds
+        # inside the reported rect), "network" (the pre-existing whole-map
+        # fallback) or "none". Surfaced in the status and in the load log, so
+        # "the route is framed from the route" is evidence, not an assumption.
+        self._preview_framing: dict = {}
         # Per-segment lane widths, in the same order as `_route_points` (see
         # _cache_route_points), plus their mean; the "lane_ratio" width mode is
         # a fraction of these rather than of the camera distance.
@@ -1301,6 +1964,12 @@ class Session:
         self.show_route = bool(config.get("run", {}).get("show_route", True))
         self._route_points: list = []
         self._route_color = None
+        # True while `_route_points` describe the run that just ended rather than
+        # the plan a live session owns. The teardown keeps that polyline on
+        # purpose (the configuration screen draws the route hint from it), so
+        # "there are points" no longer means "a session is running it": this flag
+        # is what tells the two apart, for the pac-man cut and for the client.
+        self._route_from_last_run = False
         # The plan the agent actually follows, and the polyline drawn for it:
         # the overlay has to show what the car drives, not the preset's control
         # points (those are a subset of the plan now, so the drawn line is the
@@ -1373,7 +2042,7 @@ class Session:
             # per-session client that we destroy on release made the next
             # load_world() crash the backend after ~17 cycles.
             self.client = _acquire_client()
-            self.client.set_timeout(30.0)
+            _set_client_timeout(self.client, CLIENT_TIMEOUT_S)
         if self.world is None:
             try:
                 self.world = self.client.get_world()
@@ -2089,6 +2758,34 @@ class Session:
             return self._plan[0][0].transform.rotation.yaw
         return 0.0
 
+    def _prepare_tm_port(self) -> None:
+        """Pick the Traffic Manager port this session will use, once per load.
+
+        Kept separate from :func:`ensure_tm_port` so the free function stays
+        testable without a world, and so raising here lands in the caller's
+        try/except with ``load_step = "tm_port"`` -- the operator sees
+        "tm_port 失败 … 被占用" instead of a bind error surfacing at spawn_ego.
+
+        A re-bind is an *event*, not a silent decision: it goes to the session
+        events (so /sessions/current shows it) and to the log.
+        """
+        report = ensure_tm_port()
+        self._tm_port_report = report
+        self._tm_port = int(report["port"])
+        if report.get("rebound"):
+            detail = (
+                f"TM 端口已改绑：port_rebound: {report['rebound']}"
+                f"（原端口被 {report['holder'] or '占用者未知'} 占用）")
+            self.events.append({"t": round(self.sim_time, 2), "kind": "tm_port_rebound",
+                                "detail": detail})
+            print(f"[session {self.id}] {detail}", flush=True)
+        elif report.get("holder"):
+            detail = (
+                f"TM 端口 {report['configured_port']} 曾被占用"
+                f"（{report['holder']}），{report['waited_s']:.0f} s 后已释放")
+            self.events.append({"t": round(self.sim_time, 2), "kind": "tm_port_waited",
+                                "detail": detail})
+
     def _spawn_ego(self) -> None:
         """Spawn the ego on the plan's first waypoint, facing the plan.
 
@@ -2147,7 +2844,11 @@ class Session:
         if self.ego is None:
             raise SessionError("主车生成失败：路线起点与地图出生点都无法生成")
 
-        self.ego.set_autopilot(False)
+        # set_autopilot takes the TM port and, *even when disabling*, builds the
+        # process-wide TM for it (LibCarla Vehicle::SetAutopilot -> TM tm(...)),
+        # which is what binds the RPC server. Passing ours means the preflight's
+        # verdict is what actually gets used.
+        self.ego.set_autopilot(False, self._tm_port)
         self.ego.apply_control(carla.VehicleControl())
 
         # Record the pose the simulator really gave us, so the run can prove the
@@ -2293,7 +2994,7 @@ class Session:
                 if reason not in report["reasons"]:
                     report["reasons"].append(reason)
                 continue
-            actor.set_autopilot(autopilot)
+            actor.set_autopilot(autopilot, self._tm_port)
             if not autopilot:
                 # parked until /start hands it to the Traffic Manager
                 actor.apply_control(_carla().VehicleControl())
@@ -2344,7 +3045,33 @@ class Session:
             self.walkers.append((actor, controller))
 
     def _compute_preview_camera(self) -> None:
-        """Camera over the whole map.
+        """Camera over the route, framed inside the panel's free rectangle.
+
+        Three things changed here from the original whole-map pose, and each was
+        a measured defect rather than a preference:
+
+        * **What is framed.** The old pose framed the entire road network
+          (``generate_waypoints(8.0)`` bounding box), so a 542 m route inside a
+          2028 m map occupied ~5 % of the frame. The route is what the operator
+          asked to see ("配置界面选择路线后地图就显示主车将要行驶的路线"), so
+          the route's own bounds are used, and the whole network is only the
+          fallback for "no route selected yet".
+        * **Where on the screen.** The old pose centred the route on the *screen*
+          centre, which the configuration layout does not expose: the vehicle
+          cards start at y≈392 of 1019 px and are opaque. Round 13 saw the band
+          drawn perfectly and completely hidden (x[805..900] y[430..585] versus a
+          card from y=392). The panel now reports the rectangle it actually
+          leaves free (STestPlatformUI -> POST /route/view_rect) and the route is
+          centred in that, with an 8 % margin.
+        * **How far.** ``max(60, span*2.2)`` was a constant that happened to fit
+          the whole map; it is now solved from the free rectangle (see
+          ``_fit_overview_camera``), so the route fills the strip instead of
+          being a speck in it, and a route that is wider than tall is not clipped
+          by the short axis.
+
+        With no reported rectangle, or no route, the original behaviour is
+        reproduced exactly: whole network bounding box, ``max(60, span*2.2)``,
+        centred on the screen. A panel that cannot measure is never worse off.
 
         CARLA's Python API reports metres; the UE camera actor wants centimetres,
         so everything below is converted on the way out.
@@ -2352,6 +3079,25 @@ class Session:
         if self.map is None:
             self.preview_camera = None
             return
+
+        route_bounds = _bounds_from_xy(getattr(self, "_route_points", None))
+        view_rect = _route_view_rect_snapshot()
+        viewport = _route_view_rect_viewport_snapshot()
+
+        if route_bounds is not None and view_rect is not None:
+            self.preview_camera = _fit_overview_camera(
+                route_bounds, view_rect, viewport)
+            self._preview_framing = {
+                "source": "route",
+                "bounds_m": [round(v, 2) for v in route_bounds],
+                "view_rect": {k: round(float(v), 4) for k, v in view_rect.items()},
+                "viewport_px": ([round(v) for v in viewport] if viewport else None),
+                "projection": _project_bounds_to_pixels(
+                    route_bounds, self.preview_camera, viewport),
+            }
+            return
+
+        # ---- pre-existing behaviour: whole network, screen-centred ----------
         # Frame the whole road network, not just the spawn points (those cover a
         # fraction of the map and produced a close-up of the downtown block).
         try:
@@ -2365,6 +3111,7 @@ class Session:
             spawn_points = self.map.get_spawn_points()
             if not spawn_points:
                 self.preview_camera = None
+                self._preview_framing = {"source": "none"}
                 return
             xs = [sp.location.x for sp in spawn_points]
             ys = [sp.location.y for sp in spawn_points]
@@ -2377,9 +3124,18 @@ class Session:
             "x": cx * 100.0,
             "y": cy * 100.0,
             "z": height_m * 100.0,
-            "pitch": -89.5,
+            "pitch": ROUTE_OVERVIEW_PITCH_DEG,
             "yaw": 0.0,
             "roll": 0.0,
+        }
+        # The fallback keeps its framing but still reports it: an acceptance that
+        # must show "no route -> whole network" needs the reason in the log, not
+        # an inference from a height.
+        self._preview_framing = {
+            "source": "network",
+            "no_route": route_bounds is None,
+            "no_view_rect": view_rect is None,
+            "network_span_m": round(span, 1),
         }
 
     def _cleanup_actors(self) -> None:
@@ -2510,28 +3266,46 @@ class Session:
         self.error = None
         self._closing = False
         self._reconfiguring = False
+        # Which step of the load we are in, and when the load began. Both end up
+        # in `last_error` when a step raises: "the load failed" is useless to the
+        # operator, "load_world 超时, 已等 41.5 s（上限 120 s）" says what to do.
+        load_step = "resolve_route"
+        load_started = time.monotonic()
+        load_timeout_s = map_load_timeout_s()
+
+        def enter(name: str) -> None:
+            nonlocal load_step
+            load_step = name
+
         try:
             self.route_waypoints = self._resolve_route()
+            enter("connect")
             self._connect()
             carla = _carla()
+            # One timeout for the whole load *and settle* window (see
+            # MAP_LOAD_TIMEOUT_S): the simulator is still finishing the episode
+            # long after load_world returns, so a flat 30 s made the follow-up
+            # calls (lights, Traffic Manager, apply_settings, spawn batch) expire
+            # and turned a slow-but-fine load into state=error.
+            _set_client_timeout(self.client, load_timeout_s)
+            enter("read_world_name")
             raw_name = self._current_world_name()
             # e.g. "Carla/Maps/Town10HD_Opt" -> "town10hd"; the entry level's
             # empty map name never matches, so the town is loaded.
             current = map_key(raw_name)
             if current != map_key(self.map_name):
+                enter("resolve_world_name")
                 world_name = self._resolve_world_name()
-                # loading a map takes tens of seconds; the RPC call must not time out
-                self.client.set_timeout(300.0)
+                enter("load_world")
                 try:
                     self.world = self.client.load_world(world_name)
                     carla_bridge.record_rpc(True)
                 except Exception as exc:  # noqa: BLE001
                     carla_bridge.record_rpc(False, exc)
                     raise
-                finally:
-                    self.client.set_timeout(30.0)
                 self.map = self.world.get_map()
             else:
+                enter("get_world")
                 try:
                     self.world = self.client.get_world()
                     carla_bridge.record_rpc(True)
@@ -2543,6 +3317,7 @@ class Session:
             # A GlobalRoutePlanner is built from one map's topology; a new world
             # means a new map, so a cached planner must never survive it.
             self._grp = None
+            enter("apply_settings")
             self._run_async()
             # reset before spawning, so the spawn/traffic reports survive
             self.tick = 0
@@ -2550,19 +3325,34 @@ class Session:
             self.travelled_m = 0.0
             self.metrics = []
             self.events = []
+            enter("apply_weather")
             self._apply_weather()
             # The plan comes first: the ego is spawned on its first waypoint
             # facing its first segment, and the overlay paints it.
+            enter("build_plan")
             self._plan = self._build_plan()
             # What /plan.json falls back to once the session is torn down, so the
             # route hint still has geometry to draw on the configuration screen.
             self._plan_snapshot = list(self._plan)
             self._cache_route_points()
+            enter("tm_port")
+            # Before the first Traffic Manager call, not after it fails. The TM
+            # RPC server is created in this process on a fixed port; when
+            # someone else holds it, LibCarla retries 20x and throws, and the
+            # error surfaces from spawn_ego looking like a timeout (round 13:
+            # 57.5 s then "bind error", 2 of 4 loads). Checked here so the
+            # session fails (or re-binds) in milliseconds instead.
+            self._prepare_tm_port()
+            enter("spawn_ego")
             self._spawn_ego()
+            enter("spawn_traffic")
             vehicles, _walkers = self._traffic_counts()
             self._spawn_traffic(vehicles, autopilot=False)
+            enter("preview_settings")
             self._set_settings(PREVIEW_HZ)
+            enter("preview_camera")
             self._compute_preview_camera()
+            self._log_preview_framing()
             self._stalled_ticks = 0
             self._stall_reported = False
             self._arrived_reported = False
@@ -2582,19 +3372,47 @@ class Session:
             # slowdown happen once *per phase* rather than once per process.
             self.preview_degraded = False
             self._preview_overruns = 0
+            enter("start_loop")
             self.state = "preview"
             self._start_loop()
+            # The load window ends here: the tick loop goes back to the steady
+            # 30 s so a dead simulator is still noticed quickly. The world is up
+            # and the episode is settled, which is what the long window was for.
+            _set_client_timeout(self.client, CLIENT_TIMEOUT_S)
+            self._load_timing = {
+                "step": "done",
+                "elapsed_s": round(time.monotonic() - load_started, 2),
+                "timeout_s": load_timeout_s,
+            }
         except Exception as exc:  # noqa: BLE001
             # A destroy() that raced this load has already chosen the terminal
             # state and dropped the client; do not turn that into "error".
             if not self._closing:
                 self.state = "error"
                 self.error = str(exc)
-                self.last_error = traceback.format_exc()
+                # Which step, how long it had been running, and what the ceiling
+                # was: a bare CARLA "time-out of 30000ms" cannot be told apart
+                # from a broken backend, and the round-2 acceptance spent a
+                # paragraph on exactly that ambiguity.
+                elapsed = time.monotonic() - load_started
+                self.last_error = (
+                    f"{load_step} 失败，已耗时 {elapsed:.1f} s"
+                    f"（map_load_timeout_s={load_timeout_s:g}）：{exc}"
+                )
+                self.last_error_traceback = traceback.format_exc()
+                self._load_timing = {
+                    "step": load_step,
+                    "elapsed_s": round(elapsed, 2),
+                    "timeout_s": load_timeout_s,
+                }
             raise SessionError(str(exc)) from exc
         finally:
             # Whatever the outcome, the world-load slot is free again: a load
-            # that raised must not lock every later preview out (D1).
+            # that raised must not lock every later preview out (D1). A failed
+            # load also leaves the client on the long window otherwise, which
+            # would make the next tick call wait 120 s before reporting.
+            if self.client is not None:
+                _set_client_timeout(self.client, CLIENT_TIMEOUT_S)
             self._release_load_lease()
         return self.status()
 
@@ -2670,6 +3488,9 @@ class Session:
         self._route_lane_width_avg = (sum(valid) / len(valid)) if valid else None
         self._route_color = carla.Color(
             *_route_colour_rgb(_route_width_snapshot().get("color")))
+        # Rebuilt from the live plan: these points are the *current* route again,
+        # not the leftovers of a finished run (see _release_carla).
+        self._route_from_last_run = False
 
     def _route_camera_position(self):
         """The view position in metres, for the overlay's width calculation.
@@ -2726,6 +3547,97 @@ class Session:
         simulator connection; this only raises the flag and returns.
         """
         self._route_redraw_pending = True
+
+    def request_preview_reframe(self) -> None:
+        """Re-frame the overview from the new view rect.
+
+        ``POST /route/view_rect`` arrives on an HTTP thread. Two cases:
+
+        * a session with a live **tick loop** (``preview``) owns the pose, so the
+          flag is raised and the loop recomputes on its next tick -- doing it here
+          would race the loop's own writes;
+        * a session with **no loop** (``stopped``/``error``/``created``) has no
+          tick to raise the flag for, and that is exactly the state the panel
+          returns to when a run ends -- where the restore of the config strip was
+          being stored and then never applied, leaving the overview framed for the
+          whole screen (the cards covered the route again). For those, compute it
+          now: nothing else is writing the pose.
+
+        ``_compute_preview_camera`` is pure given ``self.map`` and
+        ``_route_points`` (no simulator call), so running it here is cheap and
+        cannot block on CARLA.
+        """
+        self._preview_reframe_pending = True
+        if getattr(self, "state", None) in _LIVE_STATES_WITH_TICK:
+            return
+        self._reframe_preview_if_asked()
+
+    def _reframe_preview_if_asked(self) -> None:
+        """Consume ``_preview_reframe_pending``: recompute the overview pose.
+
+        Cheap (one bounds scan plus a closed-form solve), and only ever runs when
+        the panel actually reported a new rect. The pose only exists while the
+        panel owns the view: during a run the camera is the chase rig's, and
+        overwriting ``preview_camera`` is still correct (it is what the module
+        snaps back to when the run ends).
+        """
+        if not getattr(self, "_preview_reframe_pending", False):
+            return
+        self._preview_reframe_pending = False
+        if self.map is None:
+            return
+        try:
+            self._compute_preview_camera()
+        except Exception as exc:  # noqa: BLE001  (a camera hint must never stop the loop)
+            self._preview_framing = {"source": "error", "error": str(exc)}
+        self._log_preview_framing()
+
+    def _log_preview_framing(self) -> None:
+        """One line per framing decision, with the numbers a capture is checked against.
+
+        The acceptance for "the route is visible on the config screen" is a
+        screenshot, so the log has to say where the route *should* be: without
+        this line, judging a capture means re-deriving the projection from a
+        camera pose by hand (which is exactly how round 13 got the axes
+        backwards and concluded "hidden", and how the same mistake made a
+        correct render look like a 2.5x width error).
+        """
+        framing = getattr(self, "_preview_framing", None) or {}
+        camera = self.preview_camera
+        if camera is None:
+            print(f"[session {self.id}] overview framing: none (no map)", flush=True)
+            return
+        source = framing.get("source", "?")
+        if source == "route":
+            proj = framing.get("projection") or {}
+            rect = framing.get("view_rect") or {}
+            vw = proj.get("viewport_w", 0.0)
+            vh = proj.get("viewport_h", 0.0)
+            print(
+                f"[session {self.id}] overview framing: route bounds "
+                f"x[{framing['bounds_m'][0]:.1f}..{framing['bounds_m'][2]:.1f}] "
+                f"y[{framing['bounds_m'][1]:.1f}..{framing['bounds_m'][3]:.1f}] m "
+                f"-> camera ({camera['x'] / 100.0:.1f}, {camera['y'] / 100.0:.1f}) "
+                f"h {camera['z'] / 100.0:.1f} m | free rect "
+                f"x{rect.get('x', 0):.3f} y{rect.get('y', 0):.3f} "
+                f"w{rect.get('w', 0):.3f} h{rect.get('h', 0):.3f} "
+                f"= px x[{rect.get('x', 0) * vw:.0f}..{(rect.get('x', 0) + rect.get('w', 0)) * vw:.0f}] "
+                f"y[{rect.get('y', 0) * vh:.0f}..{(rect.get('y', 0) + rect.get('h', 0)) * vh:.0f}] "
+                f"of {vw:.0f}x{vh:.0f} | route projects to "
+                f"x[{proj.get('x0', 0):.0f}..{proj.get('x1', 0):.0f}] "
+                f"y[{proj.get('y0', 0):.0f}..{proj.get('y1', 0):.0f}] "
+                f"({proj.get('width_px', 0):.0f}x{proj.get('height_px', 0):.0f} px)",
+                flush=True)
+        else:
+            reason = ("no route selected" if framing.get("no_route")
+                      else "panel reported no free rect" if framing.get("no_view_rect")
+                      else "fallback")
+            print(
+                f"[session {self.id}] overview framing: whole road network "
+                f"({framing.get('network_span_m', 0):.1f} m span) at "
+                f"({camera['x'] / 100.0:.1f}, {camera['y'] / 100.0:.1f}) "
+                f"h {camera['z'] / 100.0:.1f} m -- {reason}",
+                flush=True)
 
     def _route_thickness(self, camera=None, begin=None, end=None,
                          *, follow: bool | None = None,
@@ -2814,6 +3726,7 @@ class Session:
                   preset_id: str | None = None) -> dict:
         route_cfg = self.config.setdefault("route", {})
         if preset_id:
+            previous_preset = route_cfg.get("preset_id")
             route_cfg["preset_id"] = preset_id
             self.route_waypoints = self._resolve_route()
             if self.map is not None:
@@ -2821,9 +3734,25 @@ class Session:
                 # What /plan.json falls back to once the session is torn down, so
                 # the route hint still has geometry on the configuration screen.
                 self._plan_snapshot = list(self._plan)
+                # ...and this is the active plan again, not the last run's
+                # leftover (see _cache_route_points / _release_carla).
                 self._cache_route_points()
                 # The previous preset's line is still on screen; ask the tick
                 # loop to wipe it so only the newly selected route is visible.
+                self._route_clear_pending = True
+            elif preset_id != previous_preset:
+                # No live world (the session already stopped), so the new
+                # preset's geometry cannot be built here. The kept polyline
+                # belongs to the route the operator just replaced -- drawing it
+                # would be the *wrong* line, and that is worse than an empty
+                # screen the next preview fills in. Same outcome as before the
+                # round-17 fix, deliberately: a *re-selection* replaces the
+                # route, a finished run keeps it.
+                self._route_points = []
+                self._route_lane_widths = []
+                self._route_lane_width_avg = None
+                self._route_color = None
+                self._route_from_last_run = False
                 self._route_clear_pending = True
         if visible is not None:
             self.show_route = bool(visible)
@@ -2903,7 +3832,7 @@ class Session:
         autopilot = bool(traffic_cfg.get("autopilot", True))
         for actor in self.traffic:
             try:
-                actor.set_autopilot(autopilot)
+                actor.set_autopilot(autopilot, self._tm_port)
             except Exception as exc:  # noqa: BLE001
                 self.events.append({"t": self.sim_time, "kind": "traffic_autopilot_error",
                                     "detail": f"{actor.type_id}: {exc}"})
@@ -2911,7 +3840,7 @@ class Session:
             return
         detail = f"交通管理器：{len(self.traffic)} 辆车已交给 TM 自动驾驶"
         try:
-            tm = self.client.get_trafficmanager()
+            tm = self.client.get_trafficmanager(self._tm_port)
             # Remember it so destroy() can shut it down. The TM is a process-wide
             # singleton (keyed by port); if we leave it running it keeps its
             # snapshot subscription and bound episode alive across sessions (D1).
@@ -3141,10 +4070,22 @@ class Session:
         if self._plan:
             self._plan_snapshot = list(self._plan)
         self._plan = []
-        self._route_points = []
-        self._route_lane_widths = []
-        self._route_lane_width_avg = None
-        self._route_color = None
+        # Keep the painted polyline too -- but only for a run that ended. That is
+        # the "back to the configuration screen" state, where the route hint has
+        # to stay on the map; clearing it here made `status().route` report
+        # `visible false / points 0` the instant a run was stopped, and the
+        # client then wiped the band (round 17). Everything that is *not* a
+        # finished run (error, destroy from created/preview) still drops it: the
+        # route of a run that ended is meaningful, the route of a failed load is
+        # not. `_route_from_last_run` is what says which of the two this is.
+        if self.state == "stopped":
+            self._route_from_last_run = bool(self._route_points)
+        else:
+            self._route_from_last_run = False
+            self._route_points = []
+            self._route_lane_widths = []
+            self._route_lane_width_avg = None
+            self._route_color = None
         self._route_redraw_pending = False
         self._destination = None
         self._spawn_request_location = None
@@ -3347,6 +4288,14 @@ class Session:
                 if view_mode != self._route_view_mode:
                     self._route_view_mode = view_mode
                     self._route_clear_pending = True
+                # The panel reported a different free rectangle (POST
+                # /route/view_rect): re-frame the overview. Done on the tick
+                # thread because the fit reads the route points the load worker
+                # cached; the pose is then picked up by the module's next poll.
+                # A view switch to follow does not need it -- the chase camera
+                # ignores preview_camera -- but recomputing is harmless and
+                # keeps the pose right for the snap back.
+                self._reframe_preview_if_asked()
                 bForceRouteDraw = False
                 # A width-config change (POST /route/width) asks for the same
                 # flush a preset switch does: the already-drawn copies carry the
@@ -3975,6 +4924,22 @@ class Session:
             "id": self.id,
             "state": self.state,
             "error": self.error,
+            # Where a failed load stopped and how long it had been running, plus
+            # the ceiling in force. Added for the round-13 acceptance defect:
+            # `state=error` with a bare CARLA "time-out of 30000ms" could not be
+            # told apart from a broken backend, and the *step* is what says
+            # whether the map load, the spawn or the settings were slow.
+            # getattr: status() is also called on partially built Session objects
+            # (unit tests use Session.__new__, and a status read during __init__
+            # must not explode on an attribute that is set a few lines later).
+            "last_error": getattr(self, "last_error", None),
+            "load_timing": getattr(self, "_load_timing", None),
+            # Which Traffic Manager port this session bound, and whether it had
+            # to move. It is a property of this backend process, not of the
+            # simulator, so it belongs in the session status: "the TM is on 8001"
+            # is otherwise unanswerable from a /sessions/current read.
+            "tm_port": getattr(self, "_tm_port", None),
+            "tm_port_report": getattr(self, "_tm_port_report", None),
             "map": self.map_name,
             "tick": self.tick,
             "sim_time": round(self.sim_time, 3),
@@ -3984,6 +4949,11 @@ class Session:
             "route": {
                 "visible": bool(self.show_route and len(self._route_points) >= 2),
                 "points": len(self._route_points),
+                # True when those points are the run that just ended, kept so the
+                # configuration screen can still draw the route (see
+                # _release_carla). False while a live session owns the plan, and
+                # after a new preset replaced it.
+                "from_last_run": bool(getattr(self, "_route_from_last_run", False)),
                 "draw_error": self._route_draw_error,
                 # The width is screen-fixed; these let a poll show whether the
                 # camera pose was real or the assumed fallback was used. The two
@@ -4001,12 +4971,34 @@ class Session:
                                  if getattr(self, "_route_lane_width_avg", None)
                                  else None),
                 "width_assumed": bool(getattr(self, "_route_width_assumed", False)),
+                # World width of the racing line, in metres: a physical band on
+                # the road, so unlike the px/ratio fields above it does not
+                # depend on the camera. The panel turns it into centimetres and
+                # renders it as-is (one clamp, in the module).
+                "racing_width_m": float(_route_width_cfg.get("racing_width_m", 3.5)),
+                # What that number means: "racing_width" (metres, authoritative)
+                # or "lane_ratio" (ratio * lane width, opt-in). The module reads
+                # this, not the shared width_mode, so a hint-width mode can never
+                # silently change the racing line again.
+                "racing_width_mode": str(
+                    _route_width_cfg.get("racing_width_mode", "racing_width")),
+                # Screen-space floor (px) the module lifts the band to in the
+                # overview (> 150 m). Beside the world width because it is a
+                # *rendering* fallback, not the band's width: the geometry log
+                # keeps printing `width N cm` and `overview floor N cm`.
+                "racing_overview_floor_px": float(
+                    _route_width_cfg.get("racing_overview_floor_px", 10.0)),
                 # Which renderer is painting, and whether it can eat the part
                 # already driven. The panel shows both, so an operator who
                 # switched to the debug line is told why the path stops
-                # disappearing behind the car there.
+                # disappearing behind the car there. "racing" keeps the cut: the
+                # racing line's own material does it, from CarProgress.
                 "renderer": _route_width_cfg.get("renderer", "mesh"),
-                "pacman": _route_width_cfg.get("renderer", "mesh") == "mesh",
+                # "The renderer can eat the driven part" -- a finished run has no
+                # ego to eat with, and the configuration screen must show the
+                # whole line, so this is False for a kept last-run route.
+                "pacman": (_route_width_cfg.get("renderer", "mesh") in ("mesh", "racing")
+                           and not getattr(self, "_route_from_last_run", False)),
                 # Colour of the route, "#RRGGBB": the mesh's band tint and the
                 # debug overlay's line colour, so one field covers both.
                 "color": str(_route_width_cfg.get("color") or "#00EBFF"),
@@ -4079,6 +5071,13 @@ class Session:
                 "preview": self.preview_camera,
                 "follow": self.follow_camera(ego_pose),
             },
+            # Why the overview pose is what it is, and where the route lands in
+            # it: "route" means the route's own bounds were fitted inside the
+            # panel's reported free rectangle, "network" is the pre-existing
+            # whole-map fallback. The projection block is computed with the same
+            # function the fit uses, so a capture can be checked against these
+            # pixels instead of against a reading of the picture.
+            "preview_framing": getattr(self, "_preview_framing", None) or None,
             "events": len(self.events),
             "output_dir": str(self.output_dir),
             # How a run ended by itself, and the limit it was running under: the
