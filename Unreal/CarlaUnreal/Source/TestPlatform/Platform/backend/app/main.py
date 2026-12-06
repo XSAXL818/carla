@@ -22,6 +22,7 @@ progress is polled via GET /sessions/current.
 from __future__ import annotations
 
 import math
+import sys
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -67,6 +68,13 @@ def startup_checks_and_unfreeze() -> None:
     before the simulator did connects on its own once CARLA is ready, without a
     restart and without any request blocking on the RPC port.
     """
+    # Before anything can talk to the simulator: the native client prints a
+    # version-mismatch warning from get_world(), and the operator asked for
+    # that noise to be gone. The filter drops exactly that block and lets
+    # everything else through (see carla_bridge.install_stderr_filter).
+    if not carla_bridge.install_stderr_filter():
+        print("提示：stderr 过滤器安装失败，版本不匹配告警仍会出现在终端",
+              file=sys.stderr)
     preflight.run_preflight(verbose=False)
     carla_bridge.start_watcher()
 

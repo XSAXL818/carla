@@ -33,10 +33,15 @@ from app import paths, session_runner
 from app.session_runner import (
     MEASURE_TICK_HZ_MIN_SAMPLES,
     MEASURE_TICK_HZ_WINDOW_S,
-    PREVIEW_FALLBACK_HZ,
     RUN_FALLBACK_HZ,
     Session,
 )
+
+# The preview no longer falls back to a floor rate -- pacing it down froze the
+# editor (in synchronous mode the client's tick rate IS the editor's frame
+# rate). A host can still be that slow, though, so the slow-phase case below
+# uses the rate as a literal.
+SLOW_HOST_HZ = 0.5
 
 
 class _SessionCase(unittest.TestCase):
@@ -174,16 +179,60 @@ class WindowTest(_SessionCase):
         self.assertAlmostEqual(session.measured_tick_hz(), 1.0, places=6)
 
     def test_the_window_widens_for_a_slow_phase_so_it_can_count_at_all(self):
-        # At the 0.5 Hz preview fallback a fixed 2 s window holds one stamp and
-        # would report nothing; the window stretches to MIN_SAMPLES ticks.
+        # A host that only manages 0.5 Hz would put one stamp in a fixed 2 s
+        # window and report nothing; the window stretches to MIN_SAMPLES ticks.
         session = self.make_session(state="preview")
-        session._target_hz = PREVIEW_FALLBACK_HZ
+        session._target_hz = SLOW_HOST_HZ
         self.assertGreater(session._measured_window_s(), MEASURE_TICK_HZ_WINDOW_S)
         self.assertAlmostEqual(session._measured_window_s(),
-                               MEASURE_TICK_HZ_MIN_SAMPLES / PREVIEW_FALLBACK_HZ)
+                               MEASURE_TICK_HZ_MIN_SAMPLES / SLOW_HOST_HZ)
 
         self.feed(session, 2.0, 4)
         self.assertAlmostEqual(session.measured_tick_hz(), 0.5, places=6)
+
+    def test_the_window_follows_the_interval_the_loop_is_actually_keeping(self):
+        # The preview keeps its *requested* rate and runs at whatever the host
+        # delivers, so the target can no longer size the window on its own: a
+        # host doing 0.5 Hz while asking for 30 Hz would put one stamp in a
+        # 2 s window, the measurement would report nothing, and the chip would
+        # fall back to the target and announce 30 Hz for a host that draws half
+        # a frame a second.
+        session = self.make_session(state="preview")
+        session._target_hz = 30.0
+        session._last_tick_interval_s = 2.0
+
+        self.assertGreater(session._measured_window_s(), MEASURE_TICK_HZ_WINDOW_S)
+        self.assertAlmostEqual(session._measured_window_s(),
+                               MEASURE_TICK_HZ_MIN_SAMPLES * 2.0)
+
+    def test_a_preview_slower_than_its_target_still_reports_a_measurement(self):
+        session = self.make_session(state="preview")
+        session._target_hz = 30.0
+        self.feed(session, 2.0, 4)
+
+        self.assertAlmostEqual(session.measured_tick_hz(), 0.5, places=6)
+        status = session.status()
+        self.assertAlmostEqual(status["measured_tick_hz"], 0.5, places=3)
+        # The chip prints the measured rate, the target stays beside it.
+        self.assertAlmostEqual(status["tick_hz"], 0.5, places=3)
+        self.assertEqual(status["target_tick_hz"], 30.0)
+
+    def test_a_phase_change_drops_the_observed_interval(self):
+        # The observed interval sizes the measurement window, and it belongs to
+        # the phase it was measured in: a slow preview must not keep the run's
+        # window stretched, or the run would report a rate below the one it is
+        # actually running at.
+        session = self.make_session(state="preview")
+        session._target_hz = 30.0
+        session._last_tick_interval_s = 2.0
+        self.assertAlmostEqual(session._measured_window_s(),
+                               MEASURE_TICK_HZ_MIN_SAMPLES * 2.0)
+
+        session._reset_tick_pace()
+
+        self.assertEqual(session._last_tick_interval_s, 0.0)
+        self.assertAlmostEqual(session._measured_window_s(),
+                               MEASURE_TICK_HZ_WINDOW_S)
 
     def test_a_rate_change_voids_the_window(self):
         session = self.make_session()

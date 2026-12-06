@@ -269,7 +269,7 @@
 | `config.json` | §4 的配置快照（含算法参数、种子） |
 | `route.json` | 解析后的路线规格 `{"waypoints": [{"road_id","lane_id","s"}]}`，不是稠密世界坐标 |
 | `metrics.csv` | 每 `target_hz/10` 采样：`t, frame, x, y, z, yaw, speed_kmh, throttle, brake, steer` |
-| `events.json` | 事件数组：`recorder_error / planner_fallback / preview_degraded / tick_error / ego_stalled`（含 `t` 与 `detail`） |
+| `events.json` | 事件数组：`recorder_error / planner_fallback / preview_shortfall / tick_error / ego_stalled`（含 `t` 与 `detail`） |
 | `rec.log` | CARLA recorder 回放文件（`start_recorder`） |
 | `summary.json` | `session_id, map, state, duration_s, ticks, samples, speed_kmh{avg,max}, events, wall_clock_s` |
 

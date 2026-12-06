@@ -7,6 +7,7 @@ result is cached briefly instead of blocking a request.
 from __future__ import annotations
 
 import importlib.metadata as _importlib_metadata
+import os
 import socket
 import threading
 import time
@@ -27,6 +28,8 @@ _lock = threading.Lock()
 # listening but the world is still loading). _lock therefore only ever guards
 # the cached fields, and nobody ever waits behind a probe they did not start.
 _probe_lock = threading.Lock()
+# Set once the stderr filter is installed (see install_stderr_filter).
+_stderr_filter_installed = False
 _client = None
 _status: dict | None = None
 _status_at = 0.0
@@ -103,6 +106,97 @@ def version_check(client_version: str, server_version: str,
     }
 
 
+# The native client library prints a three-line WARNING whenever its own
+# version string differs from the simulator's -- and it compares the strings
+# *exactly*. The simulator side of this build reports "1.0-1fd066f84-dirty"
+# (a git-describe string, dirty included) while the installed wheel reports
+# "1.0", so every single connect printed:
+#
+#   WARNING: Version mismatch detected: You are trying to connect to a
+#            simulator that might be incompatible with this API
+#   WARNING: Client API version     = 1.0
+#   WARNING: Simulator API version  = 1.0-1fd066f84-dirty
+#
+# The two sides are the same code and the backend checks the versions itself,
+# by major version (see version_check), so the warning is pure noise -- and
+# the backend connects repeatedly, so it repeats. These markers are dropped
+# from whatever the library writes while a client is being built.
+_VERSION_NOISE_MARKERS = (
+    "WARNING: Version mismatch detected",
+    "WARNING: Client API version",
+    "WARNING: Simulator API version",
+)
+
+
+def _is_version_noise(raw: bytes) -> bool:
+    """True for a line of the version-mismatch block."""
+    text = raw.decode("utf-8", errors="replace")
+    return any(marker in text for marker in _VERSION_NOISE_MARKERS)
+
+
+def _pump_stderr(read_fd: int, write_fd: int) -> None:
+    """Forward stderr, minus the version-mismatch block, to write_fd.
+
+    A write that fails (the operator's terminal closed) must not kill this
+    thread: fd 2 would still point at the pipe, whose buffer fills up, and
+    from then on every write the process makes to stderr would block for
+    ever. So a failed write restores fd 2 to the original stderr and stops
+    filtering instead.
+    """
+    with os.fdopen(read_fd, "rb", 0) as stream:
+        for raw in iter(stream.readline, b""):
+            if _is_version_noise(raw):
+                continue
+            try:
+                os.write(write_fd, raw)
+            except OSError:
+                # The real stderr is gone: put it back and let the rest of
+                # the process write to it directly.
+                try:
+                    os.dup2(write_fd, 2)
+                except OSError:
+                    pass
+                return
+
+
+def install_stderr_filter() -> bool:
+    """Route the process's stderr through a filter that drops that block.
+
+    The warning is not printed by the connect: the native library prints it
+    from get_world(), the first time a client asks for the world. Every
+    later world query would print it again, so filtering one connect window
+    would only hide the first occurrence. The filter is therefore installed
+    once, for the whole process: stderr is redirected into a pipe and a small
+    thread forwards everything except that three-line block to the real
+    stderr. Nothing else is discarded -- a failed handshake, an OpenDRIVE
+    parse error, uvicorn's own log lines all still reach the terminal.
+    """
+    global _stderr_filter_installed
+    if _stderr_filter_installed:
+        return True
+    try:
+        read_fd, write_fd = os.pipe()
+        saved = os.dup(2)
+    except OSError:
+        return False
+    os.dup2(write_fd, 2)
+    os.close(write_fd)
+    _stderr_filter_installed = True
+    threading.Thread(target=_pump_stderr, args=(read_fd, saved),
+                     name="stderr-filter", daemon=True).start()
+    return True
+
+
+def make_client(host: str, port: int, timeout: float | None = None):
+    """Build a carla.Client (the version warning is filtered out globally)."""
+    if carla is None:
+        raise RuntimeError(f"carla package unavailable: {_import_error}")
+    client = carla.Client(host, port)
+    if timeout is not None:
+        client.set_timeout(timeout)
+    return client
+
+
 def _probe() -> dict:
     global _client
     # The client's own versions are readable without a server (the runtime
@@ -134,8 +228,8 @@ def _probe() -> dict:
         return result
     result["port_open"] = True
     try:
-        client = carla.Client(paths.CARLA_HOST, paths.CARLA_PORT)
-        client.set_timeout(WORLD_PROBE_TIMEOUT_S)
+        client = make_client(paths.CARLA_HOST, paths.CARLA_PORT,
+                               WORLD_PROBE_TIMEOUT_S)
         try:
             result["client_version"] = client.get_client_version()
         except Exception:  # noqa: BLE001
@@ -558,8 +652,8 @@ _tick_state: dict = {
 }
 
 # Only "running" expects a steady tick. "preview" is deliberately excluded: a
-# paused preview and a preview that degraded itself to PREVIEW_FALLBACK_HZ are
-# both normal, and a stopped/created/error session must never look hung.
+# paused preview and a preview running slower than it asked for are both
+# normal, and a stopped/created/error session must never look hung.
 _TICKING_STATES = ("running",)
 
 
@@ -789,8 +883,7 @@ def reset_settings(timeout: float = 1.0) -> bool:
     try:
         import carla  # noqa: PLC0415
 
-        client = carla.Client(paths.CARLA_HOST, paths.CARLA_PORT)
-        client.set_timeout(timeout)
+        client = make_client(paths.CARLA_HOST, paths.CARLA_PORT, timeout)
         world = client.get_world()
         settings = world.get_settings()
         if settings.synchronous_mode or settings.fixed_delta_seconds:

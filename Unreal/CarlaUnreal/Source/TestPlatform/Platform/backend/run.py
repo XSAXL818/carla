@@ -24,7 +24,7 @@ import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from app import paths, preflight  # noqa: E402
+from app import carla_bridge, paths, preflight  # noqa: E402
 
 if __name__ == "__main__":
     print(f"backend     http://{paths.API_HOST}:{paths.API_PORT}")
@@ -32,6 +32,13 @@ if __name__ == "__main__":
     print(f"maps        {paths.MAPS_DIR}")
     print(f"carla root  {paths.CARLA_ROOT}")
     print(f"tools       {paths.TOOLS_DIR}")
+    # Before the preflight can talk to the simulator: the native client
+    # prints a version-mismatch warning from get_world(), and the operator
+    # asked for that noise to be gone. The filter drops exactly that block
+    # and lets everything else through (see carla_bridge.install_stderr_filter).
+    if not carla_bridge.install_stderr_filter():
+        print("提示：stderr 过滤器安装失败，版本不匹配告警仍会出现在终端",
+              file=sys.stderr)
     # Preflight before uvicorn imports the app: a missing tools/ module or an
     # incompatible carla client must be a readable launch error, not a deferred
     # ModuleNotFoundError when a map is opened or a silent death on first RPC.

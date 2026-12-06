@@ -30,14 +30,15 @@ from . import carla_bridge, catalog, paths
 
 PREVIEW_HZ = 30.0         # preview tick while configuring (was 3 Hz: visibly choppy;
                           # the shipping build sustains 64 Hz, and the overrun watchdog
-                          # below still degrades to PREVIEW_FALLBACK_HZ if the host cannot
-                          # keep up, so a high default cannot wedge the editor)
-PREVIEW_FALLBACK_HZ = 0.5  # used when the preview tick cannot keep its budget.
-                           # Preview keeps the engine's small step and only spaces
-                           # the ticks out: enlarging the step would multiply the
-                           # physics work of every tick, which is the stall this
-                           # fallback exists to avoid. Its pace is reported in
-                           # `tick_hz`, see _degrade_rate.
+                          # below reports a host that cannot keep up, so a high
+                          # default cannot wedge the editor)
+# The preview used to fall back to a 0.5 Hz floor when its ticks could not keep
+# the budget. That floor is gone, and the reason is the point of the change: in
+# synchronous mode the client's tick rate IS the editor's frame rate -- the
+# simulator parks its game thread between client ticks -- so every second the
+# backend spends asleep is a second the editor does not draw. Pacing the
+# preview down did not protect the editor, it froze it. See
+# _report_preview_shortfall.
 RUN_FALLBACK_HZ = 20.0    # used when a *running* tick cannot keep its budget.
                           # A run also re-applies world settings at this rate, so
                           # `fixed_delta` -- and everything that prints it -- says
@@ -153,8 +154,9 @@ ROUTE_COLOR_RGB = (0, 235, 255)
 # every refresh adds a fresh copy of all ~260 segments to the world's line
 # batcher and they only leave it when they expire, so a long lifetime would keep
 # ~10 overlapping copies alive for no visual gain. 3 s survives two missed
-# refreshes, including the 0.5 Hz degraded preview (refresh becomes 2 s there,
-# because `int(_target_hz * ROUTE_DRAW_EVERY_S)` floors to 0 and is clamped to 1).
+# refreshes, including a preview whose host is slower than the requested rate
+# (the refresh interval is counted in ticks, so a slow host refreshes slower
+# too, but never in fewer ticks than the lifetime).
 ROUTE_DRAW_LIFE_S = 3.0
 ROUTE_DRAW_EVERY_S = 1.0
 
@@ -1217,6 +1219,9 @@ def _acquire_client():
                 f"CARLA 未运行：{paths.CARLA_HOST}:{paths.CARLA_PORT} 上没有监听"
                 "（先启动 CarlaUnreal）")
 
+        # The native client prints a version-mismatch warning the first time
+        # it is asked for the world; the process-wide stderr filter keeps it
+        # out of the terminal (see carla_bridge.install_stderr_filter).
         client = _carla().Client(paths.CARLA_HOST, paths.CARLA_PORT)
         client.set_timeout(30.0)
         _replace_shared_client(client)
@@ -1908,6 +1913,10 @@ class Session:
         # these instead of echoing `_target_hz` (see measured_tick_hz).
         self._tick_stamps: deque[float] = deque(maxlen=512)
         self._tick_stamps_lock = threading.Lock()
+        # Wall-clock seconds between the last two ticks. It sizes the
+        # measurement window (see _measured_window_s), so it belongs to the
+        # phase it was measured in and is cleared with the stamps.
+        self._last_tick_interval_s = 0.0
         self._running_metrics = False
         self._recording = False
         self._stalled_ticks = 0
@@ -3774,8 +3783,9 @@ class Session:
             run = self.config.get("run", {})
             hz = 1.0 / max(0.01, float(run.get("fixed_delta_seconds", 0.05)))
             self._target_hz = max(1.0, min(hz, 100.0))
-            # Preview stamps (0.5 Hz at the end of a degraded preview) describe
-            # a different loop: start the run's measurement from scratch.
+            # Preview stamps describe a different loop (the preview runs at
+            # the host's rate, which need not be the target's): start the run's
+            # measurement from scratch.
             self._reset_tick_pace()
             # A new phase starts with clean watchdog counters: the preview's
             # streak said nothing about this run, and a run may only be slowed
@@ -4431,10 +4441,11 @@ class Session:
     def _target_pace_hz(self) -> float | None:
         """The rate the loop paces its ticks at; None when it is not pacing.
 
-        This is the phase's *target*, which is not always ``1/fixed_delta``: a
-        degraded preview keeps the engine's small step and only ticks less often
-        (see _degrade_rate). Reported alongside the measured rate so a display
-        can show both when they disagree.
+        This is the phase's *target*, which is not always ``1/fixed_delta``: the
+        preview keeps the rate it was asked for and runs at whatever the host
+        delivers, so the two differ whenever the host is the slower one (see
+        _report_preview_shortfall). Reported alongside the measured rate so a
+        display can show both when they disagree.
         """
         try:
             hz = float(self._target_hz)
@@ -4445,29 +4456,45 @@ class Session:
     def _measured_window_s(self) -> float:
         """Window wide enough to hold MEASURE_TICK_HZ_MIN_SAMPLES ticks.
 
-        Two seconds at 20 Hz, but six at the 0.5 Hz preview fallback: a fixed
-        2 s window there would hold one stamp and report nothing at all.
+        Two seconds at 20 Hz, but six at 0.5 Hz: a host that only manages
+        0.5 Hz would put one stamp in a fixed 2 s window and report nothing.
+
+        The target alone cannot size that window any more. The preview keeps
+        its requested rate and runs at whatever the host delivers (see
+        _report_preview_shortfall), so a host doing 0.5 Hz would put one stamp
+        in a 2 s window -- the measurement would report nothing, and the chip
+        would fall back to the *target* and announce 30 Hz for a host that
+        draws half a frame a second. The window therefore also follows the
+        interval the loop is actually keeping.
         """
         try:
             target = float(self._target_hz)
         except (AttributeError, TypeError, ValueError):
             target = 0.0
-        if target <= 0.0:
-            return MEASURE_TICK_HZ_WINDOW_S
-        return max(MEASURE_TICK_HZ_WINDOW_S, MEASURE_TICK_HZ_MIN_SAMPLES / target)
+        window = MEASURE_TICK_HZ_WINDOW_S
+        if target > 0.0:
+            window = max(window, MEASURE_TICK_HZ_MIN_SAMPLES / target)
+        observed = float(getattr(self, "_last_tick_interval_s", 0.0) or 0.0)
+        if observed > 0.0:
+            window = max(window, MEASURE_TICK_HZ_MIN_SAMPLES * observed)
+        return window
 
     def _reset_tick_pace(self) -> None:
         """Forget the measured rate (the phase or its rate is changing).
 
         Stamps taken at one rate describe a world that no longer exists once the
-        phase switches (0.5 Hz preview -> 20 Hz run) or the watchdog lowers the
-        rate: mixing them would report a rate nobody is running at.
+        phase switches (preview -> run) or the watchdog lowers the rate:
+        mixing them would report a rate nobody is running at.
         """
         stamps = getattr(self, "_tick_stamps", None)
         if stamps is None:
             return
         with self._tick_stamps_lock:
             stamps.clear()
+        # The interval belongs to the phase it was measured in: a slow preview
+        # must not keep the run's measurement window stretched, or the run
+        # would report a rate below the one it is actually running at.
+        self._last_tick_interval_s = 0.0
 
     def _note_tick_pace(self) -> None:
         """Record the wall-clock time of a tick that just completed."""
@@ -4477,9 +4504,12 @@ class Session:
         now = time.perf_counter()
         window = self._measured_window_s()
         with self._tick_stamps_lock:
+            if stamps:
+                self._last_tick_interval_s = max(0.0, now - stamps[-1])
             stamps.append(now)
-            # Keep at least MIN_SAMPLES stamps whatever their age: at 0.5 Hz the
-            # newest one is older than a 2 s window by itself.
+            # Keep at least MIN_SAMPLES stamps whatever their age: a host that
+            # only manages 0.5 Hz has a newest stamp that is older than a 2 s
+            # window by itself.
             while len(stamps) > MEASURE_TICK_HZ_MIN_SAMPLES and now - stamps[0] > window:
                 stamps.popleft()
 
@@ -4515,37 +4545,36 @@ class Session:
         ``preview`` and ``running`` are watched independently, because they are
         different phases at different rates: preview ticks at PREVIEW_HZ, a run
         ticks at whatever ``run.fixed_delta_seconds`` the panel posted. One
-        shared flag made a degraded preview (0.5 Hz) silently switch the
-        running-phase watchdog off for the rest of the session -- the run then
-        overran every tick without ever falling back.
+        shared flag made a flagged preview silently switch the running-phase
+        watchdog off for the rest of the session -- the run then overran every
+        tick without ever falling back.
 
         Each phase therefore has its own streak (``_preview_overruns`` /
         ``_run_overruns``) and its own flag (``preview_degraded`` /
-        ``run_degraded``). A phase degrades once, on
+        ``run_degraded``). A phase is judged once, on
         DEGRADE_AFTER_OVERRUNS consecutive ticks slower than
         ``budget * OVERRUN_BUDGET_FACTOR``; a fast tick resets its own streak
         and nothing else. Other states (stopped / error / created) are ignored:
         no tick is expected there.
 
-        What "slower" is applied afterwards is _degrade_rate's business: it
-        lowers the pacing rate, reports the value that actually took effect, and
-        for a run re-applies the world settings, so ``fixed_delta`` -- the
-        *simulated* step -- really becomes 1/rate. That is a different number
-        from the throughput the loop achieves: the world steps 0.05 s per tick
-        even when only 5 ticks happen in a wall second, which is why the status
-        publishes the measured rate separately (``tick_hz`` /
-        ``measured_tick_hz``) instead of deriving it from the step.
+        What happens to a slow phase afterwards differs by phase. A run lowers
+        its pacing rate and re-applies the world settings, so ``fixed_delta``
+        -- the *simulated* step -- really becomes 1/rate (see _degrade_rate).
+        The preview lowers nothing: in synchronous mode the client's tick rate
+        IS the editor's frame rate, so a floor there freezes the editor (see
+        _report_preview_shortfall). Both publish the rate the loop actually
+        achieves separately (``tick_hz`` / ``measured_tick_hz``) instead of
+        deriving it from the step.
         """
         slow = elapsed > budget * OVERRUN_BUDGET_FACTOR
         if self.state == "preview":
             self._preview_overruns = self._preview_overruns + 1 if slow else 0
             if self._preview_overruns >= DEGRADE_AFTER_OVERRUNS and not self.preview_degraded:
-                # degrade to a near-static world instead of stalling the editor
+                # The preview does not lower its pace -- it only says what
+                # happened. See _report_preview_shortfall for why a floor here
+                # would freeze the editor instead of protecting it.
                 self.preview_degraded = True
-                self._degrade_rate(
-                    "preview_fallback",
-                    f"预览 tick 连续 {self._preview_overruns} 次超出预算，",
-                    PREVIEW_FALLBACK_HZ, apply_world=False)
+                self._report_preview_shortfall(self._preview_overruns)
         elif self.state == "running":
             self._run_overruns = self._run_overruns + 1 if slow else 0
             if self._run_overruns >= DEGRADE_AFTER_OVERRUNS and not self.run_degraded:
@@ -4556,6 +4585,48 @@ class Session:
                     "run_fallback",
                     f"运行 tick 连续 {self._run_overruns} 次超出预算，",
                     min(float(self._target_hz), RUN_FALLBACK_HZ), apply_world=True)
+
+    def _report_preview_shortfall(self, overruns: int) -> None:
+        """Say that the preview cannot sustain PREVIEW_HZ -- and stop there.
+
+        It used to *lower* the pacing rate to a 0.5 Hz floor. In synchronous
+        mode the client's tick rate IS the editor's frame rate: the simulator
+        parks its game thread between client ticks, so every second the backend
+        spends asleep is a second the editor does not draw. The floor
+        therefore did not protect the editor, it froze it. An independent
+        observer (a second carla.Client counting world.on_tick callbacks, not
+        driving the world) measured the degraded preview at 0.5 Hz with a
+        0.0333 s world step while the panel's own fps chip read
+        "0.5 fps · 1943.6 ms" -- see
+        CarlaUnreal/acceptance/20261201T210102Z-final-four.md.
+        The editor was not slow, it was parked.
+
+        Nothing has to be lowered for the editor to keep its own frame rate.
+        The loop skips its sleep whenever a tick already cost more than the
+        slot, so pacing at the requested rate yields min(requested, what the
+        host delivers) -- the host's own rate, with no artificial idle on top.
+        The watchdog's job here is to say what happened; the rate the loop
+        really runs at is published as ``measured_tick_hz``.
+
+        The world's step stays at the engine's small one (1/30 s): enlarging it
+        would multiply the physics work of every tick, which is the stall this
+        report names rather than cures.
+        """
+        measured = self.measured_tick_hz()
+        if measured:
+            detail = (f"预览 tick 连续 {overruns} 次超出预算，未降频，"
+                      f"按实测速率运行（实测 {measured:.1f} Hz，"
+                      f"目标 {PREVIEW_HZ:.1f} Hz）")
+        else:
+            detail = (f"预览 tick 连续 {overruns} 次超出预算，未降频"
+                      f"（目标 {PREVIEW_HZ:.1f} Hz）")
+        self.events.append({"t": self.sim_time, "kind": "preview_shortfall",
+                            "detail": detail})
+        # Deliberately not printed: nothing was lowered, so there is no state
+        # change to announce on the terminal -- the operator asked for this
+        # line to go away, and the event list still carries the fact (the panel
+        # shows it). A run that really is slowed down still prints, because
+        # there the world's step changes.
 
     def _degrade_rate(self, kind: str, prefix: str, applied_hz: float,
                       apply_world: bool) -> None:
@@ -4569,10 +4640,9 @@ class Session:
         reads the step here: the backend subscribes to no CARLA sensor, and the
         physics substeps are recomputed by ``_set_settings``.
 
-        A preview deliberately does not re-apply: its fallback exists to stop
-        the editor stalling, and enlarging the step would multiply every tick's
-        physics work instead (a 0.5 Hz step is 2 s of simulation per tick). Its
-        real pace is published as ``tick_hz`` in the status.
+        Only a run degrades this way. The preview does not: a floor on its
+        pace would freeze the editor instead of protecting it, so the preview
+        watchdog only reports the shortfall (see _report_preview_shortfall).
 
         The event text follows the same rule as the rate: it reports the value
         that took effect and the one it replaced, or -- when ``min()`` kept a
@@ -4597,8 +4667,8 @@ class Session:
             return
         self._target_hz = applied_hz
         # Stamps taken at the old rate would keep the reported rate at the value
-        # that was just given up (a 30 Hz window mixed into a 0.5 Hz preview is
-        # nonsense in both directions).
+        # that was just given up (stamps taken at one rate describe a loop that
+        # no longer exists).
         self._reset_tick_pace()
         if apply_world:
             self._apply_rate(applied_hz, kind)
@@ -5050,10 +5120,11 @@ class Session:
             "tick_hz_measured": measured_hz is not None,
             # The rate the loop is *aiming* at, always present, so a display can
             # print both and a reader can tell them apart (the chip does exactly
-            # that when they disagree). Equal to 1 / fixed_delta except for a
-            # degraded preview, which keeps the engine's small step on purpose;
-            # after a degraded run the two agree, because the run re-applies its
-            # world settings (see _degrade_rate).
+            # that when they disagree). Equal to 1 / fixed_delta for a run; for
+            # a preview it is the requested rate, which the host may not reach
+            # (see _report_preview_shortfall). After a degraded run the two
+            # agree, because the run re-applies its world settings (see
+            # _degrade_rate).
             "target_tick_hz": self._target_pace_hz(),
             # Same measurement as `tick_hz`, but None before the first window
             # exists -- `tick_hz` falls back to the target there, and a reader
