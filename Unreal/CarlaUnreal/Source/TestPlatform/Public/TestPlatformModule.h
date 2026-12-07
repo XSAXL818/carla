@@ -10,6 +10,8 @@
 #include "TestPlatformApi.h"
 
 class STestPlatformUI;
+class FTestPlatformHoloHost;
+class SWindow;
 class FJsonObject;
 class ACameraActor;
 class APlayerController;
@@ -37,6 +39,30 @@ public:
 	void TogglePanel();
 	bool IsPanelShown() const;
 
+	/**
+	 * TestPlatform.UiImpl: push the cvar's value into the panel's weather block
+	 * (Slate cards or the UMG cards). A no-op while no panel exists; the value is
+	 * applied again when one is created.
+	 */
+	void ApplyWeatherUiImpl();
+	/**
+	 * TestPlatform.SelectWeather <id>: select a weather preset exactly as a chip
+	 * click does. Needs a panel. The launch-line form (-TestPlatformWeather=) is
+	 * what an unattended run uses, because a 0.5 fps -game window does not take
+	 * typed console input (see Docs/UE-PLAYBOOK.md).
+	 */
+	void SelectWeatherFromConsole(const FString& WeatherId);
+
+	/**
+	 * TestPlatform.HoloAction <Action> [Args]: invoke a holographic cockpit
+	 * hotspot exactly as clicking it does, then dump the cockpit's live text to
+	 * the log. Needs the cockpit up. Same reason as TestPlatform.RunLayout and
+	 * TestPlatform.RouteHint: a game window takes no synthetic mouse input from
+	 * another process, so without this the cockpit's buttons could not be
+	 * exercised by automation at all.
+	 */
+	void HoloActionFromConsole(const TArray<FString>& Args);
+
 	/** Backend root URL; resolves -TestPlatformBackend= (see FTestPlatformApi::RootUrl). */
 	static FString GetPanelUrl();
 
@@ -45,6 +71,24 @@ private:
 	bool TickSessionPoll(float DeltaTime);
 
 	void EnsureUI(UGameViewportClient* ViewportClient);
+	/**
+	 * Takes whichever widget is currently on the viewport (the holographic
+	 * cockpit's shell, or the native panel) off it.
+	 */
+	void RemoveUIWidgetFrom(UGameViewportClient* ViewportClient);
+	/** Is this the map that hosts the holographic cockpit? Short name, PIE prefix stripped. */
+	bool IsHoloMap(const FString& InMapId) const;
+	/**
+	 * Pins the game viewport's own window to its current size.
+	 *
+	 * SWindow::ShouldPreserveAspectRatio has no setter and the PIE window is built
+	 * with SizingRule(UserSized), so a ratio cannot be asked for after the fact.
+	 * FWindowSizeLimits can: WM_GETMINMAXINFO reads GetSizeLimitsForWindow on every
+	 * sizing message, so min == max makes the window immovable. Only applied to a
+	 * window of the game's own -- locking the editor's main window (Play in Viewport)
+	 * would freeze the whole editor.
+	 */
+	void LockViewportWindow(UGameViewportClient* ViewportClient);
 	/**
 	 * Takes the panel off the game viewport and hands the input back to the map.
 	 *
@@ -275,6 +319,17 @@ private:
 	bool IsRouteRendererMesh() const { return bRouteRendererIsMesh; }
 
 	TSharedPtr<STestPlatformUI> UI;
+	/**
+	 * The holographic cockpit's host, alive only while the run started on
+	 * L_HoloConfigUi. The native panel above stays alive too, headless.
+	 */
+	TSharedPtr<FTestPlatformHoloHost> HoloHost;
+	/** This run shows the holographic cockpit instead of the native panel. */
+	bool bHoloMode = false;
+	/** The window whose size is already pinned, so the pin is applied once. */
+	TWeakPtr<SWindow> LockedWindow;
+	/** -TestPlatformWeather=: selected once the panel's catalog has arrived. */
+	FString StartupWeatherId;
 	TWeakObjectPtr<ACameraActor> CameraActor;
 	TWeakObjectPtr<APlayerController> PlayerControllerPtr;
 	TWeakObjectPtr<UGameViewportClient> CachedViewportClient;
@@ -359,8 +414,11 @@ private:
 	 */
 	FString ExpectedPreviewMap;
 	/**
-	 * Session id the poll saw when that preview was requested, and the id it saw
-	 * on the latest poll (empty when /sessions/current reports no session).
+	 * The session the pending preview request created: the id the POST's answer
+	 * carries (POST /sessions/preview_map destroys the old session and creates
+	 * the new one inside the same request, and reports the new one). Empty
+	 * until that answer arrives, and empty again once the expectation is
+	 * dropped.
 	 *
 	 * B8: POST /sessions/preview_map destroys the old session and creates the new
 	 * one inside the same request (see sessions_api.py), so until manager.create()
@@ -370,11 +428,23 @@ private:
 	 * OnPreviewRequest armed the expectation, and clearing it there disarms a
 	 * preview that is being served at that very moment: the world change that
 	 * follows then looks like a load nobody requested and the panel is taken off
-	 * the viewport. An error can only be a verdict on this request when it comes
-	 * from a session other than the one that was already current when it was
-	 * issued, which is what comparing against PreviewRequestSessionId decides.
+	 * the viewport.
+	 *
+	 * An error is a verdict on this request only when it belongs to the session
+	 * this request created. Every other error is about a session that is not
+	 * this request's business -- the one it replaced dies in `error` as part of
+	 * the request, not as its verdict -- so the expectation stays armed. While
+	 * the request is still in flight its session is not known yet, and an error
+	 * in that window cannot be about it either.
 	 */
-	FString PreviewRequestSessionId;
+	FString PreviewSessionId;
+	/**
+	 * When the expectation was armed (the click), for the staleness guard: a
+	 * request whose world change never arrives must not keep the expectation
+	 * armed for the rest of the run.
+	 */
+	double ExpectedPreviewArmedAt = 0.0;
+	/** The id the latest poll saw (empty when /sessions/current reports no session). */
 	FString LastPolledSessionId;
 	/** TestPlatform.Panel 1: an explicit request outranks the gate until Panel 0. */
 	bool bPanelManuallyShown = false;

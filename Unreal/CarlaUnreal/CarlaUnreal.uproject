@@ -118,6 +118,10 @@
 			]
 		},
 		{
+			"Name": "AllToolsets",
+			"Enabled": true
+		},
+		{
 			"Name": "EditorToolset",
 			"Enabled": true,
 			"TargetAllowList": [

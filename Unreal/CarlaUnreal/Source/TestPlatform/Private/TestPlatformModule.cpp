@@ -4,6 +4,7 @@
 #include "RouteHintActor.h"
 #include "STestPlatformUI.h"
 #include "TestPlatformApi.h"
+#include "TestPlatformHoloHost.h"
 #include "TestPlatformLog.h"
 #include "TestPlatformSettings.h"
 #include "Camera/CameraActor.h"
@@ -13,6 +14,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "GenericPlatform/GenericWindow.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
@@ -27,8 +29,12 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#endif
 #include "UObject/Package.h"
 #include "UnrealClient.h" // UViewport::GetSizeXY, for the route hint's width rule
+#include "Widgets/SWindow.h"
 
 // Defined in TestPlatformLog.h so the route hint actor logs under the same
 // category as the module that drives it.
@@ -49,6 +55,16 @@ namespace
 	 */
 	constexpr float kSessionPollTimeoutMinSeconds = 20.0f;
 	constexpr float kSessionPollTimeoutMaxSeconds = 60.0f;
+
+	/**
+	 * How long the expectation of a preview request may stay armed without its
+	 * world change arriving. It is the panel's own "never stay in loading
+	 * forever" budget (300 s, see STestPlatformUI): a request older than that
+	 * failed in a way nobody reports, and the expectation must not survive it
+	 * -- a later manual load of that town would then be mistaken for this
+	 * request's preview and keep an entry run's panel alive.
+	 */
+	constexpr double kExpectedPreviewMaxAgeSeconds = 300.0;
 
 	/**
 	 * Built-in defaults, used only when no other layer (command line, the runtime
@@ -122,6 +138,33 @@ namespace
 		TEXT("TestPlatform.Fps"),
 		1,
 		TEXT("Show the live frame-rate chip in the panel's top bar (0 hides it)."),
+		ECVF_Default);
+
+	/**
+	 * Which implementation draws the panel's weather block (phase B of
+	 * Docs/UI-MIGRATION-BRIEF.md): 0 = the Slate cards, 1 = the UMG cards in
+	 * Content/TestPlatform/UI. Both stay in the build, so this is a runtime
+	 * choice and a missing asset falls back to Slate instead of leaving the
+	 * panel without a weather card.
+	 */
+	TAutoConsoleVariable<int32> CVarUiImpl(
+		TEXT("TestPlatform.UiImpl"),
+		0,
+		TEXT("Weather block implementation: 0 = Slate cards, 1 = UMG cards (Content/TestPlatform/UI)."),
+		ECVF_Default);
+
+	/**
+	 * Which front end a run shows: -1 = decided by the map the run started on
+	 * (L_HoloConfigUi -> the holographic cockpit, any other entry map -> the
+	 * native panel), 0 = always the native panel, 1 = always the cockpit.
+	 *
+	 * The default is the map, because the cockpit is the entry level's own
+	 * front end and nothing else in the project should switch to it by accident.
+	 */
+	TAutoConsoleVariable<int32> CVarHoloUi(
+		TEXT("TestPlatform.HoloUi"),
+		-1,
+		TEXT("Front end: -1 = by start map (L_HoloConfigUi shows the holographic cockpit), 0 = native panel, 1 = holographic cockpit."),
 		ECVF_Default);
 
 	/** Time constant of the frame-time EMA: the number stops jittering, still follows a change. */
@@ -322,6 +365,49 @@ void FTestPlatformModule::StartupModule()
 				}
 			}));
 	}
+	// Same action as clicking a weather chip, so the selection path can be
+	// exercised without a click.
+	if (IConsoleManager::Get().FindConsoleObject(TEXT("TestPlatform.SelectWeather")) == nullptr)
+	{
+		IConsoleManager::Get().RegisterConsoleCommand(
+			TEXT("TestPlatform.SelectWeather"),
+			TEXT("Select a weather preset by catalog id (e.g. TestPlatform.SelectWeather custom), exactly as clicking its chip does."),
+			FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+			{
+				FTestPlatformModule* Module = GModuleInstance;
+				if (!Module || Args.Num() == 0)
+				{
+					return;
+				}
+				Module->SelectWeatherFromConsole(Args[0]);
+			}));
+	}
+	// TestPlatform.UiImpl changes what the panel shows, so the cvar has to reach
+	// it. The callback can fire before any panel exists (the launch line below
+	// sets it that early); EnsureUI applies the value again when one is created.
+	CVarUiImpl->SetOnChangedCallback(FConsoleVariableDelegate::CreateLambda([](IConsoleVariable* /*Var*/)
+	{
+		if (FTestPlatformModule* Module = GModuleInstance)
+		{
+			Module->ApplyWeatherUiImpl();
+		}
+	}));
+	// The launch line is the unattended path: a 0.5 fps -game window does not
+	// take typed console input (Docs/UE-PLAYBOOK.md), so the two switches that
+	// decide what the weather block looks like are readable from the command line.
+	int32 UiImplFromCommandLine = 0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("TestPlatformUiImpl="), UiImplFromCommandLine))
+	{
+		CVarUiImpl->Set(UiImplFromCommandLine, ECVF_SetByCommandline);
+		UE_LOG(LogTestPlatform, Log, TEXT("weather UI: -TestPlatformUiImpl=%d"), UiImplFromCommandLine);
+	}
+	if (FParse::Value(FCommandLine::Get(), TEXT("TestPlatformWeather="), StartupWeatherId)
+		&& !StartupWeatherId.IsEmpty())
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("weather: -TestPlatformWeather=%s will be selected once the catalog is loaded"),
+			*StartupWeatherId);
+	}
 	// Same action as the run bar's 「返回配置」 / 「收起配置」 button, exposed so the
 	// run layout can be exercised without a click: a -game window does not take
 	// synthetic mouse input from another process (Slate only routes a press after a
@@ -368,6 +454,147 @@ void FTestPlatformModule::StartupModule()
 				Module->SetRouteHintVisible(bShow, true);
 			}));
 	}
+	// Same actions as the cockpit's hotspots, exposed for the same reason as
+	// TestPlatform.RunLayout / TestPlatform.RouteHint above: a game window takes
+	// no synthetic mouse input from another process, so the cockpit's buttons
+	// cannot be clicked from a script and would otherwise be untestable.
+	if (IConsoleManager::Get().FindConsoleObject(TEXT("TestPlatform.HoloAction")) == nullptr)
+	{
+		IConsoleManager::Get().RegisterConsoleCommand(
+			TEXT("TestPlatform.HoloAction"),
+			TEXT("Invoke a holographic cockpit hotspot exactly as clicking it does, then dump the cockpit's live text to the log. ")
+			TEXT("Actions: Dump, ReloadCatalog, EnterWorld, SelectMap <id>, SelectRoutePreset <i>, ToggleRouteHint, ")
+			TEXT("CycleRacingWidth, CycleRouteRenderer, SetRacingWidthMode <world|lane>, SelectVehicle <slot>, ")
+			TEXT("SelectWeatherPreset <i>, ResetWeather, WeatherSlider <i> <0..1>, SelectAlgorithm <row>, ")
+			TEXT("SelectBehavior <i>, CycleNumberParam <key>, ToggleBoolParam <key>, SelectTraffic <i>, ")
+			TEXT("ViewportPan <dx> <dy>, ViewportZoom <delta>, ViewportReset."),
+			FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+			{
+				if (FTestPlatformModule* Module = GModuleInstance)
+				{
+					Module->HoloActionFromConsole(Args);
+				}
+			}));
+	}
+}
+
+void FTestPlatformModule::HoloActionFromConsole(const TArray<FString>& Args)
+{
+	if (!bHoloMode || !HoloHost.IsValid())
+	{
+		UE_LOG(LogTestPlatform, Warning,
+			TEXT("TestPlatform.HoloAction: the holographic cockpit is not up (holo mode %s, host %s)"),
+			bHoloMode ? TEXT("on") : TEXT("off"),
+			HoloHost.IsValid() ? TEXT("yes") : TEXT("no"));
+		return;
+	}
+	if (Args.Num() == 0)
+	{
+		UE_LOG(LogTestPlatform, Warning, TEXT("TestPlatform.HoloAction: no action given (try Dump)"));
+		return;
+	}
+
+	const FString Action = Args[0];
+	const FString A1 = Args.IsValidIndex(1) ? Args[1] : FString();
+	const FString A2 = Args.IsValidIndex(2) ? Args[2] : FString();
+	const int32 I1 = FCString::Atoi(*A1);
+
+	UE_LOG(LogTestPlatform, Log, TEXT("TestPlatform.HoloAction %s '%s' '%s'"), *Action, *A1, *A2);
+
+	if (Action == TEXT("Dump"))
+	{
+		// Nothing to invoke: the dump below is the whole point of this one.
+	}
+	else if (Action == TEXT("ReloadCatalog"))
+	{
+		HoloHost->OnReloadCatalog();
+	}
+	else if (Action == TEXT("EnterWorld"))
+	{
+		HoloHost->OnEnterWorld();
+	}
+	else if (Action == TEXT("SelectMap"))
+	{
+		HoloHost->OnSelectMap(A1);
+	}
+	else if (Action == TEXT("SelectRoutePreset"))
+	{
+		HoloHost->OnSelectRoutePreset(I1);
+	}
+	else if (Action == TEXT("ToggleRouteHint"))
+	{
+		HoloHost->OnToggleRouteHint();
+	}
+	else if (Action == TEXT("CycleRacingWidth"))
+	{
+		HoloHost->OnCycleRacingWidth();
+	}
+	else if (Action == TEXT("CycleRouteRenderer"))
+	{
+		HoloHost->OnCycleRouteRenderer();
+	}
+	else if (Action == TEXT("SetRacingWidthMode"))
+	{
+		HoloHost->OnSetRacingWidthMode(A1 != TEXT("lane"));
+	}
+	else if (Action == TEXT("SelectVehicle"))
+	{
+		HoloHost->OnSelectVehicle(I1);
+	}
+	else if (Action == TEXT("SelectWeatherPreset"))
+	{
+		HoloHost->OnSelectWeatherPreset(I1);
+	}
+	else if (Action == TEXT("ResetWeather"))
+	{
+		HoloHost->OnResetWeather();
+	}
+	else if (Action == TEXT("WeatherSlider"))
+	{
+		// A drag is two calls: the knob moves while the button is down and the
+		// value is committed once on release.
+		HoloHost->OnWeatherSliderMoved(I1, FCString::Atof(*A2));
+		HoloHost->OnWeatherSliderReleased(I1);
+	}
+	else if (Action == TEXT("SelectAlgorithm"))
+	{
+		HoloHost->OnSelectAlgorithm(I1);
+	}
+	else if (Action == TEXT("SelectBehavior"))
+	{
+		HoloHost->OnSelectBehavior(I1);
+	}
+	else if (Action == TEXT("CycleNumberParam"))
+	{
+		HoloHost->OnCycleNumberParam(A1);
+	}
+	else if (Action == TEXT("ToggleBoolParam"))
+	{
+		HoloHost->OnToggleBoolParam(A1);
+	}
+	else if (Action == TEXT("SelectTraffic"))
+	{
+		HoloHost->OnSelectTraffic(I1);
+	}
+	else if (Action == TEXT("ViewportPan"))
+	{
+		HoloHost->OnViewportPan(FVector2D(FCString::Atof(*A1), FCString::Atof(*A2)));
+	}
+	else if (Action == TEXT("ViewportZoom"))
+	{
+		HoloHost->OnViewportZoom(FCString::Atof(*A1));
+	}
+	else if (Action == TEXT("ViewportReset"))
+	{
+		HoloHost->OnViewportReset();
+	}
+	else
+	{
+		UE_LOG(LogTestPlatform, Warning, TEXT("TestPlatform.HoloAction: unknown action '%s'"), *Action);
+		return;
+	}
+
+	HoloHost->DumpStateToLog();
 }
 
 void FTestPlatformModule::ShutdownModule()
@@ -386,11 +613,17 @@ void FTestPlatformModule::ShutdownModule()
 		{
 			if (bPanelAdded)
 			{
-				ViewportClient->RemoveViewportWidgetContent(UI.ToSharedRef());
+				RemoveUIWidgetFrom(ViewportClient);
 				bPanelAdded = false;
 			}
 		}
 	}
+	if (HoloHost.IsValid())
+	{
+		HoloHost->Detach();
+		HoloHost.Reset();
+	}
+	LockedWindow.Reset();
 	if (ACameraActor* Camera = CameraActor.Get())
 	{
 		Camera->Destroy();
@@ -403,6 +636,22 @@ void FTestPlatformModule::ShutdownModule()
 FString FTestPlatformModule::GetPanelUrl()
 {
 	return FTestPlatformApi::RootUrl();
+}
+
+void FTestPlatformModule::ApplyWeatherUiImpl()
+{
+	if (UI.IsValid())
+	{
+		UI->SetWeatherUiImpl(CVarUiImpl.GetValueOnGameThread() != 0);
+	}
+}
+
+void FTestPlatformModule::SelectWeatherFromConsole(const FString& WeatherId)
+{
+	if (UI.IsValid() && !WeatherId.IsEmpty())
+	{
+		UI->SelectWeather(WeatherId);
+	}
 }
 
 // ---------------------------------------------------------------------- //
@@ -424,17 +673,36 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 		// through a world change; see the map gate in TickRuntime.
 		UI->OnPreviewRequest = [this](const FString& MapId)
 		{
-			// Which session was current *before* the POST is the one this request
-			// replaces: the backend keeps answering with it (in its old state,
-			// `error` included) until it has destroyed it and created the new one.
-			// Recording the id here is what lets HandleSessionState tell that stale
-			// error apart from a failure of this request (B8).
-			PreviewRequestSessionId = LastPolledSessionId;
+			// Arm the expectation: this world change is the one the panel asked
+			// for, so the entry run keeps its panel through it.
+			//
+			// The session the request creates is not known yet -- the POST is
+			// still in flight -- and that is deliberate: until its answer
+			// arrives an error belongs to the session the request replaces,
+			// never to this request (see HandleSessionState, B8).
+			PreviewSessionId.Reset();
 			ExpectedPreviewMap = MapId;
+			ExpectedPreviewArmedAt = FPlatformTime::Seconds();
 		};
 		// A request that never turns into a world change must not stay expected:
 		// only a live, requested preview keeps the arm (see the map gate).
 		UI->OnPreviewFailed = [this]() { ClearExpectedPreview(TEXT("the preview request failed")); };
+		// The POST's answer names the session this request created. That id is
+		// what tells an error of *this* request (the load failed) from the late
+		// error of the session it replaced (whose death is part of the request,
+		// not its verdict) -- see HandleSessionState (B8).
+		UI->OnPreviewSessionAck = [this](const FSessionStatus& Status)
+		{
+			PreviewSessionId = Status.Id;
+			// The budget now measures the load itself, not the round trip of the
+			// request that started it -- the same budget the panel uses (see
+			// STestPlatformUI: the 300 s "never stay in loading forever" guard).
+			ExpectedPreviewArmedAt = FPlatformTime::Seconds();
+			UE_LOG(LogTestPlatform, Log,
+				TEXT("panel gate: the preview request created session %s (state %s); only an error of this session is a verdict on the request"),
+				*PreviewSessionId, *Status.State);
+			GLog->Flush();
+		};
 		// The gate's 「重试」 / 「手动启动」 and TestPlatform.StartBackend share this one
 		// path.
 		UI->OnStartBackend = [this](FString& OutError) { return StartBackendNow(OutError); };
@@ -456,7 +724,26 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 			{
 				RouteViewRectApi = MakeShared<FTestPlatformApi>();
 			}
-			RouteViewRectApi->SetRouteViewRect(Rect, ViewportPx,
+			FVector4 EffectiveRect = Rect;
+			FVector2D EffectiveViewport = ViewportPx;
+			if (bHoloMode)
+			{
+				// A headless panel is never laid out, so its catcher never measures
+				// and the rect it reports is absent or stale. The cockpit's free 3D
+				// band is a constant of the design; the pixel size still has to come
+				// from the engine, because the backend's fit is a pixel computation.
+				EffectiveRect = FTestPlatformHoloHost::FreeViewRect();
+				if (GEngine != nullptr && GEngine->GameViewport != nullptr
+					&& GEngine->GameViewport->Viewport != nullptr)
+				{
+					const FIntPoint Size = GEngine->GameViewport->Viewport->GetSizeXY();
+					if (Size.X > 0 && Size.Y > 0)
+					{
+						EffectiveViewport = FVector2D(Size.X, Size.Y);
+					}
+				}
+			}
+			RouteViewRectApi->SetRouteViewRect(EffectiveRect, EffectiveViewport,
 				[](bool bOk, const FString& Error)
 				{
 					if (!bOk)
@@ -471,9 +758,194 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 				});
 		};
 	}
-	ViewportClient->AddViewportWidgetContent(UI.ToSharedRef(), 10);
+	// The launch-line switches, applied now that the panel exists: the weather
+	// block's implementation and the preset an unattended run wants selected.
+	UI->SetStartupWeather(StartupWeatherId);
+	UI->SetWeatherUiImpl(CVarUiImpl.GetValueOnGameThread() != 0);
+
+	if (bHoloMode)
+	{
+		// The holographic cockpit is what the viewport shows. The panel above stays
+		// alive as a headless logic object: it owns the HTTP client, the map-load
+		// state machine and the gate, and the cockpit drives it (see
+		// FTestPlatformHoloHost).
+		if (!HoloHost.IsValid())
+		{
+			HoloHost = MakeShared<FTestPlatformHoloHost>();
+		}
+		HoloHost->AttachPanel(UI);
+		ViewportClient->AddViewportWidgetContent(HoloHost->EnsureShell(), 10);
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("holographic cockpit added to the game viewport; the native panel stays headless"));
+	}
+	else
+	{
+		ViewportClient->AddViewportWidgetContent(UI.ToSharedRef(), 10);
+	}
 	bPanelAdded = true;
 	UE_LOG(LogTestPlatform, Log, TEXT("test platform UI added to the game viewport"));
+}
+
+void FTestPlatformModule::RemoveUIWidgetFrom(UGameViewportClient* ViewportClient)
+{
+	if (ViewportClient == nullptr)
+	{
+		return;
+	}
+	if (bHoloMode && HoloHost.IsValid())
+	{
+		ViewportClient->RemoveViewportWidgetContent(HoloHost->EnsureShell());
+	}
+	else if (UI.IsValid())
+	{
+		ViewportClient->RemoveViewportWidgetContent(UI.ToSharedRef());
+	}
+}
+
+bool FTestPlatformModule::IsHoloMap(const FString& InMapId) const
+{
+	// Short name, normalised exactly like the gate does: an operator greps
+	// L_HoloConfigUi, not /Game/TestPlatform/Maps/L_HoloConfigUi, and the PIE
+	// instance id is never part of it.
+	return LastMapSegment(StripPiePrefix(InMapId))
+		.Equals(TEXT("L_HoloConfigUi"), ESearchCase::IgnoreCase);
+}
+
+#if PLATFORM_WINDOWS
+namespace HoloWindowLock
+{
+	/**
+	 * Freeze the cockpit window's size at the OS level.
+	 *
+	 * The engine's own size limits (min == max, see LockViewportWindow) only
+	 * stop the window from *growing*: WM_GETMINMAXINFO adds the OS border to
+	 * the max only, so the window can still be shrunk by the border, and a
+	 * window with WS_MAXIMIZEBOX can be maximised -- a maximised window
+	 * ignores the track size altogether. Both holes are closed here by taking
+	 * the sizing frame and the maximise button away from the window.
+	 *
+	 * Only the window *style* is touched: the window procedure is left alone,
+	 * so the engine keeps handling its own messages (no WM_SIZING subclass,
+	 * nothing to fight FWindowsApplication over). The client area is put back
+	 * to the size it had, because the frame that disappears would otherwise
+	 * hand its pixels to the client and the cockpit would stop being the
+	 * 1600x900 design surface the artwork and the hotspots are mapped to.
+	 *
+	 * Returns true when it changed something, so the caller can log it once.
+	 */
+	bool Freeze(HWND Hwnd, FString& OutDetail)
+	{
+		if (Hwnd == nullptr)
+		{
+			return false;
+		}
+		const LONG Style = ::GetWindowLongW(Hwnd, GWL_STYLE);
+		const LONG Frozen = Style & ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+		if (Frozen == Style)
+		{
+			return false; // already frozen
+		}
+		RECT Outer = { 0, 0, 0, 0 };
+		RECT ClientBefore = { 0, 0, 0, 0 };
+		if (!::GetWindowRect(Hwnd, &Outer) || !::GetClientRect(Hwnd, &ClientBefore))
+		{
+			return false;
+		}
+		const int OuterWidth = Outer.right - Outer.left;
+		const int OuterHeight = Outer.bottom - Outer.top;
+		const int ClientWidth = ClientBefore.right - ClientBefore.left;
+		const int ClientHeight = ClientBefore.bottom - ClientBefore.top;
+
+		::SetWindowLongW(Hwnd, GWL_STYLE, Frozen);
+
+		// The frame that just disappeared handed its pixels to the client, so
+		// the new border is measured on the new style and the window is put
+		// back to the outer size that keeps the client exactly as it was.
+		RECT ClientAfter = { 0, 0, 0, 0 };
+		::GetClientRect(Hwnd, &ClientAfter);
+		const int BorderWidth = OuterWidth - (ClientAfter.right - ClientAfter.left);
+		const int BorderHeight = OuterHeight - (ClientAfter.bottom - ClientAfter.top);
+		const int NewOuterWidth = ClientWidth + BorderWidth;
+		const int NewOuterHeight = ClientHeight + BorderHeight;
+		::SetWindowPos(Hwnd, nullptr, Outer.left, Outer.top, NewOuterWidth, NewOuterHeight,
+			SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+		OutDetail = FString::Printf(
+			TEXT("took the sizing frame and the maximise button away (style 0x%08X -> 0x%08X); ")
+			TEXT("the client stays %dx%d, the outer window %dx%d -> %dx%d"),
+			Style, Frozen, ClientWidth, ClientHeight, OuterWidth, OuterHeight,
+			NewOuterWidth, NewOuterHeight);
+		return true;
+	}
+}
+#endif
+
+void FTestPlatformModule::LockViewportWindow(UGameViewportClient* ViewportClient)
+{
+	if (ViewportClient == nullptr || !bHoloMode)
+	{
+		return;
+	}
+	TSharedPtr<SWindow> Window = ViewportClient->GetWindow();
+	if (!Window.IsValid())
+	{
+		return;
+	}
+#if PLATFORM_WINDOWS
+	// Every tick, not once: the style can drift (a fullscreen switch puts it
+	// back), and the size that is frozen here is the one the artwork and the
+	// hotspots are mapped to.
+	{
+		TSharedPtr<FGenericWindow> Native = Window->GetNativeWindow();
+		if (Native.IsValid())
+		{
+			FString Detail;
+			if (HoloWindowLock::Freeze(static_cast<HWND>(Native->GetOSWindowHandle()), Detail))
+			{
+				UE_LOG(LogTestPlatform, Log, TEXT("window size lock: %s"), *Detail);
+				GLog->Flush();
+			}
+		}
+	}
+#endif
+	if (LockedWindow.Pin() == Window)
+	{
+		return; // already pinned, and re-pinning would fight a deliberate resize
+	}
+	// Only a window of the game's own may be pinned. In "Play in Viewport" the
+	// game viewport lives inside the editor's main window, and pinning that would
+	// freeze the whole editor; the floating PIE window this project is configured
+	// for is recognisable by its title, and a -game window is not the editor's.
+	const bool bOwnWindow = !GIsEditor
+		|| Window->GetTitle().ToString().Contains(TEXT("NetMode"));
+	if (!bOwnWindow)
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("window size lock: skipped -- '%s' is not a window of the game's own"),
+			*Window->GetTitle().ToString());
+		return;
+	}
+	const FVector2D SizeInScreen = Window->GetSizeInScreen();
+	if (SizeInScreen.X <= 0.0 || SizeInScreen.Y <= 0.0)
+	{
+		return; // the window has not been shaped yet; the next tick retries
+	}
+	// The limits are in the units WM_GETMINMAXINFO multiplies by the DPI scale,
+	// so divide it back out or the pin would be off by that factor.
+	const float DpiScale = FMath::Max(Window->GetDPIScaleFactor(), 0.01f);
+	const float Width = static_cast<float>(SizeInScreen.X / DpiScale);
+	const float Height = static_cast<float>(SizeInScreen.Y / DpiScale);
+	FWindowSizeLimits Limits;
+	Limits.SetMinWidth(Width);
+	Limits.SetMinHeight(Height);
+	Limits.SetMaxWidth(Width);
+	Limits.SetMaxHeight(Height);
+	Window->SetSizeLimits(Limits);
+	LockedWindow = Window;
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("window size lock: pinned '%s' to %.0fx%.0f (min == max, DPI scale %.2f)"),
+		*Window->GetTitle().ToString(), SizeInScreen.X, SizeInScreen.Y, DpiScale);
+	GLog->Flush();
 }
 
 void FTestPlatformModule::RemovePanelFromViewport(const FString& InMapId, const FString& InReason)
@@ -493,9 +965,18 @@ void FTestPlatformModule::RemovePanelFromViewport(const FString& InMapId, const 
 	}
 	if (ViewportClient != nullptr)
 	{
-		ViewportClient->RemoveViewportWidgetContent(UI.ToSharedRef());
+		RemoveUIWidgetFrom(ViewportClient);
 	}
 	bPanelAdded = false;
+	// The cockpit's shell belonged to that viewport: tear it down so a later
+	// re-arm builds a fresh one. bHoloMode itself is a property of the run's
+	// start map and stays, so the next EnsureUI shows the cockpit again.
+	if (HoloHost.IsValid())
+	{
+		HoloHost->Detach();
+		HoloHost.Reset();
+	}
+	LockedWindow.Reset();
 	// The panel owned the cursor and GameAndUI input; give the map back so a
 	// browse is not left with a dead mouse pointer.
 	ApplyInputMode(false);
@@ -620,6 +1101,10 @@ void FTestPlatformModule::ClearExpectedPreview(const TCHAR* Why)
 		*ExpectedPreviewMap, Why);
 	GLog->Flush();
 	ExpectedPreviewMap.Reset();
+	// The request's own session goes with the expectation: an error of a
+	// session that is no longer the request's must not be able to clear it.
+	PreviewSessionId.Reset();
+	ExpectedPreviewArmedAt = 0.0;
 }
 
 void FTestPlatformModule::SetPanelRunMode(bool bRunning)
@@ -670,6 +1155,8 @@ void FTestPlatformModule::ResetGateForNewSession()
 	LastRuntimeMapId.Reset();
 	LastGatedMapId.Reset();
 	ExpectedPreviewMap.Reset();
+	PreviewSessionId.Reset();
+	ExpectedPreviewArmedAt = 0.0;
 	bPanelAllowed = true;
 	// A new run has its own error state; the previous run's must not arm the gate.
 	bSessionErrored = false;
@@ -680,6 +1167,14 @@ void FTestPlatformModule::ResetGateForNewSession()
 	// session adds it again, and let the gate own its visibility from scratch.
 	bPanelAdded = false;
 	CachedViewportClient.Reset();
+	// The next run decides its own front end from the map it starts on.
+	bHoloMode = false;
+	LockedWindow.Reset();
+	if (HoloHost.IsValid())
+	{
+		HoloHost->Detach();
+		HoloHost.Reset();
+	}
 	if (UI.IsValid())
 	{
 		UI->SetUIVisible(true);
@@ -700,6 +1195,10 @@ void FTestPlatformModule::ShowPanel()
 	{
 		UI->SetUIVisible(true);
 	}
+	if (HoloHost.IsValid())
+	{
+		HoloHost->EnsureShell()->SetVisibility(EVisibility::Visible);
+	}
 	UE_LOG(LogTestPlatform, Log,
 		TEXT("test platform UI shown by request on map %s (manual override of the entry-map gate)"),
 		*LastGatedMapId);
@@ -711,6 +1210,13 @@ void FTestPlatformModule::HidePanel()
 	if (UI.IsValid())
 	{
 		UI->SetUIVisible(false);
+	}
+	// The cockpit's shell is the visible half of the same request: hiding the
+	// panel has to take the cockpit off the screen too, or TestPlatform.Panel 0
+	// would silently do nothing in a Holo run.
+	if (HoloHost.IsValid())
+	{
+		HoloHost->EnsureShell()->SetVisibility(EVisibility::Collapsed);
 	}
 }
 
@@ -2023,6 +2529,14 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 		bEntryMapArmed = bOnEntryMap;
 		RunStartMapId = MapId;
 		LastRuntimeMapId = MapId;
+		// Which front end this run shows is decided once, by the map it started on:
+		// the backend's preview load replaces the world with a town, and the
+		// cockpit has to survive that exactly as the panel does.
+		const int32 HoloSwitch = CVarHoloUi.GetValueOnGameThread();
+		bHoloMode = HoloSwitch == 1 || (HoloSwitch != 0 && IsHoloMap(RunStartMapId));
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("holographic cockpit: %s for this run (start map %s, TestPlatform.HoloUi %d)"),
+			bHoloMode ? TEXT("on") : TEXT("off"), *RunStartMapId, HoloSwitch);
 		UE_LOG(LogTestPlatform, Log,
 			TEXT("panel gate: run started on %s: %s"),
 			*MapId,
@@ -2118,13 +2632,21 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 	{
 		if (UI.IsValid() && bPanelAdded && CachedViewportClient.IsValid())
 		{
-			CachedViewportClient->RemoveViewportWidgetContent(UI.ToSharedRef());
+			RemoveUIWidgetFrom(CachedViewportClient.Get());
 			bPanelAdded = false;
 		}
 		CachedViewportClient = ViewportClient;
 		bRebind = true;
 	}
 	EnsureUI(ViewportClient);
+	if (bHoloMode && HoloHost.IsValid())
+	{
+		// The panel is headless, so nothing else drives its refresh; and the window
+		// is pinned here because this is the one place the game viewport's own
+		// window is known to exist.
+		HoloHost->Tick(DeltaTime);
+		LockViewportWindow(ViewportClient);
+	}
 
 	APlayerController* PlayerController = World->GetFirstPlayerController();
 	if (PlayerController == nullptr)
@@ -2456,26 +2978,39 @@ void FTestPlatformModule::HandleSessionState(
 	bSessionErrored = State == TEXT("error");
 	if (bSessionErrored)
 	{
-		// ...but only an error of the session this request created is a verdict on
-		// it. While POST /preview_map is still retiring the previous session it
-		// stays `current` -- and a session that ended in `error` keeps that state
-		// through destroy() -- so every poll in that window describes the session
-		// the panel is replacing. Clearing the expectation on such an answer is the
-		// B8 race: the preview then lands as a world change nobody requested and
-		// the panel leaves the viewport. Distinct session ids never collide (they
-		// carry a uuid), so an id mismatch really is a newer session talking.
-		if (!ExpectedPreviewMap.IsEmpty() && !PreviewRequestSessionId.IsEmpty()
-			&& PolledSessionId == PreviewRequestSessionId)
+		// ...but only an error of the session this request created is a verdict
+		// on it. While POST /preview_map is still retiring the previous session
+		// it stays `current` -- and a session that ended in `error` keeps that
+		// state through destroy() -- so every poll in that window describes the
+		// session the panel is replacing. Clearing the expectation on such an
+		// answer is the B8 race: the preview then lands as a world change
+		// nobody requested and the panel leaves the viewport. Distinct session
+		// ids never collide (they carry a uuid), so an id mismatch really is
+		// another session talking -- and an error of another session is never
+		// a verdict on this request.
+		const bool bIsRequestSession = !PreviewSessionId.IsEmpty()
+			&& PolledSessionId == PreviewSessionId;
+		if (!ExpectedPreviewMap.IsEmpty() && !bIsRequestSession)
 		{
 			UE_LOG(LogTestPlatform, Log,
-				TEXT("panel gate: keeping the expected preview %s: the error is from session %s, which was already current when the preview was requested (B8)"),
-				*ExpectedPreviewMap, *PolledSessionId);
+				TEXT("panel gate: keeping the expected preview %s: the error is from session %s, which is not the session this request created (%s) (B8)"),
+				*ExpectedPreviewMap, *PolledSessionId, *PreviewSessionId);
 			GLog->Flush();
 		}
 		else
 		{
 			ClearExpectedPreview(TEXT("the session reported an error"));
 		}
+	}
+
+	// The expectation is only good while its world change can still arrive: a
+	// request that is older than the panel's own load budget has failed in a
+	// way nobody reports, and an armed expectation would go on mislabelling
+	// later loads of that town.
+	if (!ExpectedPreviewMap.IsEmpty() && ExpectedPreviewArmedAt > 0.0
+		&& FPlatformTime::Seconds() - ExpectedPreviewArmedAt > kExpectedPreviewMaxAgeSeconds)
+	{
+		ClearExpectedPreview(TEXT("the requested world change did not arrive in time"));
 	}
 
 	if (State != LastSessionState)

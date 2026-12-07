@@ -1,6 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+// Complete type on purpose: the two weather cards are held in
+// TStrongObjectPtr members below, whose default constructor static_asserts
+// that the type derives from UObject.
+#include "ConfigPageWidget.h"
 #include "TestPlatformApi.h"
 #include "TestPlatformBackendStartState.h"
 #include "UObject/StrongObjectPtr.h"
@@ -132,6 +136,28 @@ public:
 	bool IsBackendPortListening() const;
 	bool IsLoadingMap() const { return bLoadingMap; }
 
+	/**
+	 * Which implementation draws the weather block (TestPlatform.UiImpl):
+	 * false = the Slate cards, true = the UMG cards in Content/TestPlatform/UI.
+	 * Switching rebuilds that region in place, so both can be compared in one
+	 * session; a missing WBP asset falls back to Slate and says so in the log.
+	 */
+	void SetWeatherUiImpl(bool bUmg);
+	bool UsesUmgWeather() const { return bUseUmgWeather; }
+	/**
+	 * Select a weather preset exactly as clicking its chip does: a named preset
+	 * drops the custom block, 自定义 seeds the schema defaults, and a live
+	 * session gets the choice posted. Exposed so the console command
+	 * TestPlatform.SelectWeather can exercise the same path without a click.
+	 */
+	void SelectWeather(const FString& WeatherId);
+	/**
+	 * A preset to select as soon as the catalog is there (-TestPlatformWeather=).
+	 * Unattended evidence runs cannot click, and the console cannot reach a
+	 * 0.5 fps -game window, so the launch line is the only way into that state.
+	 */
+	void SetStartupWeather(const FString& WeatherId);
+
 	FPlatformSelection& Selection() { return Config; }
 
 	/** Overview camera control, bound by the module to the camera rig. */
@@ -150,6 +176,15 @@ public:
 	 * must drop it as the expected preview (see FTestPlatformModule::ClearExpectedPreview).
 	 */
 	TFunction<void()> OnPreviewFailed;
+	/**
+	 * The backend answered the preview request. The answer names the session
+	 * the request created (POST /sessions/preview_map destroys the old session
+	 * and creates the new one inside the same request, and reports the new
+	 * one), and that id is the only thing that tells an error of *this* request
+	 * from the late error of the session it replaced -- see
+	 * FTestPlatformModule::PreviewSessionId.
+	 */
+	TFunction<void(const FSessionStatus& /*Status*/)> OnPreviewSessionAck;
 	/**
 	 * Starts the Python backend on the user's explicit request (the gate's
 	 * 「重试」 / 「手动启动」 buttons). Bound by the module to the same launch path
@@ -197,6 +232,16 @@ public:
 	 * it is).
 	 */
 	TFunction<void(const FVector4& /*Rect*/, const FVector2D& /*ViewportPx*/)> OnViewRectChanged;
+
+	/**
+	 * The holographic cockpit's host drives this panel headless: it calls the
+	 * private actions below (map load, session start, the parameter setters)
+	 * and reads the private state the cockpit prints. It adds no member and
+	 * changes no layout -- the exception buys one implementation of "load this
+	 * map" instead of a second one written against the same HTTP API. See
+	 * TestPlatformHoloHost.h.
+	 */
+	friend class FTestPlatformHoloHost;
 
 private:
 	// ---- construction
@@ -328,6 +373,20 @@ private:
 	void ResetCustomWeatherParams();
 	/** The card under the ego/weather row; empty unless custom is selected. */
 	TSharedRef<SWidget> MakeWeatherCustomCard();
+	/**
+	 * The presets card for the current implementation: the Slate Card() with its
+	 * chip wrap box, or the UMG widget when TestPlatform.UiImpl is 1.
+	 */
+	TSharedRef<SWidget> MakeWeatherPresetRegion();
+	/**
+	 * Create (once) the UMG card of the given class and hand back its Slate
+	 * widget. Returns null when the asset or the game world is not there, which
+	 * is what keeps a missing WBP from leaving the panel without a weather card.
+	 */
+	TSharedPtr<SWidget> EnsureWeatherWidget(TStrongObjectPtr<class UConfigPageWidget>& Slot,
+		const TCHAR* ClassPath);
+	/** A slider moved: store the value for this schema key, post nothing yet. */
+	void SetCustomWeatherValueByKey(const FString& Key, float Value);
 	TSharedRef<SWidget> CustomWeatherParamRow(const FWeatherParam& Param);
 	void UpdateChrome();
 	/**
@@ -407,6 +466,19 @@ private:
 	TSharedPtr<SVerticalBox> RouteChipsBox;
 	TSharedPtr<SWrapBox> VehicleGrid;
 	TSharedPtr<SWrapBox> WeatherGrid;
+	/**
+	 * Row 5's weather slot. It holds whichever presets card the current
+	 * implementation builds, so TestPlatform.UiImpl can swap the two without
+	 * rebuilding the column.
+	 */
+	TSharedPtr<SBox> WeatherPresetsHost;
+	/** The UMG cards (phase B). Alive only while TestPlatform.UiImpl is 1. */
+	TStrongObjectPtr<class UConfigPageWidget> WeatherPresetsWidget;
+	TStrongObjectPtr<class UConfigPageWidget> WeatherCustomWidget;
+	/** TestPlatform.UiImpl: false = Slate (default), true = the UMG cards. */
+	bool bUseUmgWeather = false;
+	/** -TestPlatformWeather=, consumed once by RebuildAll. */
+	FString StartupWeatherId;
 	/**
 	 * The custom-weather slider block, built by RebuildWeather from the catalog's
 	 * custom schema. Its slot is always present and collapses itself unless the

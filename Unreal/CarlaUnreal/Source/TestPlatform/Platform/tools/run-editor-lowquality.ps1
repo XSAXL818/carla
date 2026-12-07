@@ -75,7 +75,12 @@ param(
     # explicit overrides; normally enginePath/pythonExe in platform.config.json,
     # their environment variables, or discovery decide (see lib\resolve-config.ps1).
     [string]$EnginePath = '',
-    [string]$PythonExe = ''
+    [string]$PythonExe = '',
+    # extra engine arguments, forwarded verbatim and in order, e.g.
+    # -EngineArg '-TestPlatformUiImpl=1'. Everything this script needs to know
+    # about a run has its own switch; this exists so a feature flag the script
+    # does not model can still be exercised without copying the launch line.
+    [string[]]$EngineArg = @()
 )
 
 # Normalisation follows FTestPlatformApi::RootUrl(): trim, add http:// when the
@@ -537,6 +542,7 @@ $arguments = @(
 # /Game/... but not a short name, and used to discard the latter silently.
 if ($resolvedMap -ne '') { $arguments += $resolvedMap }
 if ($ForceUI) { $arguments += '-TestPlatformForceUI' }
+$arguments += $EngineArg
 $arguments += @("-ExecCmds=$($cvars -join ',')")
 
 # The map column names what the engine will actually load; on an unresolvable

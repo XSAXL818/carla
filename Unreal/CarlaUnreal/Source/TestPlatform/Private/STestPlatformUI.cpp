@@ -21,6 +21,10 @@
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 #include "TestPlatformBackendStartState.h"
+#include "ConfigPageWidget.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "TestPlatformUiStyle.h"
 
 #define LOCTEXT_NAMESPACE "TestPlatformUI"
 
@@ -28,19 +32,12 @@ DEFINE_LOG_CATEGORY_STATIC(LogTestPlatformUI, Log, All);
 
 namespace
 {
-	// ---- palette (mirrors the HTML prototype)
-	const FLinearColor ColShell(0.027f, 0.035f, 0.047f, 0.985f);
-	const FLinearColor ColPanel(0.043f, 0.055f, 0.070f, 0.985f);
-	const FLinearColor ColCard(0.055f, 0.070f, 0.086f, 1.f);
-	const FLinearColor ColCardHover(0.075f, 0.098f, 0.120f, 1.f);
-	const FLinearColor ColCardSel(0.065f, 0.180f, 0.155f, 1.f);
-	const FLinearColor ColLine(0.094f, 0.125f, 0.153f, 1.f);
-	const FLinearColor ColAccent(0.133f, 0.827f, 0.651f, 1.f);
-	const FLinearColor ColWarn(1.0f, 0.706f, 0.329f, 1.f);
-	const FLinearColor ColText(0.902f, 0.937f, 0.961f, 1.f);
-	const FLinearColor ColMuted(0.549f, 0.620f, 0.678f, 1.f);
-	const FLinearColor ColDim(0.392f, 0.459f, 0.522f, 1.f);
-	const FLinearColor ColInk(0.020f, 0.055f, 0.047f, 1.f);
+	// ---- palette + metrics: UTestPlatformSettings > Panel UI (phase A of
+	// Docs/UI-MIGRATION-BRIEF.md). Ui() is the one snapshot every widget below
+	// reads, so a size, spacing or colour change is an ini edit instead of a
+	// recompile. The defaults in the settings class are the literals these
+	// names used to be, so a panel that overrides nothing is unchanged.
+	const TestPlatformUi::FMetrics& Ui() { return TestPlatformUi::Metrics(); }
 
 	// A tick rate as few glyphs as possible: 20.0 -> "20", 5.327 -> "5.3". Used by
 	// the sync chip's measured / target pair, where a long string would push the
@@ -86,79 +83,49 @@ namespace
 		return TEXT("渲染：几何");
 	}
 
-	const FSlateBrush& Brush(const FLinearColor& Color)
-	{
-		static TMap<FString, TSharedPtr<FSlateColorBrush>> Cache;
-		const FString Key = Color.ToString();
-		if (TSharedPtr<FSlateColorBrush>* Found = Cache.Find(Key))
-		{
-			return *Found->Get();
-		}
-		TSharedPtr<FSlateColorBrush> Created = MakeShared<FSlateColorBrush>(Color);
-		Cache.Add(Key, Created);
-		return *Created.Get();
-	}
-
-	const FButtonStyle& StyleFlat(const FLinearColor& Normal, const FLinearColor& Hovered,
-		const FLinearColor& Pressed)
-	{
-		FButtonStyle Style;
-		Style.SetNormal(Brush(Normal));
-		Style.SetHovered(Brush(Hovered));
-		Style.SetPressed(Brush(Pressed));
-		Style.SetNormalPadding(FMargin(0.f));
-		Style.SetPressedPadding(FMargin(0.f));
-		return *new FButtonStyle(Style); // static-lifetime, one per call site below
-	}
+	// Brushes and button skins come from the shared style module, so the UMG
+	// cards paint with the very same objects (see TestPlatformUiStyle.h).
+	using TestPlatformUi::Brush;
 
 	const FButtonStyle& BtnChipIdle()
 	{
-		static FButtonStyle Style = StyleFlat(ColCard, ColCardHover, ColCardHover);
+		static FButtonStyle Style = TestPlatformUi::ChipButtonStyle(false);
 		return Style;
 	}
 
 	const FButtonStyle& BtnChipOn()
 	{
-		static FButtonStyle Style = StyleFlat(FLinearColor(0.086f, 0.318f, 0.267f, 1.f),
-			FLinearColor(0.110f, 0.400f, 0.337f, 1.f),
-			FLinearColor(0.086f, 0.318f, 0.267f, 1.f));
+		static FButtonStyle Style = TestPlatformUi::ChipButtonStyle(true);
 		return Style;
 	}
 
 	const FButtonStyle& BtnGhost()
 	{
-		static FButtonStyle Style = StyleFlat(FLinearColor(0.100f, 0.130f, 0.160f, 1.f),
-			FLinearColor(0.140f, 0.180f, 0.220f, 1.f),
-			FLinearColor(0.080f, 0.110f, 0.140f, 1.f));
+		static FButtonStyle Style = TestPlatformUi::GhostButtonStyle();
 		return Style;
 	}
 
 	const FButtonStyle& BtnPrimary()
 	{
-		static FButtonStyle Style = StyleFlat(FLinearColor(0.075f, 0.700f, 0.560f, 1.f),
-			FLinearColor(0.110f, 0.800f, 0.640f, 1.f),
-			FLinearColor(0.060f, 0.580f, 0.470f, 1.f));
+		static FButtonStyle Style = TestPlatformUi::PrimaryButtonStyle();
 		return Style;
 	}
 
 	const FButtonStyle& BtnCard()
 	{
-		static FButtonStyle Style = StyleFlat(ColCard, ColCardHover, ColCardHover);
+		static FButtonStyle Style = TestPlatformUi::ChipButtonStyle(false);
 		return Style;
 	}
 
-	/** UI scale: the frame is read from a normal viewing distance, so every
-	 *  size goes up ~28% from the prototype's values. */
-	constexpr float TypeScale = 1.28f;
-
+	/** The panel's font at a prototype size. TestPlatformUi applies the type
+	 *  scale from the settings, so the sizes stay prototype-relative. */
 	FSlateFontInfo F(int32 Size = 11, bool bBold = false)
 	{
-		const int32 Scaled = FMath::RoundToInt(Size * TypeScale);
-		return FCoreStyle::GetDefaultFontStyle(bBold ? TEXT("Bold") : TEXT("Regular"), Scaled);
+		return TestPlatformUi::Font(Size, bBold);
 	}
 
 	TSharedRef<SWidget> Text(const FString& Value, int32 Size = 11, bool bBold = false,
-		const FLinearColor& Color = ColText)
+		const FLinearColor& Color = Ui().Text)
 	{
 		return SNew(STextBlock)
 			.Text(FText::FromString(Value))
@@ -203,21 +170,13 @@ namespace
 		return FString::Join(Lines, TEXT("\n"));
 	}
 
-	/** Width of the right-hand column. The wrapping hints derive their wrap
-	 *  width from it, so resizing the column cannot silently re-clip them. */
-	constexpr float RightColumnWidth = 384.f;
-	/** SBorder padding inside that column, above the scroll box. */
-	constexpr float RightColumnPadding = 10.f;
-	/** One Card() nests two SBorder layers of the same padding. */
-	constexpr float CardPadding = 12.f;
-
 	/** Text() plus wrapping at a fixed width. Only the long hint paragraphs use
 	 *  this: Text() stays single-line, so enabling wrap here cannot reflow the
 	 *  rest of the panel. AutoWrapText additionally honours a narrower
 	 *  allotment, which keeps the text inside the column if the scroll box ever
 	 *  grows a scrollbar. */
 	TSharedRef<SWidget> WrappedText(const FString& Value, float WrapWidth, int32 Size = 11,
-		bool bBold = false, const FLinearColor& Color = ColText)
+		bool bBold = false, const FLinearColor& Color = Ui().Text)
 	{
 		return SNew(STextBlock)
 			.Text(FText::FromString(Value))
@@ -227,36 +186,10 @@ namespace
 			.AutoWrapText(true);
 	}
 
-	/** Content width of a section directly inside the right column. */
-	constexpr float RightColumnContentWidth = RightColumnWidth - 2.f * RightColumnPadding;
-	/** Content width inside one Card() of that column. */
-	constexpr float RightCardContentWidth = RightColumnContentWidth - 2.f * CardPadding;
-
-
-	/** Decimal places a step implies: 5 -> 0, 0.5 -> 1, 0.05 -> 2. */
-	int32 DecimalsForStep(float Step)
-	{
-		if (Step >= 1.f)
-		{
-			return 0;
-		}
-		if (Step >= 0.1f)
-		{
-			return 1;
-		}
-		if (Step >= 0.01f)
-		{
-			return 2;
-		}
-		return 3;
-	}
-
-	/** "50 km/h" / "2.0 m" / "3" — the value as the schema's unit demands. */
-	FString FormatParamNumber(float Value, float Step, const FString& Unit)
-	{
-		const FString Number = FString::Printf(TEXT("%.*f"), DecimalsForStep(Step), Value);
-		return Unit.IsEmpty() ? Number : FString::Printf(TEXT("%s %s"), *Number, *Unit);
-	}
+	// Number formatting lives in the shared style module: the UMG slider rows
+	// print the same values as the Slate ones.
+	using TestPlatformUi::DecimalsForStep;
+	using TestPlatformUi::FormatParamNumber;
 
 	TSharedRef<SWidget> Spacer(float Amount = 1.f)
 	{
@@ -342,7 +275,7 @@ void STestPlatformUI::Construct(const FArguments& InArgs)
 					+ SHorizontalBox::Slot()
 					.AutoWidth()
 					[
-						SNew(SBox).WidthOverride(300.f)[MakeLeftColumn()]
+						SNew(SBox).WidthOverride(Ui().LeftColumnWidth)[MakeLeftColumn()]
 					]
 					+ SHorizontalBox::Slot()
 					.FillWidth(1.f)
@@ -352,7 +285,7 @@ void STestPlatformUI::Construct(const FArguments& InArgs)
 					+ SHorizontalBox::Slot()
 					.AutoWidth()
 					[
-						SNew(SBox).WidthOverride(RightColumnWidth)[MakeRightColumn()]
+						SNew(SBox).WidthOverride(Ui().RightColumnWidth)[MakeRightColumn()]
 					]
 				]
 			]
@@ -393,12 +326,12 @@ void STestPlatformUI::Construct(const FArguments& InArgs)
 TSharedRef<SWidget> STestPlatformUI::Card(TSharedRef<SWidget> Body)
 {
 	return SNew(SBorder)
-		.BorderImage(&Brush(ColPanel))
-		.Padding(FMargin(12.f, 10.f))
+		.BorderImage(&Brush(Ui().Panel))
+		.Padding(Ui().CardPaddingMargin())
 		[
 			SNew(SBorder)
-			.BorderImage(&Brush(ColCard))
-			.Padding(FMargin(12.f, 10.f))
+			.BorderImage(&Brush(Ui().Card))
+			.Padding(Ui().CardPaddingMargin())
 			[
 				Body
 			]
@@ -415,7 +348,7 @@ TSharedRef<SWidget> STestPlatformUI::NumberedTitle(const FString& Number, const 
 			.BorderImage(&Brush(FLinearColor(0.086f, 0.318f, 0.267f, 1.f)))
 			.Padding(FMargin(5.f, 1.f))
 			[
-				Text(Number, 10, true, ColAccent)
+				Text(Number, 10, true, Ui().Accent)
 			]
 		]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(7.f, 0.f, 0.f, 0.f))
@@ -425,7 +358,7 @@ TSharedRef<SWidget> STestPlatformUI::NumberedTitle(const FString& Number, const 
 		+ SHorizontalBox::Slot().FillWidth(1.f)[Spacer()]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		[
-			Text(Aside, 10, false, ColDim)
+			Text(Aside, 10, false, Ui().Dim)
 		];
 }
 
@@ -435,7 +368,7 @@ TSharedRef<SWidget> STestPlatformUI::NumberedTitle(const FString& Number, const 
 TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 {
 	return SNew(SBorder)
-		.BorderImage(&Brush(ColShell))
+		.BorderImage(&Brush(Ui().Shell))
 		.Padding(FMargin(14.f, 8.f))
 		[
 			SNew(SHorizontalBox)
@@ -445,29 +378,29 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 				SNew(SBorder)
 				.BorderImage(&Brush(FLinearColor(0.100f, 0.420f, 0.350f, 1.f)))
 				.Padding(FMargin(7.f, 4.f))
-				[Text(TEXT("AA"), 11, true, ColInk)]
+				[Text(TEXT("AA"), 11, true, Ui().Ink)]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(9.f, 0.f, 0.f, 0.f))
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight()[Text(TEXT("CARLA 自动驾驶测试平台"), 14, true)]
-				+ SVerticalBox::Slot().AutoHeight()[Text(TEXT("场景配置器 · 运行时"), 9, false, ColDim)]
+				+ SVerticalBox::Slot().AutoHeight()[Text(TEXT("场景配置器 · 运行时"), 9, false, Ui().Dim)]
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.f)[Spacer()]
 			// status chips
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 			[
-				SNew(SBorder).BorderImage(&Brush(ColCard)).Padding(FMargin(8.f, 4.f))
+				SNew(SBorder).BorderImage(&Brush(Ui().Card)).Padding(FMargin(8.f, 4.f))
 				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[SAssignNew(ServerDot, SBorder).BorderImage(&Brush(ColDim)).Padding(FMargin(3.f, 3.f))]
+					[SAssignNew(ServerDot, SBorder).BorderImage(&Brush(Ui().Dim)).Padding(FMargin(3.f, 3.f))]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 0.f, 0.f))
 					[
 						// no address is known before the first /health answer, and
 						// inventing one would be a lie the state no longer covers
 						SAssignNew(ServerChipText, STextBlock).Text(FText::FromString(TEXT("服务器 — · 未知")))
-						.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+						.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Muted))
 					]
 				]
 			]
@@ -500,23 +433,23 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 				[
 					SAssignNew(HealthChipText, STextBlock)
 					.Text(FText::FromString(TEXT("健康 · 检测中")))
-					.Font(F(10)).ColorAndOpacity(FSlateColor(ColDim))
+					.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Dim))
 				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 			[
 				SAssignNew(SessionChipText, STextBlock).Text(FText::FromString(TEXT("会话 · 未开始")))
-				.Font(F(10, true)).ColorAndOpacity(FSlateColor(ColMuted))
+				.Font(F(10, true)).ColorAndOpacity(FSlateColor(Ui().Muted))
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
 			[
-				SNew(SBorder).BorderImage(&Brush(ColCard)).Padding(FMargin(8.f, 4.f))
+				SNew(SBorder).BorderImage(&Brush(Ui().Card)).Padding(FMargin(8.f, 4.f))
 				[
 					// Painted by UpdateChrome from the backend's own report of the
 					// clock (sync_mode / fixed_delta / sync_lost). It used to be a
 					// constant "20 Hz", which outlived the session it described.
 					SAssignNew(SyncChipText, STextBlock).Text(FText::FromString(TEXT("同步模式 · —")))
-					.Font(F(10)).ColorAndOpacity(FSlateColor(ColDim))
+					.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Dim))
 				]
 			]
 			// Live frame rate. Sits next to the sync chip because the two answer the
@@ -532,11 +465,11 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 			[
 				SAssignNew(FpsChipBox, SBox)
 				[
-					SNew(SBorder).BorderImage(&Brush(ColCard)).Padding(FMargin(8.f, 4.f))
+					SNew(SBorder).BorderImage(&Brush(Ui().Card)).Padding(FMargin(8.f, 4.f))
 					[
 						SAssignNew(FpsChipText, STextBlock)
 						.Text(FText::FromString(TEXT("— fps")))
-						.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+						.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Muted))
 					]
 				]
 			]
@@ -575,7 +508,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeTopBar()
 				[
 					SAssignNew(PrimaryTopLabel, STextBlock)
 					.Text(LOCTEXT("Enter", "进入 CARLA 世界 →"))
-					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColInk))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(Ui().Ink))
 				]
 			]
 		];
@@ -834,7 +767,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 	// 48 px of always-visible run controls: what is happening, and the only two
 	// verbs that are legal while it happens.
 	return SNew(SBorder)
-		.BorderImage(&Brush(ColPanel))
+		.BorderImage(&Brush(Ui().Panel))
 		.Padding(FMargin(14.f, 7.f))
 		[
 			SNew(SHorizontalBox)
@@ -844,14 +777,14 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 				SNew(SBorder)
 				.BorderImage(&Brush(FLinearColor(0.086f, 0.318f, 0.267f, 1.f)))
 				.Padding(FMargin(7.f, 3.f))
-				[Text(LOCTEXT("RunTag", "运行").ToString(), 10, true, ColAccent)]
+				[Text(LOCTEXT("RunTag", "运行").ToString(), 10, true, Ui().Accent)]
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 			[
 				SAssignNew(RunBarText, STextBlock)
 				.Text(FText::FromString(TEXT("运行中 · —")))
 				.Font(F(11, true))
-				.ColorAndOpacity(FSlateColor(ColText))
+				.ColorAndOpacity(FSlateColor(Ui().Text))
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			.Padding(FMargin(0.f, 0.f, 8.f, 0.f))
@@ -881,7 +814,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 				[
 					SAssignNew(RunRouteHintLabel, STextBlock)
 					.Text(FText::FromString(bShowRoute ? TEXT("路径提示：开") : TEXT("路径提示：关")))
-					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColText))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(Ui().Text))
 				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -911,7 +844,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 				[
 					SAssignNew(RunRendererLabel, STextBlock)
 					.Text(FText::FromString(RouteRendererLabel(RendererValue)))
-					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColText))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(Ui().Text))
 				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -931,7 +864,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 				[
 					SAssignNew(ReturnLabelText, STextBlock)
 					.Text(LOCTEXT("BackToConfig", "返回配置"))
-					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColText))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(Ui().Text))
 				]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -951,7 +884,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunBar()
 				[
 					SAssignNew(StopLabelText, STextBlock)
 					.Text(LOCTEXT("StopVerb", "停止"))
-					.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColInk))
+					.Font(F(11, true)).ColorAndOpacity(FSlateColor(Ui().Ink))
 				]
 			]
 		];
@@ -961,20 +894,20 @@ TSharedRef<SWidget> STestPlatformUI::MakeRunLockHint()
 {
 	// The reason the config controls do not answer while the panel is back.
 	return SNew(SBorder)
-		.BorderImage(&Brush(ColShell))
+		.BorderImage(&Brush(Ui().Shell))
 		.Padding(FMargin(14.f, 5.f))
 		[
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				Text(LOCTEXT("RunLockHint", "运行中 · 配置已锁定").ToString(), 10, true, ColWarn)
+				Text(LOCTEXT("RunLockHint", "运行中 · 配置已锁定").ToString(), 10, true, Ui().Warn)
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 			.Padding(FMargin(10.f, 0.f, 0.f, 0.f))
 			[
 				Text(LOCTEXT("RunLockWhy",
 					"改地图会触发 preview_map 把世界换掉，所以运行期间六项配置只读；"
-					"要改配置请先「停止」。").ToString(), 9, false, ColDim)
+					"要改配置请先「停止」。").ToString(), 9, false, Ui().Dim)
 			]
 		];
 }
@@ -988,13 +921,13 @@ TSharedRef<SWidget> STestPlatformUI::MakeLeftColumn()
 	// calls preview_map, which swaps the world under the running session.
 	return Lockable(
 		SNew(SBorder)
-		.BorderImage(&Brush(ColPanel))
+		.BorderImage(&Brush(Ui().Panel))
 		.Padding(FMargin(10.f, 10.f))
 		[
 			SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight()
 			[
-				SNew(SBorder).BorderImage(&Brush(ColCard)).Padding(FMargin(8.f, 4.f))
+				SNew(SBorder).BorderImage(&Brush(Ui().Card)).Padding(FMargin(8.f, 4.f))
 				[
 					SAssignNew(SearchBox, SEditableTextBox)
 					.HintText(LOCTEXT("Search", "搜索地图 / 标签…"))
@@ -1057,14 +990,14 @@ TSharedRef<SWidget> STestPlatformUI::MapCard(const FMapInfo& Map, bool bSelected
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
 					SNew(SBorder)
-					.BorderImage(&Brush(bSelected ? ColAccent : ColDim))
+					.BorderImage(&Brush(bSelected ? Ui().Accent : Ui().Dim))
 					.Padding(FMargin(2.f, 2.f))
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 0.f, 0.f))
 				[Text(Map.Name, 12, true)]
 			]
-			+ SVerticalBox::Slot().AutoHeight()[Text(Stats, 9, false, ColDim)]
-			+ SVerticalBox::Slot().AutoHeight()[Text(Presets, 9, false, ColDim)]
+			+ SVerticalBox::Slot().AutoHeight()[Text(Stats, 9, false, Ui().Dim)]
+			+ SVerticalBox::Slot().AutoHeight()[Text(Presets, 9, false, Ui().Dim)]
 		];
 }
 
@@ -1113,25 +1046,25 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 		[
-			SNew(SBorder).BorderImage(&Brush(ColShell)).Padding(FMargin(8.f, 3.f))
+			SNew(SBorder).BorderImage(&Brush(Ui().Shell)).Padding(FMargin(8.f, 3.f))
 			[
 				SAssignNew(MapChipText, STextBlock).Text(FText::FromString(TEXT("未选地图")))
-				.Font(F(10, true)).ColorAndOpacity(FSlateColor(ColAccent))
+				.Font(F(10, true)).ColorAndOpacity(FSlateColor(Ui().Accent))
 			]
 		]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 		[
-			SNew(SBorder).BorderImage(&Brush(ColShell)).Padding(FMargin(8.f, 3.f))
+			SNew(SBorder).BorderImage(&Brush(Ui().Shell)).Padding(FMargin(8.f, 3.f))
 			[
 				SAssignNew(WeatherChipText, STextBlock).Text(FText::FromString(TEXT("天气")))
-				.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+				.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Muted))
 			]
 		]
 		+ SHorizontalBox::Slot().FillWidth(1.f)[Spacer()]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		[
 			SAssignNew(CaptionText, STextBlock).Text(FText::GetEmpty())
-			.Font(F(10)).ColorAndOpacity(FSlateColor(ColDim))
+			.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Dim))
 		]
 	];
 
@@ -1160,12 +1093,12 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
 	[
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-		[SNew(SBorder).BorderImage(&Brush(ColShell)).Padding(FMargin(8.f, 3.f))
-			[Text(LOCTEXT("Legend", "可行驾驶道路 · 规划路线 · 主车 · 水域").ToString(), 9, false, ColDim)]]
+		[SNew(SBorder).BorderImage(&Brush(Ui().Shell)).Padding(FMargin(8.f, 3.f))
+			[Text(LOCTEXT("Legend", "可行驾驶道路 · 规划路线 · 主车 · 水域").ToString(), 9, false, Ui().Dim)]]
 		+ SHorizontalBox::Slot().FillWidth(1.f)[Spacer()]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-		[SNew(SBorder).BorderImage(&Brush(ColShell)).Padding(FMargin(8.f, 3.f))
-			[Text(LOCTEXT("View", "视角：俯视 / 跟随 / 驾驶员").ToString(), 9, false, ColDim)]]
+		[SNew(SBorder).BorderImage(&Brush(Ui().Shell)).Padding(FMargin(8.f, 3.f))
+			[Text(LOCTEXT("View", "视角：俯视 / 跟随 / 驾驶员").ToString(), 9, false, Ui().Dim)]]
 	];
 
 	// row 5: ego + weather cards side by side
@@ -1189,21 +1122,9 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
-				Card(SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight()
-					[
-						SNew(SBox)
-						.ToolTipText(FText::FromString(WeatherUnitTooltip()))
-						[
-							NumberedTitle(TEXT("4"), LOCTEXT("WeatherTitle", "天气").ToString(),
-								LOCTEXT("WeatherAside", "CARLA 预设").ToString())
-						]
-					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
-					[
-						SAssignNew(WeatherGrid, SWrapBox).UseAllottedSize(true)
-						.InnerSlotPadding(FVector2D(6.f, 6.f))
-					])
+				// The weather card. Which implementation fills it is decided by
+				// TestPlatform.UiImpl; see MakeWeatherPresetRegion.
+				SAssignNew(WeatherPresetsHost, SBox)
 			],
 			TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }))
 	];
@@ -1223,6 +1144,11 @@ TSharedRef<SWidget> STestPlatformUI::MakeCenterOverlays()
 			}),
 			TAttribute<bool>::CreateLambda([this]() { return IsConfigLocked(); }))
 	];
+
+	if (WeatherPresetsHost.IsValid())
+	{
+		WeatherPresetsHost->SetContent(MakeWeatherPresetRegion());
+	}
 
 	return Column;
 }
@@ -1281,7 +1207,7 @@ namespace
 					+ SVerticalBox::Slot().AutoHeight()
 					[
 						SNew(STextBlock).Font(F(9)).Text(FText::FromString(ClassName))
-						.ColorAndOpacity(FSlateColor(ColDim))
+						.ColorAndOpacity(FSlateColor(Ui().Dim))
 					]
 				]
 			];
@@ -1419,7 +1345,7 @@ TSharedRef<SWidget> STestPlatformUI::VehicleCard(const FVehicleInfo& Vehicle, bo
 	});
 	// plate stays card-sized; the art inside is larger so it can spill over on hover
 	return SNew(SBorder)
-		.BorderImage(&Brush(bSelected ? ColCardSel : ColCard))
+		.BorderImage(&Brush(bSelected ? Ui().CardSel : Ui().Card))
 		.Padding(FMargin(2.f))
 		[
 			Card
@@ -1433,7 +1359,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeRightColumn()
 	// config controls #5 (智驾算法) and #6 (运行设置): locked while a run is live.
 	return Lockable(
 		SNew(SBorder)
-		.BorderImage(&Brush(ColPanel))
+		.BorderImage(&Brush(Ui().Panel))
 		.Padding(FMargin(10.f, 10.f))
 		[
 			SNew(SScrollBox)
@@ -1468,7 +1394,7 @@ TSharedRef<SWidget> STestPlatformUI::Chip(const FString& Text, bool bSelected,
 			return FReply::Handled();
 		})
 		[
-			::Text(Text, 10, bSelected, bSelected ? ColText : ColMuted)
+			::Text(Text, 10, bSelected, bSelected ? Ui().Text : Ui().Muted)
 		];
 	if (!Tooltip.IsEmpty())
 	{
@@ -1570,7 +1496,7 @@ TSharedRef<SWidget> STestPlatformUI::EnumParamRow(const FAlgoParam& Param)
 	{
 		// An enum with no options cannot be chosen; say so instead of drawing an
 		// empty row that looks broken.
-		Wrap->AddSlot()[Text(TEXT("（schema 未给出 options）"), 9, false, ColDim)];
+		Wrap->AddSlot()[Text(TEXT("（schema 未给出 options）"), 9, false, Ui().Dim)];
 	}
 	const FString Current = ResolvedParam(Param).StringValue;
 	for (const FAlgoOption& Option : Param.Options)
@@ -1588,7 +1514,7 @@ TSharedRef<SWidget> STestPlatformUI::EnumParamRow(const FAlgoParam& Param)
 	}
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 3.f))
-		[Text(AlgoParamLabel(Param), 10, false, ColMuted)]
+		[Text(AlgoParamLabel(Param), 10, false, Ui().Muted)]
 		+ SVerticalBox::Slot().AutoHeight()[Wrap];
 }
 
@@ -1614,7 +1540,7 @@ TSharedRef<SWidget> STestPlatformUI::NumberParamRow(const FAlgoParam& Param)
 		[
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.f)
-			[Text(AlgoParamLabel(Param), 10, false, ColMuted)]
+			[Text(AlgoParamLabel(Param), 10, false, Ui().Muted)]
 			+ SHorizontalBox::Slot().AutoWidth()[ValueText]
 		];
 
@@ -1689,7 +1615,7 @@ TSharedRef<SWidget> STestPlatformUI::BoolParamRow(const FAlgoParam& Param)
 			})
 		]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 0.f, 0.f))
-		[Text(AlgoParamLabel(Param), 10, false, ColMuted)];
+		[Text(AlgoParamLabel(Param), 10, false, Ui().Muted)];
 }
 
 TSharedRef<SWidget> STestPlatformUI::UnknownParamRow(const FAlgoParam& Param)
@@ -1712,16 +1638,16 @@ TSharedRef<SWidget> STestPlatformUI::UnknownParamRow(const FAlgoParam& Param)
 		: Value.StringValue;
 	return SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
-		[Text(AlgoParamLabel(Param), 10, false, ColMuted)]
+		[Text(AlgoParamLabel(Param), 10, false, Ui().Muted)]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-		[Text(FString::Printf(TEXT("%s · %s"), *Param.Type, *Shown), 9, false, ColDim)];
+		[Text(FString::Printf(TEXT("%s · %s"), *Param.Type, *Shown), 9, false, Ui().Dim)];
 }
 
 TSharedRef<SWidget> STestPlatformUI::KV(const FString& Key, const FString& Value)
 {
 	return SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().FillWidth(0.42f)[Text(Key, 10, false, ColDim)]
-		+ SHorizontalBox::Slot().FillWidth(0.58f)[Text(Value, 10, true, ColText)];
+		+ SHorizontalBox::Slot().FillWidth(0.42f)[Text(Key, 10, false, Ui().Dim)]
+		+ SHorizontalBox::Slot().FillWidth(0.58f)[Text(Value, 10, true, Ui().Text)];
 }
 
 void STestPlatformUI::RebuildRouteChips()
@@ -1816,7 +1742,7 @@ void STestPlatformUI::RebuildRouteChips()
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
 		[
-			Text(LOCTEXT("RacingWidthLabel", "赛车线宽度").ToString(), 10, false, ColMuted)
+			Text(LOCTEXT("RacingWidthLabel", "赛车线宽度").ToString(), 10, false, Ui().Muted)
 		]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
@@ -1853,7 +1779,7 @@ void STestPlatformUI::RebuildRouteChips()
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		.Padding(FMargin(4.f, 0.f, 0.f, 0.f))
 		[
-			Text(LOCTEXT("RacingWidthUnit", "m").ToString(), 10, false, ColMuted)
+			Text(LOCTEXT("RacingWidthUnit", "m").ToString(), 10, false, Ui().Muted)
 		]
 	];
 	const bool bWorldWidth = RacingWidthMode != TEXT("lane_ratio");
@@ -2002,58 +1928,56 @@ void STestPlatformUI::RebuildVehicles()
 
 void STestPlatformUI::RebuildWeather()
 {
-	if (!WeatherGrid.IsValid() || !Api.IsValid())
+	if (!Api.IsValid())
 	{
 		return;
 	}
-	WeatherGrid->ClearChildren();
-	for (const FWeatherInfo& Weather : Api->Weather())
+
+	// The UMG cards are handed the same catalog and selection the Slate chips
+	// would have been built from, and report clicks back through SelectWeather,
+	// so both implementations always show the same state.
+	if (bUseUmgWeather && WeatherPresetsWidget.IsValid() && WeatherCustomWidget.IsValid())
 	{
-		const FString Id = Weather.Id;
+		FWeatherCustomInfo Custom = Api->WeatherCustom();
+		Custom.Id = CustomWeatherId();
+		Custom.Name = CustomWeatherName();
+		const FString ChipTip = TestPlatformUi::Text::CustomWeatherChipTip().ToString();
+		WeatherPresetsWidget->SetTitleTooltip(WeatherUnitTooltip());
+		WeatherPresetsWidget->SetWeatherCatalog(Api->Weather(), Custom, ChipTip);
+		WeatherPresetsWidget->SetSelection(Config.WeatherId, Config.WeatherCustomParams);
+		WeatherCustomWidget->SetWeatherCatalog(Api->Weather(), Custom, ChipTip);
+		WeatherCustomWidget->SetSelection(Config.WeatherId, Config.WeatherCustomParams);
+	}
+	else if (WeatherGrid.IsValid())
+	{
+		WeatherGrid->ClearChildren();
+		for (const FWeatherInfo& Weather : Api->Weather())
+		{
+			const FString Id = Weather.Id;
+			WeatherGrid->AddSlot()
+			[
+				Chip(Weather.Name, Id == Config.WeatherId, [this, Id]()
+				{
+					SelectWeather(Id);
+				}, Weather.Desc)
+			];
+		}
+
+		// The 7th chip: a synthetic preset the backend already supports
+		// (POST /sessions/{id}/weather {"preset":"custom","custom":{...}}). It is
+		// appended after the six presets, which stay in place and unchanged.
 		WeatherGrid->AddSlot()
 		[
-			Chip(Weather.Name, Id == Config.WeatherId, [this, Id]()
+			Chip(CustomWeatherName(), IsCustomWeatherSelected(), [this]()
 			{
-				Config.WeatherId = Id;
-				// Back to a named preset: the custom block leaves the selection
-				// with it. Keeping the dialled-in values would let a later
-				// CreateSession -- or the next look at the panel -- show "晴 · 正午"
-				// while a custom block is still what the backend stored.
-				Config.WeatherCustomParams.Reset();
-				if (Api.IsValid() && !SessionId.IsEmpty())
-				{
-					Api->SetWeather(SessionId, Id, nullptr); // live: preview repaints
-				}
-				RebuildWeather();
-				RebuildSummary();
-			}, Weather.Desc)
+				SelectWeather(CustomWeatherId());
+			}, TestPlatformUi::Text::CustomWeatherChipTip().ToString())
 		];
 	}
-
-	// The 7th chip: a synthetic preset the backend already supports
-	// (POST /sessions/{id}/weather {"preset":"custom","custom":{...}}). It is
-	// appended after the six presets, which stay in place and unchanged.
-	const FString CustomId = CustomWeatherId();
-	WeatherGrid->AddSlot()
-	[
-		Chip(CustomWeatherName(), IsCustomWeatherSelected(), [this]()
-		{
-			Config.WeatherId = CustomWeatherId();
-			// Re-entering custom starts from the schema's ClearNoon defaults when
-			// nothing is stored (the preset switch above cleared them), so the
-			// sliders always match what the backend will apply. Keeping the old
-			// dial-in across a preset round trip was the alternative; dropping it
-			// is the honest one: no preview ever showed those values again.
-			EnsureCustomWeatherDefaults();
-			if (Api.IsValid() && !SessionId.IsEmpty())
-			{
-				Api->SetWeather(SessionId, Config.WeatherId, Config.WeatherCustomParams, nullptr);
-			}
-			RebuildWeather();
-			RebuildSummary();
-		}, LOCTEXT("CustomWeatherChipTip",
-			"自定义天气：9 项参数由后端 /weather 的 custom 段提供，拖动松手后下发").ToString())
-	];
+	else
+	{
+		return;
+	}
 
 	// The slider block follows the selection: rebuilt here because the schema
 	// arrives asynchronously with the catalog, so it cannot be built once in
@@ -2061,11 +1985,219 @@ void STestPlatformUI::RebuildWeather()
 	if (WeatherCustomBox.IsValid())
 	{
 		WeatherCustomBox->ClearChildren();
-		WeatherCustomBox->AddSlot().AutoHeight()
-		[
-			MakeWeatherCustomCard()
-		];
+		if (bUseUmgWeather && WeatherCustomWidget.IsValid())
+		{
+			// This slot fills the row, so the card's own SizeBox cannot apply
+			// the designer's Width override: SBox::ComputeDesiredSize is the
+			// only place WidthOverride is read, and SBox::OnArrangeChildren
+			// hands the child the full allotted width whenever its slot is
+			// HAlign_Fill (Slate/Private/Widgets/Layout/SBox.cpp:124-197,
+			// LayoutUtils.h:653-657). The presets card does not hit this only
+			// because its slot is AutoWidth, so the slot takes the desired size.
+			// An HAlign_Left SBox reproduces that here, which makes one designer
+			// property drive both cards; without it this knob is dead.
+			const float Width = WeatherCustomWidget->CardWidthOverride();
+			if (Width > 0.f)
+			{
+				UE_LOG(LogTestPlatformUI, Log,
+					TEXT("weather custom card: designer Width override %.1f applied by the host"), Width);
+				WeatherCustomBox->AddSlot().AutoHeight()
+				[
+					SNew(SBox)
+					.HAlign(HAlign_Left)
+					.WidthOverride(Width)
+					[
+						WeatherCustomWidget->TakeWidget()
+					]
+				];
+			}
+			else
+			{
+				WeatherCustomBox->AddSlot().AutoHeight()
+				[
+					WeatherCustomWidget->TakeWidget()
+				];
+			}
+		}
+		else
+		{
+			WeatherCustomBox->AddSlot().AutoHeight()
+			[
+				MakeWeatherCustomCard()
+			];
+		}
 	}
+}
+
+void STestPlatformUI::SelectWeather(const FString& WeatherId)
+{
+	const bool bCustom = WeatherId == CustomWeatherId();
+	Config.WeatherId = WeatherId;
+	if (bCustom)
+	{
+		// Re-entering custom starts from the schema's ClearNoon defaults when
+		// nothing is stored (the preset switch below cleared them), so the
+		// sliders always match what the backend will apply. Keeping the old
+		// dial-in across a preset round trip was the alternative; dropping it
+		// is the honest one: no preview ever showed those values again.
+		EnsureCustomWeatherDefaults();
+	}
+	else
+	{
+		// Back to a named preset: the custom block leaves the selection with it.
+		// Keeping the dialled-in values would let a later CreateSession -- or the
+		// next look at the panel -- show "晴 · 正午" while a custom block is still
+		// what the backend stored.
+		Config.WeatherCustomParams.Reset();
+	}
+	if (Api.IsValid() && !SessionId.IsEmpty())
+	{
+		if (bCustom)
+		{
+			Api->SetWeather(SessionId, WeatherId, Config.WeatherCustomParams, nullptr);
+		}
+		else
+		{
+			Api->SetWeather(SessionId, WeatherId, nullptr); // live: preview repaints
+		}
+	}
+	RebuildWeather();
+	RebuildSummary();
+}
+
+void STestPlatformUI::SetStartupWeather(const FString& WeatherId)
+{
+	StartupWeatherId = WeatherId;
+	if (!StartupWeatherId.IsEmpty() && Api.IsValid() && Api->IsReady())
+	{
+		// The catalog was already there when the module handed the id over.
+		const FString Wanted = StartupWeatherId;
+		StartupWeatherId.Reset();
+		SelectWeather(Wanted);
+	}
+}
+
+void STestPlatformUI::SetCustomWeatherValueByKey(const FString& Key, float Value)
+{
+	if (!Api.IsValid())
+	{
+		return;
+	}
+	for (const FWeatherParam& Param : Api->WeatherCustom().Params)
+	{
+		if (Param.Key == Key)
+		{
+			SetCustomWeatherValue(Param, Value);
+			return;
+		}
+	}
+}
+
+void STestPlatformUI::SetWeatherUiImpl(bool bUmg)
+{
+	if (bUseUmgWeather == bUmg)
+	{
+		return;
+	}
+	bUseUmgWeather = bUmg;
+	// The presets card is built into its host; the custom card is put into
+	// WeatherCustomBox by RebuildWeather below.
+	if (WeatherPresetsHost.IsValid())
+	{
+		WeatherPresetsHost->SetContent(MakeWeatherPresetRegion());
+	}
+	if (!bUseUmgWeather)
+	{
+		// Drop the instances so a later switch back builds fresh ones and an
+		// orphaned widget cannot keep answering clicks.
+		WeatherPresetsWidget.Reset();
+		WeatherCustomWidget.Reset();
+	}
+	RebuildWeather();
+	UE_LOG(LogTestPlatformUI, Log, TEXT("weather UI implementation: %s"),
+		bUseUmgWeather ? TEXT("UMG (Content/TestPlatform/UI)") : TEXT("Slate"));
+}
+
+TSharedRef<SWidget> STestPlatformUI::MakeWeatherPresetRegion()
+{
+	if (bUseUmgWeather)
+	{
+		// Both cards are created together: this region returns the presets one,
+		// RebuildWeather fills the custom one into WeatherCustomBox, and neither
+		// is useful without the other.
+		TSharedPtr<SWidget> Presets = EnsureWeatherWidget(WeatherPresetsWidget,
+			TEXT("/Game/TestPlatform/UI/WBP_WeatherPresets.WBP_WeatherPresets_C"));
+		EnsureWeatherWidget(WeatherCustomWidget,
+			TEXT("/Game/TestPlatform/UI/WBP_WeatherCustom.WBP_WeatherCustom_C"));
+		if (Presets.IsValid() && WeatherCustomWidget.IsValid())
+		{
+			WeatherGrid.Reset();
+			return Presets.ToSharedRef();
+		}
+		// An asset that is not there must not leave the panel without a weather
+		// card at all: fall through to the Slate one and say so.
+		UE_LOG(LogTestPlatformUI, Warning,
+			TEXT("weather UI: UMG cards unavailable, showing the Slate cards"));
+		WeatherPresetsWidget.Reset();
+		WeatherCustomWidget.Reset();
+	}
+
+	return Card(SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SBox)
+			.ToolTipText(FText::FromString(WeatherUnitTooltip()))
+			[
+				NumberedTitle(TEXT("4"), TestPlatformUi::Text::WeatherTitle().ToString(),
+					TestPlatformUi::Text::WeatherAside().ToString())
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+		[
+			SAssignNew(WeatherGrid, SWrapBox).UseAllottedSize(true)
+			.InnerSlotPadding(FVector2D(6.f, 6.f))
+		]);
+}
+
+TSharedPtr<SWidget> STestPlatformUI::EnsureWeatherWidget(TStrongObjectPtr<UConfigPageWidget>& Slot,
+	const TCHAR* ClassPath)
+{
+	if (!Slot.IsValid())
+	{
+		UClass* WidgetClass = LoadClass<UConfigPageWidget>(nullptr, ClassPath);
+		if (WidgetClass == nullptr)
+		{
+			UE_LOG(LogTestPlatformUI, Warning,
+				TEXT("weather UI: %s not found -- build it with UTestPlatformWidgetBuilder::BuildWeatherWidgets"),
+				ClassPath);
+			return nullptr;
+		}
+		UGameViewportClient* ViewportClient = GEngine != nullptr ? GEngine->GameViewport : nullptr;
+		UWorld* World = ViewportClient != nullptr ? ViewportClient->GetWorld() : nullptr;
+		if (World == nullptr)
+		{
+			UE_LOG(LogTestPlatformUI, Warning,
+				TEXT("weather UI: no game world yet, keeping the Slate card"));
+			return nullptr;
+		}
+		UConfigPageWidget* Widget = CreateWidget<UConfigPageWidget>(World, WidgetClass);
+		if (Widget == nullptr)
+		{
+			UE_LOG(LogTestPlatformUI, Warning, TEXT("weather UI: could not create %s"), ClassPath);
+			return nullptr;
+		}
+		Slot.Reset(Widget);
+		// The panel stays the authority: the widget only reports what was clicked
+		// and what a slider holds.
+		// BindSP, not BindUObject: the panel is a Slate widget, so a weak
+		// shared reference is what keeps a rebuilt card from calling into a
+		// panel that is already gone.
+		Widget->OnWeatherChanged.BindSP(this, &STestPlatformUI::SelectWeather);
+		Widget->OnCustomValueChanged.BindSP(this, &STestPlatformUI::SetCustomWeatherValueByKey);
+		Widget->OnCustomCommitted.BindSP(this, &STestPlatformUI::CommitCustomWeather);
+		Widget->OnResetClicked.BindSP(this, &STestPlatformUI::ResetCustomWeatherParams);
+	}
+	return Slot->TakeWidget();
 }
 
 FString STestPlatformUI::CustomWeatherId() const
@@ -2085,7 +2217,7 @@ FString STestPlatformUI::CustomWeatherName() const
 	{
 		return Api->WeatherCustom().Name;
 	}
-	return LOCTEXT("CustomWeatherName", "自定义").ToString();
+	return TestPlatformUi::Text::CustomWeatherName().ToString();
 }
 
 bool STestPlatformUI::IsCustomWeatherSelected() const
@@ -2170,23 +2302,22 @@ TSharedRef<SWidget> STestPlatformUI::MakeWeatherCustomCard()
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 		[
-			NumberedTitle(TEXT("4"), LOCTEXT("CustomWeatherTitle", "自定义天气").ToString(),
-				FString::Printf(TEXT("%d 项参数 · 松开鼠标后下发"), ParamCount))
+			NumberedTitle(TEXT("4"), TestPlatformUi::Text::CustomWeatherTitle().ToString(),
+				TestPlatformUi::Text::CustomWeatherAside(ParamCount).ToString())
 		]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		[
 			SNew(SButton)
 			.ButtonStyle(&BtnGhost())
 			.ContentPadding(FMargin(10.f, 3.f))
-			.ToolTipText(FText::FromString(LOCTEXT("CustomWeatherResetTip",
-				"把 9 项参数恢复到 ClearNoon 基线（后端 catalog 的 default），已进入世界时立即下发").ToString()))
+			.ToolTipText(TestPlatformUi::Text::CustomWeatherResetTip())
 			.OnClicked_Lambda([this]()
 			{
 				ResetCustomWeatherParams();
 				return FReply::Handled();
 			})
 			[
-				Text(LOCTEXT("CustomWeatherReset", "恢复默认").ToString(), 10, false, ColMuted)
+				Text(TestPlatformUi::Text::CustomWeatherReset().ToString(), 10, false, Ui().Muted)
 			]
 		]
 	];
@@ -2195,9 +2326,8 @@ TSharedRef<SWidget> STestPlatformUI::MakeWeatherCustomCard()
 	{
 		Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
 		[
-			WrappedText(LOCTEXT("CustomWeatherUnavailable",
-				"后端 /weather 没有返回 custom 参数段：无法显示自定义滑块。").ToString(),
-				RightCardContentWidth * 2.f, 9, false, ColWarn)
+			WrappedText(TestPlatformUi::Text::CustomWeatherUnavailable().ToString(),
+				Ui().RightCardContentWidth() * 2.f, 9, false, Ui().Warn)
 		];
 		return Card(Body);
 	}
@@ -2231,9 +2361,8 @@ TSharedRef<SWidget> STestPlatformUI::MakeWeatherCustomCard()
 
 	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
 	[
-		WrappedText(LOCTEXT("CustomWeatherHint",
-			"拖动时只改数值显示；松手才下发一次。未进入世界时值只记在「本次配置」里，随下次进入世界一起生效。").ToString(),
-			RightCardContentWidth * 2.f, 9, false, ColDim)
+		WrappedText(TestPlatformUi::Text::CustomWeatherHint().ToString(),
+			Ui().RightCardContentWidth() * 2.f, 9, false, Ui().Dim)
 	];
 
 	return Card(Body);
@@ -2248,7 +2377,7 @@ TSharedRef<SWidget> STestPlatformUI::CustomWeatherParamRow(const FWeatherParam& 
 	TSharedRef<STextBlock> ValueText = SNew(STextBlock)
 		.Text(FText::FromString(FormatParamNumber(CustomWeatherValue(Param), Param.Step, Param.Unit)))
 		.Font(F(10, true))
-		.ColorAndOpacity(FSlateColor(ColAccent));
+		.ColorAndOpacity(FSlateColor(Ui().Accent));
 
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()
@@ -2256,7 +2385,7 @@ TSharedRef<SWidget> STestPlatformUI::CustomWeatherParamRow(const FWeatherParam& 
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 			[
-				Text(Label, 10, false, ColMuted)
+				Text(Label, 10, false, Ui().Muted)
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
@@ -2342,7 +2471,7 @@ void STestPlatformUI::RebuildAgent()
 		WrappedText(LOCTEXT("AlgoNote",
 			"参数由算法自描述：/algorithms 返回每个参数的 schema（类型 / 范围 / 单位 / 默认值 / 分组），"
 			"面板按 schema 渲染控件，新增算法或参数无需改面板。").ToString(),
-			RightColumnContentWidth, 9, false, ColDim)
+			Ui().RightColumnContentWidth(), 9, false, Ui().Dim)
 	];
 
 	SyncAlgoParamsToSchema();
@@ -2351,13 +2480,13 @@ void STestPlatformUI::RebuildAgent()
 	if (!Algo)
 	{
 		AgentBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
-		[Text(LOCTEXT("NoAlgo", "目录里没有这个算法").ToString(), 10, false, ColWarn)];
+		[Text(LOCTEXT("NoAlgo", "目录里没有这个算法").ToString(), 10, false, Ui().Warn)];
 		return;
 	}
 	if (Algo->Params.Num() == 0)
 	{
 		AgentBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
-		[Text(LOCTEXT("NoParams", "该算法没有可调参数").ToString(), 10, false, ColDim)];
+		[Text(LOCTEXT("NoParams", "该算法没有可调参数").ToString(), 10, false, Ui().Dim)];
 		return;
 	}
 
@@ -2377,7 +2506,7 @@ void STestPlatformUI::RebuildAgent()
 				AgentBox->AddSlot().AutoHeight()
 					.Padding(FMargin(0.f, bFirstGroup ? 8.f : 12.f, 0.f, 2.f))
 				[
-					Text(CurrentGroup, 9, true, ColDim)
+					Text(CurrentGroup, 9, true, Ui().Dim)
 				];
 			}
 			else if (bFirstGroup)
@@ -2409,7 +2538,7 @@ void STestPlatformUI::RebuildRunSettings()
 	RunBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
 	[
 		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().FillWidth(1.f)[Text(LOCTEXT("Timestep", "时间步长").ToString(), 10, false, ColMuted)]
+		+ SHorizontalBox::Slot().FillWidth(1.f)[Text(LOCTEXT("Timestep", "时间步长").ToString(), 10, false, Ui().Muted)]
 		// The value is the clock the backend reports, not this build's default:
 		// 0.05 s · 20 Hz was a constant that only held while run.fixed_delta_seconds
 		// happened to be 0.05. The widget is held in a member because this row is
@@ -2421,7 +2550,7 @@ void STestPlatformUI::RebuildRunSettings()
 			SAssignNew(TimestepText, STextBlock)
 			.Text(FText::FromString(TEXT("—")))
 			.Font(F(10, true))
-			.ColorAndOpacity(FSlateColor(ColText))
+			.ColorAndOpacity(FSlateColor(Ui().Text))
 		]
 	];
 	// Fill the fresh widget immediately: the next chrome update is up to a tick
@@ -2452,7 +2581,7 @@ void STestPlatformUI::RebuildRunSettings()
 	[
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
-		[Text(LOCTEXT("Traffic", "背景车").ToString(), 10, false, ColMuted)]
+		[Text(LOCTEXT("Traffic", "背景车").ToString(), 10, false, Ui().Muted)]
 		+ SHorizontalBox::Slot().FillWidth(1.f)[TrafficWrap]
 	];
 
@@ -2464,7 +2593,7 @@ void STestPlatformUI::RebuildRunSettings()
 	[
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
-		[Text(LOCTEXT("Record", "录制").ToString(), 10, false, ColMuted)]
+		[Text(LOCTEXT("Record", "录制").ToString(), 10, false, Ui().Muted)]
 		+ SHorizontalBox::Slot().FillWidth(1.f)[RecordWrap]
 	];
 
@@ -2477,7 +2606,7 @@ void STestPlatformUI::RebuildRunSettings()
 	[
 		SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
-		[Text(LOCTEXT("Export", "导出").ToString(), 10, false, ColMuted)]
+		[Text(LOCTEXT("Export", "导出").ToString(), 10, false, Ui().Muted)]
 		+ SHorizontalBox::Slot().FillWidth(1.f)[ExportWrap]
 	];
 }
@@ -2527,7 +2656,7 @@ void STestPlatformUI::RebuildSummary()
 			[
 				WrappedText(LOCTEXT("SumHint",
 					"路线按 xodr 生成（road_id / lane_id / s），坐标用到时才解析：首尾点解析失败会报错，中间点解析不到会跳过。").ToString(),
-					RightCardContentWidth, 9, false, ColWarn)
+					Ui().RightCardContentWidth(), 9, false, Ui().Warn)
 			])
 	];
 }
@@ -2538,14 +2667,14 @@ void STestPlatformUI::RebuildSummary()
 TSharedRef<SWidget> STestPlatformUI::MakeBottomBar()
 {
 	return SNew(SBorder)
-		.BorderImage(&Brush(ColShell))
+		.BorderImage(&Brush(Ui().Shell))
 		.Padding(FMargin(14.f, 8.f))
 		[
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 			[
 				SAssignNew(StatusText, STextBlock).Font(F(10))
-				.ColorAndOpacity(FSlateColor(ColMuted))
+				.ColorAndOpacity(FSlateColor(Ui().Muted))
 			]
 			// The run bar owns every run-time verb and the run-time status line.
 			//
@@ -2568,7 +2697,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBottomBar()
 				[
 					SAssignNew(PrimaryBottomLabel, STextBlock)
 					.Text(LOCTEXT("Enter2", "进入 CARLA 世界 →"))
-					.Font(F(12, true)).ColorAndOpacity(FSlateColor(ColInk))
+					.Font(F(12, true)).ColorAndOpacity(FSlateColor(Ui().Ink))
 				]
 			]
 		];
@@ -2584,13 +2713,13 @@ TSharedRef<SWidget> STestPlatformUI::MakeLoadingOverlay()
 			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
 			[
 				SAssignNew(LoadingText, STextBlock).Text(FText::FromString(TEXT("正在加载地图…")))
-				.Font(F(14, true)).ColorAndOpacity(FSlateColor(ColText))
+				.Font(F(14, true)).ColorAndOpacity(FSlateColor(Ui().Text))
 			]
 			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 8.f, 0.f, 0.f))
 			[
 				Text(LOCTEXT("LoadingHint",
 					"首次加载一张地图约 20–40 s，之后切换同一张地图会复用已加载的世界。").ToString(),
-					10, false, ColMuted)
+					10, false, Ui().Muted)
 			]
 		];
 }
@@ -2687,6 +2816,14 @@ void STestPlatformUI::LoadSelectedMap(TFunction<void(bool)> Done)
 		// then worked because by then the load had finished. So the click now
 		// completes on the poll that reports `preview` (see SetSessionStatus /
 		// CompletePendingLoad), never on the ack.
+		// The answer names the session this request created. The module needs
+		// that id to attribute an error: the session this request replaced dies
+		// in `error` when it is destroyed, and that late error must not be
+		// taken for a failure of this request (B8).
+		if (bOk && Status.bValid && OnPreviewSessionAck)
+		{
+			OnPreviewSessionAck(Status);
+		}
 		const bool bStillLoading = bOk && Status.bValid
 			&& Status.State == TEXT("preview_loading");
 		// A newer map selection supersedes this load entirely; its queued load
@@ -3056,7 +3193,7 @@ void STestPlatformUI::SetFrameRate(float FrameSeconds, bool bVisible, float MaxF
 	// Colour by absolute frame rate only -- a threshold, not a judgement about
 	// whether that is fast enough for any particular map.
 	const float Fps = RawFps;
-	const FLinearColor ChipColor = (Fps >= 50.f) ? ColMuted : ((Fps >= 25.f) ? ColText : ColWarn);
+	const FLinearColor ChipColor = (Fps >= 50.f) ? Ui().Muted : ((Fps >= 25.f) ? Ui().Text : Ui().Warn);
 	FpsChipText->SetColorAndOpacity(FSlateColor(ChipColor));
 
 	FString Tip = FString::Printf(
@@ -3459,7 +3596,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 	// over a page that is. The skin is the panel's own, minus the columns it
 	// replaces.
 	return SNew(SBorder)
-		.BorderImage(&Brush(ColShell))
+		.BorderImage(&Brush(Ui().Shell))
 		.Padding(FMargin(24.f))
 		[
 			SNew(SBox)
@@ -3476,7 +3613,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 					.Font(F(18, true))
 					.ColorAndOpacity_Lambda([this]()
 					{
-						return FSlateColor(bGateFailed ? ColWarn : ColText);
+						return FSlateColor(bGateFailed ? Ui().Warn : Ui().Text);
 					})
 				]
 				// 阶段 + 已等待秒数
@@ -3485,7 +3622,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 				[
 					SNew(STextBlock)
 					.Text_Lambda([this]() { return GateProgress(); })
-					.Font(F(12, true)).ColorAndOpacity(FSlateColor(ColAccent))
+					.Font(F(12, true)).ColorAndOpacity(FSlateColor(Ui().Accent))
 				]
 				// where it is talking to, so a wrong port is visible at a glance
 				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
@@ -3494,7 +3631,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 					SNew(STextBlock)
 					.Text(FText::FromString(FString::Printf(
 						TEXT("后端地址 %s"), *FTestPlatformApi::RootUrl())))
-					.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+					.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Muted))
 				]
 				// what is happening, and what the user can do about it
 				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
@@ -3502,7 +3639,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 				[
 					SNew(STextBlock)
 					.Text_Lambda([this]() { return GateHint(); })
-					.Font(F(11)).ColorAndOpacity(FSlateColor(ColMuted))
+					.Font(F(11)).ColorAndOpacity(FSlateColor(Ui().Muted))
 					.AutoWrapText(true).WrapTextAt(640.f)
 					.Justification(ETextJustify::Center)
 				]
@@ -3515,7 +3652,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 					[
 						SNew(STextBlock)
 						.Text_Lambda([this]() { return GateVerdict(); })
-						.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColWarn))
+						.Font(F(11, true)).ColorAndOpacity(FSlateColor(Ui().Warn))
 						.AutoWrapText(true).WrapTextAt(640.f)
 						.Justification(ETextJustify::Center)
 					]
@@ -3533,7 +3670,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 							return FText::FromString(FString::Printf(
 								TEXT("上次：%s"), *BackendStartError));
 						})
-						.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+						.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Muted))
 						.AutoWrapText(true).WrapTextAt(640.f)
 						.Justification(ETextJustify::Center)
 					]
@@ -3567,7 +3704,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 										? LOCTEXT("GateRetryBusy", "重试中…")
 										: LOCTEXT("GateRetry", "重试");
 								})
-								.Font(F(11, true)).ColorAndOpacity(FSlateColor(ColInk))
+								.Font(F(11, true)).ColorAndOpacity(FSlateColor(Ui().Ink))
 							]
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
@@ -3609,12 +3746,12 @@ TSharedRef<SWidget> STestPlatformUI::MakeBackendGate()
 					.Visibility_Lambda([this]() { return GateLogVisibility(); })
 					[
 						SNew(SBorder)
-						.BorderImage(&Brush(ColCard))
+						.BorderImage(&Brush(Ui().Card))
 						.Padding(FMargin(10.f, 8.f))
 						[
 							SNew(STextBlock)
 							.Text_Lambda([this]() { return FText::FromString(GateLogText()); })
-							.Font(F(10)).ColorAndOpacity(FSlateColor(ColMuted))
+							.Font(F(10)).ColorAndOpacity(FSlateColor(Ui().Muted))
 							.AutoWrapText(true).WrapTextAt(700.f)
 						]
 					]
@@ -3636,7 +3773,7 @@ void STestPlatformUI::UpdateChrome()
 	if (StatusText.IsValid())
 	{
 		StatusText->SetText(FText::FromString(StatusDetail));
-		StatusText->SetColorAndOpacity(FSlateColor(bWarnStatus ? ColWarn : ColMuted));
+		StatusText->SetColorAndOpacity(FSlateColor(bWarnStatus ? Ui().Warn : Ui().Muted));
 	}
 	if (SessionChipText.IsValid())
 	{
@@ -3646,7 +3783,7 @@ void STestPlatformUI::UpdateChrome()
 		SessionChipText->SetText(FText::FromString(bBackendUp
 			? FString::Printf(TEXT("会话 · %s"), *StateText(Session.State))
 			: FString(TEXT("会话 · 未知"))));
-		SessionChipText->SetColorAndOpacity(FSlateColor(bBackendUp ? StateColor() : ColDim));
+		SessionChipText->SetColorAndOpacity(FSlateColor(bBackendUp ? StateColor() : Ui().Dim));
 	}
 	if (SyncChipText.IsValid())
 	{
@@ -3654,7 +3791,7 @@ void STestPlatformUI::UpdateChrome()
 		// running: 20 Hz (or whatever fixed delta) while synchronous, 已失去 once
 		// the simulator dropped it, — once there is nothing true to print.
 		FString SyncText = TEXT("同步模式 · —");
-		FLinearColor SyncColor = ColDim;
+		FLinearColor SyncColor = Ui().Dim;
 		FString SyncTip = TEXT("后端没有报告同步状态");
 		if (!bBackendUp)
 		{
@@ -3666,7 +3803,7 @@ void STestPlatformUI::UpdateChrome()
 		else if (Session.bSyncLost)
 		{
 			SyncText = TEXT("同步模式 · 已失去");
-			SyncColor = ColWarn;
+			SyncColor = Ui().Warn;
 			SyncTip = Session.SyncLostDetail.IsEmpty()
 				? TEXT("模拟器已退出同步模式，仿真仍在运行（按最后已知步长计时）")
 				: Session.SyncLostDetail;
@@ -3698,7 +3835,7 @@ void STestPlatformUI::UpdateChrome()
 				SyncText = TargetHz > 0.f
 					? FString::Printf(TEXT("同步模式 · 测量中（目标 %s）"), *FormatHz(TargetHz))
 					: TEXT("同步模式 · 测量中");
-				SyncColor = ColMuted;
+				SyncColor = Ui().Muted;
 				SyncTip = (StepHz > 0.f && TargetHz > 0.f)
 					? FString::Printf(
 						TEXT("刚启动，实测频率还在统计（固定步长 %.4f s，目标 %s Hz）"),
@@ -3720,7 +3857,7 @@ void STestPlatformUI::UpdateChrome()
 					: FString::Printf(TEXT("同步模式 · %s Hz"), *RateText);
 				// A shortfall is the thing an operator must not miss, so the chip stops
 				// looking neutral when the host cannot hold the pace it asked for.
-				SyncColor = bTargetDiffers ? ColWarn : ColMuted;
+				SyncColor = bTargetDiffers ? Ui().Warn : Ui().Muted;
 				// The tooltip always carries all three numbers, whatever the label had
 				// room for: step (simulated), measured (wall clock), target.
 				if (Session.FixedDelta > 0.f && TargetHz > 0.f)
@@ -3785,12 +3922,12 @@ void STestPlatformUI::UpdateChrome()
 		ServerChipText->SetText(FText::FromString(
 			FString::Printf(TEXT("服务器 %s · %s"), *Address, *State)));
 		// The dot reads the same State string, so it cannot drift from the text:
-		// teal only when the probe says connected, grey (ColMuted) when it says
-		// not connected, dimmer grey (ColDim) while nothing can be decided.
+		// teal only when the probe says connected, grey (Ui().Muted) when it says
+		// not connected, dimmer grey (Ui().Dim) while nothing can be decided.
 		if (ServerDot.IsValid())
 		{
-			const FLinearColor DotColor = (State == TEXT("已连接")) ? ColAccent
-				: ((State == TEXT("未连接")) ? ColMuted : ColDim);
+			const FLinearColor DotColor = (State == TEXT("已连接")) ? Ui().Accent
+				: ((State == TEXT("未连接")) ? Ui().Muted : Ui().Dim);
 			ServerDot->SetBorderImage(&Brush(DotColor));
 		}
 	}
@@ -3811,7 +3948,7 @@ void STestPlatformUI::UpdateChrome()
 		const bool bUp = bAnswered && Api->IsBackendResponding()
 			&& !Api->IsBackendPortClosed();
 		FString Label;
-		FLinearColor Color = ColDim;
+		FLinearColor Color = Ui().Dim;
 		FString Tip;
 		const FString TickState = Api->HasTickState() ? Api->TickState() : TEXT("—");
 		const FString Period = Api->HasExpectedTickPeriod()
@@ -3823,7 +3960,7 @@ void STestPlatformUI::UpdateChrome()
 		if (!bAnswered)
 		{
 			Label = TEXT("健康 · 检测中");
-			Color = ColDim;
+			Color = Ui().Dim;
 			Tip = TEXT("还没有收到后端 /health 的应答，tick 活性未知。");
 		}
 		else if (!bUp)
@@ -3837,7 +3974,7 @@ void STestPlatformUI::UpdateChrome()
 			if (IsBackendPortListening())
 			{
 				Label = TEXT("健康 · 后端在，未应答");
-				Color = ColWarn;
+				Color = Ui().Warn;
 				Tip = FString::Printf(
 					TEXT("后端进程在（%s 仍在监听），但 /health 没有应答：这是请求超时，不是进程不在。等它恢复；一直这样就看后端是不是卡住或过载了。"),
 					*FTestPlatformApi::RootUrl());
@@ -3845,7 +3982,7 @@ void STestPlatformUI::UpdateChrome()
 			else if (Api->IsBackendPortClosed())
 			{
 				Label = TEXT("健康 · 后端已退出");
-				Color = ColWarn;
+				Color = Ui().Warn;
 				Tip = FString::Printf(
 					TEXT("后端 /health 没有应答，且 %s 的端口已无监听：这是后端进程不在，不是 tick 中断。用工具条上的「启动后端」拉起它。"),
 					*FTestPlatformApi::RootUrl());
@@ -3856,7 +3993,7 @@ void STestPlatformUI::UpdateChrome()
 				// either side would be a guess, and the old text guessed "not
 				// running" from the timeout alone.
 				Label = TEXT("健康 · 应答超时");
-				Color = ColWarn;
+				Color = Ui().Warn;
 				Tip = TEXT("后端 /health 没有应答；端口状态还没探到，所以既不能说进程不在，也不能说它在。");
 			}
 		}
@@ -3864,7 +4001,7 @@ void STestPlatformUI::UpdateChrome()
 		{
 			const double Seconds = Api->HasSecondsSinceLastTick() ? Api->SecondsSinceLastTick() : 0.0;
 			Label = FString::Printf(TEXT("健康 · tick 中断中 %.1f s"), Seconds);
-			Color = ColWarn;
+			Color = Ui().Warn;
 			Tip = FString::Printf(
 				TEXT("后端 /health 报告 stalled：tick_state=%s，已 %.1f s 没有 tick，阈值 %s，预期周期 %s。\n%s"),
 				*TickState, Seconds, *Threshold, *Period, *Api->TickStallReason());
@@ -3876,7 +4013,7 @@ void STestPlatformUI::UpdateChrome()
 			const FDateTime At = Api->TickInterruptionAt();
 			Label = FString::Printf(TEXT("健康 · tick 中断 %.1f s · %s"),
 				Api->TickInterruptionSeconds(), *At.ToString(TEXT("%H:%M")));
-			Color = ColWarn;
+			Color = Ui().Warn;
 			// Clickability is advertised without widening the chip: the cursor
 			// changes on hover and the tooltip says what a click does, first line.
 			Tip = FString::Printf(
@@ -3887,7 +4024,7 @@ void STestPlatformUI::UpdateChrome()
 		else
 		{
 			Label = TEXT("健康 · 正常");
-			Color = ColAccent;
+			Color = Ui().Accent;
 			Tip = FString::Printf(
 				TEXT("tick 正常：tick_state=%s，预期周期 %s，中断阈值 %s。\n（编辑器卡死期间这块面板自己也画不出来；恢复后会在这里留下「tick 中断 N s」的痕迹。）"),
 				*TickState, *Period, *Threshold);
@@ -3948,7 +4085,7 @@ void STestPlatformUI::UpdateChrome()
 	if (RunBarText.IsValid())
 	{
 		RunBarText->SetText(FText::FromString(RunStatusLine()));
-		RunBarText->SetColorAndOpacity(FSlateColor(bStopping ? ColWarn : ColText));
+		RunBarText->SetColorAndOpacity(FSlateColor(bStopping ? Ui().Warn : Ui().Text));
 	}
 	if (ReturnLabelText.IsValid())
 	{
@@ -3999,9 +4136,9 @@ FString STestPlatformUI::StateText(const FString& State) const
 
 FLinearColor STestPlatformUI::StateColor() const
 {
-	if (Session.State == TEXT("running")) return ColAccent;
-	if (Session.State == TEXT("error")) return ColWarn;
-	return ColMuted;
+	if (Session.State == TEXT("running")) return Ui().Accent;
+	if (Session.State == TEXT("error")) return Ui().Warn;
+	return Ui().Muted;
 }
 
 void STestPlatformUI::RebuildAll()
@@ -4043,6 +4180,15 @@ void STestPlatformUI::RebuildAll()
 			[this](const FMapPreset& P) { return P.Id == Config.RoutePresetId; }))
 	{
 		Config.RoutePresetId = Presets[0].Id;
+	}
+
+	// -TestPlatformWeather= (automation): the state an unattended run cannot
+	// click its way into. Consumed once.
+	if (!StartupWeatherId.IsEmpty())
+	{
+		const FString Wanted = StartupWeatherId;
+		StartupWeatherId.Reset();
+		SelectWeather(Wanted);
 	}
 
 	RebuildMapRows();
