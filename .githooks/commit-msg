@@ -1,0 +1,44 @@
+#!/bin/sh
+# Record who accepted the change: in human acceptance mode, append the
+# 'Acceptance-Mode: human' trailer to the commit message.
+#
+# The rules live in delivery_gate.py; this wrapper only locates a Python
+# interpreter, because git on Windows runs hooks under MSYS bash with whatever
+# PATH the GUI happened to inherit -- and that PATH frequently has no python.
+#
+# This hook never fails a commit: a missing interpreter or an unreadable
+# message file means "no trailer", not "no commit".
+#
+# 'git commit --no-verify' skips this hook as well, which is exactly why the
+# trailer is worth having: a human-accepted commit carries it, a skipped one
+# does not.
+
+set -u
+
+# 'command -v python3' finds the Microsoft Store stub on Windows, which exists,
+# is executable, and does nothing but print an install prompt. Every candidate
+# therefore has to be *run* before it is trusted.
+works() {
+    [ -n "$1" ] && [ -x "$1" ] || command -v "$1" >/dev/null 2>&1 || return 1
+    "$1" -c "pass" >/dev/null 2>&1
+}
+
+PY=""
+for candidate in python3 python py \
+    "/c/SoftWare/MiniConda/envs/chat_carla/python.exe" \
+    "/c/Users/$USERNAME/AppData/Local/Programs/Python/Python312/python.exe" \
+    "/c/Users/$USERNAME/AppData/Local/Programs/Python/Python311/python.exe" \
+    "/c/Users/$USERNAME/AppData/Local/Programs/Python/Python310/python.exe"
+do
+    if works "$candidate"; then
+        PY="$candidate"
+        break
+    fi
+done
+
+if [ -z "$PY" ]; then
+    echo "delivery gate: no working python interpreter found -- no Acceptance-Mode trailer added." >&2
+    exit 0
+fi
+
+exec "$PY" "Unreal/CarlaUnreal/Source/TestPlatform/Platform/tools/delivery_gate.py" --commit-msg "$1"

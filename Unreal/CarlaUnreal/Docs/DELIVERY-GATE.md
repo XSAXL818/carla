@@ -1,6 +1,6 @@
 # 交付门禁（delivery gate）
 
-**一句话**：提交产品代码时，如果 `acceptance/` 里没有一份比这些代码更新、且判定为 PASS 的验收报告，git 会拒绝这次提交。
+**一句话**：提交产品代码时，如果 `acceptance/` 里没有一份比这些代码更新、且判定为 PASS 的验收报告，git 会拒绝这次提交（**agent 模式，默认**）。切到 **human 模式** 后由人工验收：闸门不要求报告，只把本次提交的产品文件列出来并放行。
 
 ## 为什么需要它
 
@@ -106,3 +106,57 @@ Reports considered:
 ```
 
 在真实 `git commit` 下也验过：探测用的产品文件被拦，`commit exit=1`。
+
+## 验收模式：agent / human 可切换（2026-12-07）
+
+「有人看过」这件事可以是 agent 看，也可以是人看。边开发边给建议时，人就是验收者，不需要为了过闸门专门产出一份报告文件。所以闸门有两个模式：
+
+| 模式 | 行为 |
+|---|---|
+| agent（默认） | 现状：产品代码必须有比它更新、判定 PASS 的 acceptance/**.md，否则拒绝提交 |
+| human | 放行，但打印「本次提交的产品文件」清单，让你清楚自己在验收什么；如果存在覆盖本次改动的 **FAIL** 报告，会作为警告打出来（不拦） |
+
+**优先级**（第一个合法值生效）：
+
+1. 命令行 --mode agent|human（一次性）
+2. 环境变量 ACCEPTANCE_MODE
+3. git 目录里的 acceptance-mode 文件（本机、不进版本库、不出现在 git status，由 --set-mode 写入）
+4. 默认 agent
+
+非法值会被报告并跳过，**永远退回严格模式** —— 拼错不会悄悄把闸门关掉。默认值保持 agent，所以别人 clone 下来不会自动变松。
+
+**查看 / 切换**：
+
+```powershell
+python Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\delivery_gate.py --show-mode
+python Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\delivery_gate.py --set-mode human
+python Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\delivery_gate.py --set-mode agent
+
+# 只对这一次提交生效：
+$env:ACCEPTANCE_MODE='human'; git commit -m "..."
+```
+
+**human 模式不保证什么**：闸门只保证「你看到了清单」，不保证清单里的改动真的被验收过，也不保证判据匹配 —— 报告覆盖的是不是同一个交付物，代码判不出来（2026-12-07 Chief 就抓到 T-014 被一份覆盖另一交付物的 PASS 报告标成 done）。
+
+**单测**：python -m pytest Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\tests\test_delivery_gate.py（12 项，全部在临时 git 仓库里跑，不碰真实暂存区）。
+
+### 提交信息里的尾行：Acceptance-Mode: human
+
+human 模式下，.githooks/commit-msg 会自动在 commit message 里追加一行（位置在最后一个正文行之后、git 的注释块之前）：
+
+    Acceptance-Mode: human
+
+于是历史里三件事一眼能分开：
+
+| 提交 | 含义 |
+|---|---|
+| 带 Acceptance-Mode: human | 人工验收放行 |
+| 不带尾行、但闸门放行 | agent 模式（acceptance/ 里有 PASS 报告） |
+| 不带尾行、且用了 --no-verify | 跳过了闸门（commit-msg 也不跑，所以没有尾行） |
+
+细节：
+
+- agent 模式不写任何尾行 —— 报告本身就是记录。
+- 作者自己写了以 Acceptance-Mode: 开头的行（比如 Acceptance-Mode: agent）时不再追加，不覆盖人工写的内容。
+- 提交信息为空（只有注释）时不追加，让 git 照常中止提交。
+- 找不到 python 时 hook 放行、不加尾行：它从不因为自己出问题而拦提交。

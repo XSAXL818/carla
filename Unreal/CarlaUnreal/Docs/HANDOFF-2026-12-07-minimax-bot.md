@@ -53,7 +53,7 @@
 
 ## 3. 硬约束（都是踩过坑换来的）
 
-- **提交闸门**：`.githooks/pre-commit` → `Source/TestPlatform/Platform/tools/delivery_gate.py`。产品代码（`Source/TestPlatform/**`、`Plugins/Carla/**`）必须有**比它更新**且首行 `verdict: PASS` 的 `acceptance/*.md`，否则 `git commit` 被拒。豁免：`/Platform/tools/`、`/Platform/backend/tests/`。绕过只能 `--no-verify` 且在提交信息里写明原因。闸门按 mtime 比（60s 余量）；报告里任何行首含「判定/结果/verdict + 失败/fail」的行都判 FAIL。
+- **提交闸门**：`.githooks/pre-commit` → `Source/TestPlatform/Platform/tools/delivery_gate.py`。产品代码（`Source/TestPlatform/**`、`Plugins/Carla/**`）必须有**比它更新**且首行 `verdict: PASS` 的 `acceptance/*.md`，否则 `git commit` 被拒。豁免：`/Platform/tools/`、`/Platform/backend/tests/`。绕过只能 `--no-verify` 且在提交信息里写明原因。**验收模式可切换（2026-12-07 新增）**：`agent`（默认，必须有 PASS 报告）与 `human`（人工验收，放行并列出本次产品文件）；优先级 `--mode` > 环境变量 `ACCEPTANCE_MODE` > `<git目录>/acceptance-mode`（本机、不进版本库）> 默认 `agent`。查看/切换：`python Unreal/CarlaUnreal/Source/TestPlatform/Platform/tools/delivery_gate.py --show-mode` / `--set-mode human|agent`。**本机当前为 human**（用户边开发边给建议）；human 模式下 `.githooks/commit-msg` 会自动在 commit message 追加尾行 `Acceptance-Mode: human`（agent 模式不加；`--no-verify` 连 hook 都不跑所以也没有），历史里能区分「人工验收 / agent 验收 / 跳过闸门」。单测 `python -m pytest .../tools/tests/test_delivery_gate.py`（18 项）。闸门按 mtime 比（60s 余量）；报告里任何行首含「判定/结果/verdict + 失败/fail」的行都判 FAIL。
 - **提交信息用中文**，保留 `type(scope):` 这段 ASCII 前缀。
 - **禁止对 `Content/Carla/**` 做 `save_current_level`**；证据产物一律放 gitignored 的 `Saved/`。
 - **删文件**：`Remove-Item` 被安全策略拦 → `& 'C:\Users\LoongTory\.minimax\bin\mavis-trash-8a807ea6268a.cmd' <绝对路径>`（已确认存在）；递归 `Copy-Item` 也被拦，单文件可以。

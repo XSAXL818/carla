@@ -58,7 +58,8 @@ try {
     }
 
     Write-Host "git hooks: armed (core.hooksPath = $wanted)"
-    Write-Host "  pre-commit refuses product-code commits without a PASS acceptance report."
+    Write-Host "  pre-commit refuses product-code commits without a PASS acceptance report (agent mode)."
+    Write-Host "  commit-msg appends the Acceptance-Mode: human trailer in human mode."
     Write-Host "  Bypass for one commit with: git commit --no-verify"
     exit 0
 }
