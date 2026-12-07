@@ -494,3 +494,101 @@ def _probe() -> dict:
 
 **影响面**：只影响运行中**手动停止**。HTTP `POST /sessions/{id}/stop`（`Platform/backend/app/sessions_api.py:186`）与自动结束（`max_duration_s`、`arrived`）不走这条 UI 路径，不受影响。
 
+---
+
+## B14 🔴 编辑器 MCP 端口被占时静默失效，且不重试绑定（2026-12-07 T-016 取证实测）
+
+**现象**：编辑器的 MCP 目标端口（本项目 = 6256）被别的进程占住时，编辑器照常启动、照常打「MCP server started」类日志，**但 MCP 实际不通**；释放端口后同一个编辑器实例**永远不会恢复**，必须重启编辑器。
+
+**证据**（2026-12-07 T-016 取证，原始目录 `Unreal/CarlaUnreal/Saved/port-check/20261207T060005Z/`，取证报告 `acceptance/2026-12-07T0635Z-port-mcp-verification.md`）：
+
+| 阶段 | 日志行 | 内容 |
+|---|---|---|
+| 成功 | `editor-a.log:2164` | `LogHttpListener: Created new HttpListener on 127.0.0.1:6256` |
+| 被占 | `editor-b.log:2144/2146/2147/2148` | 2144 `Starting MCP server on port 6256`（照打）、2146 `Starting all listeners...`、**2147 `LogHttpListener: Error: HttpListener unable to bind to 127.0.0.1:6256`**、2148 `All listeners started`（**紧跟失败照打**） |
+| 恢复 | `editor-c.log:2149/2150` | 重启编辑器后 `Created new HttpListener on 127.0.0.1:6256` + `All listeners started` |
+
+握手对照：被占时 `GET /mcp` 被重置（WinError 10054）、`initialize` 被中止（10053）；释放端口后同一实例 `ConnectionRefusedError`（10061）；重启编辑器后全通（405 / 200 + session-id / 202 / tools-list 三 meta-tool / tools/call 有返回）。
+
+**根因（已定位到引擎源码路径）**：
+
+- 插件在 `ModelContextProtocolServer.cpp:432` 调 `GetHttpRouter(ActiveServerPort)`，此刻 `HttpServerModule.cpp:15` 的 `bHttpListenersEnabled` 仍为 false，于是 `HttpServerModule.cpp:158` 的「立即 StartListening」分支被跳过、**`HttpServerModule.cpp:162` 的 `failed to start listening` Warning 分支根本走不到** —— 任务书原先指定的判读信号行**在成功与失败两种场景下都不出现**，用它判会误判为「监听成立」。
+- 真正的 bind 发生在随后的 `StartAllListeners()`（`HttpServerModule.cpp:52-68`），该循环调 `Listener.Value->StartListening()` 并**忽略返回值**；失败只由 `HttpListener.cpp:102` 打一行 `LogHttpListener: Error`，外加 `HttpServerModule.cpp:67` 照打 `All listeners started`。
+- **不重试**：绑定失败后监听器不重建，释放端口也不重试，只有重启进程才恢复。
+
+**建议修法**（待用户/PM 拍板后开工）：
+
+1. **判读信号换成**「有 `LogHttpListener: Created new HttpListener on <addr>` 行」＋「有 `LogHttpListener: Error: HttpListener unable to bind to` 行」这一对，不要再用 `failed to start listening`。
+2. 在项目侧加可见性：启动器 `run-editor-lowquality.ps1` 起来后做一次 6256 归属自检（`Get-NetTCPConnection -LocalPort 6256` 的 OwningProcess 是不是本编辑器进程），属主不对就**报错退出**，别让用户对着一个不通的 MCP 干等。
+3. （可选）让插件/引擎在 bind 失败时打一条**明确的**失败日志，而不是照打 `All listeners started`。
+
+**影响面**：MCP 工具（场景查询、Actor 操作、关卡读取）在端口被占的机器上**静默不可用**；症状是「编辑器正常但 MCP 工具没反应」，排查成本高。当前 6256 由项目配置固定、被占概率低；但 per-user ini 今天上午曾把端口顶到 8000，**端口漂移有复发可能** —— 一旦漂到 8000（TrafficManager 默认端口）就会与后端抢端口，故本条按 🔴 记。只影响 MCP 可用性，不影响编辑器本体与后端。
+
+---
+
+## B15 🟡 `run-editor-lowquality.ps1` 在 Windows PowerShell 5.1 下解析失败（2026-12-07 实测）
+
+**现象**：用 `powershell`（Windows PowerShell 5.1）执行 `Source/TestPlatform/Platform/tools/run-editor-lowquality.ps1` 立即报 ParserError：
+
+```
+位置 ...\run-editor-lowquality.ps1:397 字符: 1
++ }
++ ~
+表达式或语句中包含意外的标记“}”。
+位置 ...\run-editor-lowquality.ps1:601 字符: 1
++ }
+```
+
+**证据**：`Saved/port-check/20261207T060005Z/01-editor-launch.stderr.txt`（2026-12-07 14:00 实测）；PM 复核：`[Parser]::ParseFile` 在 **PS 5.1 下 errors=2**（397、601 行），在 **pwsh 7 下 errors=0**。
+
+**根因**：该脚本是 **UTF-8 无 BOM**（首字节 `23 20 4c 61` = `# La`）且含中文注释。**Windows PowerShell 5.1 按 ANSI（本机码页 gb2312/936）读 .ps1**，中文注释被读坏后把后续代码解析崩了。pwsh 7 默认 UTF-8，无此问题。
+
+**补充证据（2026-12-07 T-016 补充单实测）**：`ParseFile` 对照 —— pwsh 7.7.0 **errors=0**、powershell 5.1 **errors=2**（line 397、601），与 PM 复核一致；**绕法已实测跑通**：`pwsh -NoProfile -ExecutionPolicy Bypass -File` 调用即成功（`launching CARLA (editor/game path) 1280x720 screen=70 monitor=DISPLAY2` → `window placement attempt 1 ... inside DISPLAY2? True` → `UI is up (pid 33524); session state: preview_loading map: Town10HD`，**stderr 空**）。**故「不改编码、不删中文注释、一律用 pwsh」这条路径是已验证可行的**。证据：`Saved/port-check/20261207T060005Z/14-launcher-pwsh-resolveonly.txt`、`15-launcher-pwsh-real-launch.txt` + `.stdout/.stderr`。
+
+**建议修法**（三选一，待拍板）：
+
+1. 保持 UTF-8 无 BOM，但**所有文档与脚本调用处写明「用 `pwsh` 跑」**，并在脚本首行加一条自检（检测到 PS 5.1 时直接报错退出并提示改用 `pwsh`）。
+2. 存成 **UTF-8 with BOM**（PS 5.1 与 pwsh 都能正确识别），代价是仓库里该文件的 diff 会变。
+3. 把中文注释改写为英文（不推荐，会丢注释）。
+
+**影响面**：任何按「Windows 默认 shell」调用这些脚本的人（自动化、计划任务、旧文档）都会直接失败。本轮已发生一次（T-016 取证首跑即被它打断，改用 `pwsh` 后才跑通）。同类脚本（`run-holo-cockpit.ps1`、`ensure-rider.ps1` 等含中文注释者）需一并核查。只影响脚本调用方式，不影响编辑器功能。
+
+---
+
+## B16 ⚪ 文档点名的 `SceneTools.get_current_level` 在本引擎不存在（2026-12-07 实测）
+
+**现象**：T-016 判读要点要求用 `tools/call SceneTools.get_current_level` 验证 MCP 可用，但本引擎 `list_toolsets` 返回的 26 个 toolset 里**没有 `SceneTools`**。
+
+**证据**：`Saved/port-check/20261207T060005Z/04b-mcp-tools-call.txt`（`tools in EditorToolset.EditorAppToolset = 21`，`matching tool names:` 为空）与 `09`/`12` 号探针输出。
+
+**替代**：改用实际存在的 `EditorToolset.EditorAppToolset.GetCameraTransform`（实测返回 `{"returnValue":{"location":{...},"rotation":{...}}}`）。另注：`call_tool` 的参数名是 `toolset_name` + `tool_name`，工具名需带全前缀。
+
+**建议修法**：把文档/任务书里的工具名改成实际存在的那个；或补一份「本引擎 MCP 可用工具清单」到 `Docs/`，避免以后再按旧名单写判据。
+
+**影响面**：仅影响判据可执行性（会误判 MCP 不通），不影响产品功能。
+
+---
+
+## B17 🟡 `run-editor-lowquality.ps1` 硬编码 `-game`，起不出带 MCP server 的真编辑器（2026-12-07 T-016 取证实测）
+
+**现象**：该脚本启动的进程是 `-game` 模式（脚本第 538 行 `$arguments = @( $project, '-game', '-windowed, ... )`），**不是真编辑器**。而项目侧凡是需要 MCP server 的场景（验 `http://127.0.0.1:6256/mcp`、用 MCP 工具查场景）都要求真编辑器 —— `-game` 与打包版**不起 MCP server**。
+
+**证据**（2026-12-07 T-016 取证，原始目录 `Unreal/CarlaUnreal/Saved/port-check/20261207T060005Z/`）：
+
+- 脚本源码：`Source/TestPlatform/Platform/tools/run-editor-lowquality.ps1:537-540` 硬编码 `-game`。
+- T-016 项 b 要起「真编辑器（不带 `-game`）」验证 MCP 端口占用行为，**用该脚本起不来带 MCP 的进程**；dev 改用引擎 exe + 同款低画质 cvars 起真编辑器绕过（**未改仓库任何文件**）。
+- 同一轮实测的 `editor-a/b/c.log` 是**真编辑器**进程的日志（MCP 有 `Starting MCP server on port 6256` 与 `Created new HttpListener`），并非该脚本产出的 `-game` 进程日志。
+
+**根因**：脚本定位是「低画质起一个带后端地址的游戏窗口」，没有「起真编辑器」的形态；两者的能力边界不同（真编辑器才有 MCP server 与 Slate 编辑 UI）。
+
+**补充证据（2026-12-07 T-016 补充单实测）**：用 `pwsh` 把启动器跑通后，**仍起不到本件要的真编辑器** —— 该 `-game` 实例的日志只有 `LogModelContextProtocol: Registered FEngineAnalytics proxy as the default MCP analytics provider.`（无 `Starting MCP server on port`、无 `HttpListener` 行），6256 为 FREE、裸 TCP 探针 `ConnectionRefusedError (10061)`；进程命令行实测含 `-game -windowed -ResX=1280 -ResY=720 ... -TestPlatformBackend=http://127.0.0.1:8765 -ExecCmds=sg.*Quality 0,... r.ScreenPercentage 70`。另：**`-EngineArg` 只能追加、无法去掉 `-game`**；且**启动器会自启后端**（脚本 `:493-503` 探测不到健康后端就 `Start-Process run.py`，本次自动拉起后端 pid 7596 占 8765），收尾清理必须把后端纳入。证据：`Saved/port-check/20261207T060005Z/16-launcher-game-mode-no-mcp.txt`、`17-supplement-teardown.txt`。
+
+**建议修法**（待拍板后开工）：
+
+1. **给脚本加一个**模式开关**
+
+1. 给脚本加一个**模式开关**（例如 `-RealEditor` / `-Editor`）：默认行为**保持现状不变**（`-game`，向后兼容）；带开关时**去掉 `-game`** 并按真编辑器起（保留低画质 cvars、entry level、窗口夹紧与 `-Monitor` 逻辑）。
+2. 起真编辑器时**不要**带 `-TestPlatformBackend=$backendUrl` 之类只对 game 模式有意义的参数；或明确该参数在真编辑器下被忽略。
+3. 端口归属自检（见 B14 建议修法第 2 条）在真编辑器模式下才有意义。
+
+**影响面**：只影响「用这个脚本起带 MCP 的真编辑器」这一个能力。当前 MCP 相关验证只能手工用引擎 exe + cvars 起（可行但绕开了脚本的窗口夹紧/低画质/进程清理逻辑）。不影响 `-game` 模式的既有用途（面板、preview、后端联调）。

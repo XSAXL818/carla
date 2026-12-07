@@ -92,11 +92,13 @@
 - [x] T-011 独立验收 | status: done（2026-12-07 对账：`acceptance/20261204T1945Z-racing-line-r5.md` 首行 `verdict: PASS`，12 条逐条带自跑证据；前四轮 r1 `20261203T221059Z` / r2 `20261203T2328Z` / r4 `20261204T185153Z` 均 FAIL，r5 才收口） | owner: ue-acceptance | acceptance: `acceptance/<ts>-racing-line.md` 首行 `verdict:`，逐条带自跑证据 | sheet: tasks/T-011.md
 - [x] T-012 入库（gitignore / CHANGELOG / 文档 / 提交） | status: done（2026-12-07 对账：`Content/PathLine/` 已跟踪 27 个文件（`git ls-files`）；`.gitignore:29-30` 放行；`CHANGELOG.md:81` 有赛车线条目；HEAD == `origin/dev`（`6b05e7678`）；任务书里「5 个删除待用户决定」已由 `Docs/ue-decisions.md` 2026-12-03「恢复被删的 5 个 TestPlatform 资产」决策关闭，4 个路径 + `OpenDrive/L_TestPlatformEntry.xodr` 现均在跟踪中） | owner: ue-dev | acceptance: `.gitignore` 放行 `Content/PathLine/`；CHANGELOG 有一条；工作树干净且已推送 | sheet: tasks/T-012.md
 - [ ] T-013 UI 架构：C++ 基座 + UMG 配置页（渐进迁移） | status: failed（`acceptance/20261205T144500Z-ui-migration.md` verdict: **FAIL**，A1 不成立——Live Coding 实测 57.904 s > 25 s 上限；A2 由不成立改判成立，B1/B2/B3/R1/R2 维持成立）→ 该方向被 12-06 起的全息座舱线取代（见 M3），**不标 done** | owner: ue-dev | acceptance: ①一块界面迁到 UMG 后与 Slate 版逐像素对比差异 < 1 px；②改宽度/间距只需在设计器里改，零编译；③Live Coding 迭代路径有实测记录 | sheet: tasks/T-013.md
-- [ ] T-014 启动器：窗口尺寸/位置按目标显示器夹紧 | status: **部分覆盖 / 仍待独立验收**（2026-12-07 对账：任务书里的四组合自测证据在 `C:\Temp\t014\`（本机临时目录，未入库）；**12-07 那份 PASS 报告不覆盖本任务**——它判的是「比例锁 vs 钉死二选一 + OS 级钉死 1600×900 + 客户区固定 1600×900」，与本任务的「按目标屏 work area 夹紧、不跨屏」是不同交付物；`acceptance/2026-12-06T1800Z-holo-cockpit-r2.md` 只顺带记录了主屏 1600×900 的 `WINDOWCHECK inside=True`（座舱启动器自检），**四组合（主屏/副屏 × 1920/1280）无一经独立验收**） | owner: ue-dev | acceptance: 主屏/副屏 × 1920/1280 四种组合，`GetWindowRect` 四边都不越出目标屏 work area，不再跨屏 | sheet: tasks/T-014.md
+- [x] T-014 启动器：窗口尺寸/位置按目标显示器夹紧 | status: **done**（2026-12-07 独立验收 `verdict: PASS`，报告 `acceptance/2026-12-07T055218Z-t014-window-clamp.md`，验收员 carla-acceptance 自写探针起真编辑器、每组 20 次独立 `GetWindowRect` 采样，未采信任何转述。判据 6 条全部 PASS：主屏 1920×1080 夹紧 1904×993、副屏 1920×1080 夹紧 1691×980（日志有 `clamped to` 行）、主屏/副屏 1280×720 不夹紧；四组实测四边均落在目标屏 work area 内（主屏 `L0 T0 R1920 B1032` / `L0 T0 R1296 B759`，副屏 `L-2560 T0 R-853 B1019` / `L-2560 T0 R-1264 B759`），跨屏计数全部 0。**残留（如实记录）**：`r2-combo4` 因 13:23 机器重启缺 probe.json/desktop.png（该组合已有更早的完整一轮，不构成缺口）；**首帧闪现口径待用户拍板**（用户尚未拍板「最终位置口径」还是「首帧闪现口径」；当前按最终落位口径暂记 PASS，若用户改判则 T-014 回退为 FAIL 并返工）—— 该过渡态另开 **T-019**，拍板前不派开发） | owner: ue-dev | acceptance: 主屏/副屏 × 1920/1280 四种组合，`GetWindowRect` 四边都不越出目标屏 work area，不再跨屏 | sheet: tasks/T-014.md
 - [x] T-015 俯瞰相机压低 + 删 L_PathLineTest 旧灰带 | status: done（2026-12-07 对账，依据 `acceptance/20261205T044500Z-overview-pitch.md` verdict: PASS：更贴地 PASS、四边不裁 PASS、旧灰带已删 PASS；第 4 条 `debug` 渲染器子项因验收 agent 中断标 unverified，报告已注明并由 r5 覆盖） | owner: ue-dev | acceptance: 俯瞰改斜视后路线四边仍在面板自由区内、观感更贴地；`L_PathLineTest` 只剩 `RacingLine_Test` | sheet: tasks/T-015.md
-- [ ] T-016 端口待验证两项（先起编辑器再起后端 / 反序时 MCP 静默失效） | status: todo（只写验证配方、判定标准、证据落盘位置，**不预设结论**） | owner: ue-dev（取证）/ ue-acceptance（独立裁决） | acceptance: 见任务书 | sheet: tasks/T-016.md
-- [ ] T-017 B12：探测 client 复用（B12a）+ `/sessions/current` 轮询最小间隔（B12b） | status: todo（BUGS-PENDING 已定位，**待用户下令开工**；不与 T-016 撞号） | owner: ue-dev | acceptance: 见任务书 | sheet: tasks/T-017.md
-- [ ] T-018 B5：编辑器同一进程内第二次 `load_world` 挂死的复现探针 | status: todo（先复现与根因定位，**不改行为**；不与 T-016/T-017 撞号） | owner: ue-dev | acceptance: 见任务书 | sheet: tasks/T-018.md
+- [ ] T-016 端口待验证两项（先起编辑器再起后端 / 反序时 MCP 静默失效） | status: **取证已完成，待独立裁决**（2026-12-07 14:37 取证报告 `acceptance/2026-12-07T0635Z-port-mcp-verification.md` 落盘，原始证据 `Saved/port-check/20261207T060005Z/`；**已开独立裁决单** `request_id=carla-t016-accept-20261207-v2` / `task_id=task_47a1d46e699d`，验收员 carla-acceptance；**判读要点已按实测更正**（失败信号 = `LogHttpListener: Error: HttpListener unable to bind to <addr>`，成功信号 = `Created new HttpListener on <addr>`；`tools/call` 改为现场枚举 toolset、不写死工具名）。取证方结论不作为状态依据，以验收 verdict 为准） | owner: ue-dev（取证）/ ue-acceptance（独立裁决） | acceptance: 见任务书 | sheet: tasks/T-016.md | owner: ue-dev（取证）/ ue-acceptance（独立裁决） | acceptance: 见任务书 | sheet: tasks/T-016.md | owner: ue-dev（取证）/ ue-acceptance（独立裁决） | acceptance: 见任务书 | sheet: tasks/T-016.md
+- [ ] T-017 B12：探测 client 复用（B12a）+ `/sessions/current` 轮询最小间隔（B12b） | status: todo（2026-12-07 13:0x **已获正式下令**（用户原话「弄完」，置于 Chief 列明的四项与执行顺序上下文），排在最后执行：**T-016 验收收口 → T-018 → T-020 → T-017**（Chief 2026-12-07 14:5x 最新裁定）。本件是四件里唯一动产品代码的，**须先拿到更新的、首行 `verdict: PASS` 的 `acceptance/*.md` 才能 commit**（pre-commit 闸门）；本轮不 commit、不 push） | owner: ue-dev | acceptance: 见任务书 | sheet: tasks/T-017.md
+- [ ] T-018 B5：编辑器同一进程内第二次 `load_world` 挂死的复现探针 | status: todo（2026-12-07 13:0x **排队中**，按串行顺序排在 T-016 之后（两者都要用编辑器，编辑器是单例）；先复现与根因定位，**不改行为**） | owner: ue-dev | acceptance: 见任务书 | sheet: tasks/T-018.md
+- [ ] T-019 启动窗口首帧闪现/过渡态跨屏（消除落位前的跨屏闪跳） | status: todo（2026-12-07 14:0x 由 T-014 独立验收 PASS 报告第五节「L3 人工决策包」派生。**待用户拍板，暂不派开发**：用户尚未拍板「最终位置口径」还是「首帧闪现口径」（当前按最终落位口径暂记 T-014 PASS；若用户改判则 T-014 回退为 FAIL 并返工，本件随之升为主线）。判据只看**每一个采样点**都不得跨屏、不得越出目标屏 work area，采样频率 ≥ 100 ms；`-WinX/-WinY` 本版本实测不生效。排在 T-018 之后、T-017 之前） | owner: ue-dev / ue-acceptance | acceptance: 见任务书 | sheet: tasks/T-019.md
+- [ ] T-020 启动器三处缺陷修复（PS 5.1 可解析 + 能起真编辑器 + 收尾含自启后端） | status: todo（2026-12-07 14:4x 立项、14:5x 按 Chief 裁决扩到三条。来源：T-016 取证及补充单实测 —— ①B15 脚本在 PS 5.1 下 errors=2（397、601 行）、pwsh 下 errors=0；②B17 脚本第 537-540 行硬编码 `-game`（`-EngineArg` 只能追加去不掉），实测该 `-game` 实例无 `Starting MCP server` 行、6256 FREE、裸 TCP 探针 10061 —— **启动器路径根本起不来 MCP，且 `-game` 起的是游戏窗口不等于真编辑器**；③启动器 `:493-503` 会自启后端（pid 7596 占 8765），收尾清理要一并停掉。**本单是「修好」不是「记录冲突」**。**执行顺序（Chief 2026-12-07 14:5x 最新裁定）：T-016 验收收口 → T-018 → T-020 → T-017**（T-020 排在 T-018 之后，同属串行队列、都要占编辑器）。本件只改 `/Platform/tools/` 下的 .ps1，该路径按 `delivery_gate.py` 的 `PRODUCT_EXEMPT_MARKERS` **豁免** pre-commit 闸门。**建议项（PM 判断：做）**：启动后加 6256 归属自检（属主不是本编辑器就报错退出），已写进任务书判据第 9 条 | owner: ue-dev / ue-acceptance | acceptance: 见任务书 | sheet: tasks/T-020.md
 - [x] 全息座舱界面线（12-06 ~ 12-07，M3 工作线） | status: done（7 轮独立验收：6 PASS + 1 FAIL 返修复验；交付 commit `6b05e7678`，含闸门竞态与窗口尺寸钉死） | owner: ue-dev / ue-acceptance | acceptance: `acceptance/2026-12-07T0145Z-holo-cockpit-gate-race-and-window-lock.md` 等 7 份报告的逐条判定 | sheet: 无（交付期未建任务书，按验收报告链裁决；底账见 M3 里程碑表）
 
 ## 端口待验证项（登记，2026-12-07）
@@ -114,6 +116,33 @@
 
 动 6256/8000 前的归属规程：先 `Get-NetTCPConnection -LocalPort 8000` 拿 `OwningProcess`，再 `Get-CimInstance Win32_Process` 看该 pid 命令行里的 `.uproject`，确认属于哪个工程再操作；同时只能开一个编辑器。
 
+## 验收口径约定：最终落位 vs 首帧闪现（**待用户拍板**，2026-12-07 14:2x）
+
+T-014 独立验收（`acceptance/2026-12-07T055218Z-t014-window-clamp.md`，verdict: PASS）暴露了一个未被原判据覆盖的过渡态：引擎首个窗口落位在**上次会话保存的位置**上（实测 `L=-2568`），启动器的 `SetWindowPos` 兜底随后才拉到目标屏。
+
+**口径状态：用户尚未拍板**「最终位置口径」还是「首帧闪现口径」。**当前按最终落位口径暂记 T-014 PASS**（可执行默认，非用户已定结论）；**若用户改判为「首帧闪现口径」，T-014 回退为 FAIL 并返工**。该过渡态的消除另立 **T-019**，在用户拍板前**不派开发**。
+
+| 口径 | 定义 | 判定依据 | 归属 |
+|---|---|---|---|
+| 最终落位 | 窗口稳定后所在矩形 | 最后一次采样 / `WINDOWCHECK inside=True` | T-014（已 PASS） |
+| 首帧闪现 / 过渡态 | 进程启动到最终落位之间的窗口位置序列 | **每一个**采样点都不跨屏、不越出目标屏 work area | **T-019** |
+
+两条口径在后续轮次一律分开写死，不混用、不互相顶替。验收方法论沿用 T-014 的两条：跨屏判定要有**逐行自证字段**（每个采样点带 `screensTouched` / 跨屏布尔值），探针自身缺陷要**主动披露并弃用重跑**。
+
+**闸门口径（已核实 `Source/TestPlatform/Platform/tools/delivery_gate.py`）**：`PRODUCT_EXEMPT_MARKERS = ('/Platform/tools/', '/Platform/backend/tests/')` —— 只改 `Source/TestPlatform/Platform/tools/**`（PowerShell 工具脚本）**豁免** pre-commit 闸门，无需额外验收报告；若同一批次混入真实产品文件（`Platform/backend/app/`、`Plugins/Carla/**`、`Private/*.cpp`），那部分仍需一份更新的、首行 `verdict: PASS` 的 `acceptance/*.md`。仍然不要用 `--no-verify`。
+
+## 构建方式（2026-12-07 用户定）
+
+用户原话（逐字）：「以后要构建项目用rider编辑器，上面是rider的mcp」。
+
+- 本机 Rider MCP = JetBrains Rider MCP Server 2026.3.0.2，端点 `http://127.0.0.1:64705/stream`，请求头 `IJ_MCP_SERVER_PROJECT_PATH` 把会话绑定到 CarlaUnreal 工程路径（`C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal`），配置名 `rider`，已写入本机 `mcp.json` 的 configured 段（新会话或重启后加载）。
+- CARLA 项目的构建**优先用 Rider**。**「Rider 没打开」不算不可用** —— 用前先跑 `Source\TestPlatform\Platform\tools\ensure-rider.ps1`（carla-dev 已落地并复测通过，2026-12-07 13:37 新建，当前未跟踪）：它拉起 Rider + 打开 CarlaUnreal + 轮询到握手通且 `get_run_configurations` 出现 CarlaUnreal 配置才返回 `RIDER_READY`；输出契约 `RIDER_READY endpoint=... config=... elapsed=...s owner=... launched=...`（exit 0）／ `RIDER_UNAVAILABLE reason=...`（`mcp_config_missing`→2、`mcp_config_has_no_rider_entry`→2、`port_not_listening`→4、`no_carlaunreal_configuration`→5）；幂等（已就绪时 `launched=False`、pid 不变），冷启动实测 22 s 自拉起。证据在 `C:\Temp\carla-evidence\ensure-rider\`。
+- **本机 Rider 真实安装路径带空格**：`C:\SoftWare\JetBrains Rider\bin\rider64.exe`（不存在 `C:\SoftWare\JetBrains\Rider\`）。
+- 只有三种情况算「Rider 不可用」才允许退回命令行 `Build.bat`，且回报里必须逐字写明「Rider 不可用，已退回命令行」并附失败原因行：① ensure-rider 超时拉不起来／64705 无监听；② 端点活着但 run configurations 里没有 CarlaUnreal（绑错工程）；③ `build_solution_start` 报错且重试一次仍失败。「Rider 没打开」「端口没监听」「第一次 initialize 失败」都不构成理由。
+- **该端点按项目绑定，SaaS 项目不得使用**（会连错工程）；SaaS 要用得先让用户把 Rider 切到 SaaS 工程并确认绑定。
+- 约束不变：编辑器单例、构建串行、构建前关掉本项目的 `UnrealEditor*` / `LiveCodingConsole`。
+- **启动画质（2026-12-07 用户定，原话「启动ue编辑器什么的要用最低画质，现在电脑性能略差」）**：启动 UE 编辑器一律用 `Source\TestPlatform\Platform\tools\run-editor-lowquality.ps1`，**不要加 `-HighQuality`**（本机 13:10 编辑器在 CARLA 资产首编时硬停摆，需求约 4.6 GiB / 可用约 3.4 GiB）；座舱用 `run-holo-cockpit.ps1`。**画质 ≠ 分辨率**：判据指定了被测分辨率时必须按判据跑。一次只开一个编辑器，每轮跑完关掉编辑器与后端释放内存，不并行 PIE。
+
 ## 范围外 / 历史
 
 - 彩蛋立方体（T-001~T-006）：已 `dropped`，不复活；其资产由用户删除。
@@ -128,3 +157,5 @@
 - 2026-12-04：T-009 三条验收阻断已返修，等第二轮独立验收。
 - 2026-12-05：M2 收口——r5 独立验收 PASS；俯瞰 -75° 与删旧灰带独立验收 PASS（T-015）。
 - 2026-12-07：补 M3 全息座舱界面线（7 轮验收链：6 PASS + 1 FAIL 返修复验，交付 `6b05e7678`）；按验收报告回写 T-008 / T-009 / T-011 / T-012 / T-013 / T-015 的状态；**T-014 标部分覆盖/仍待独立验收**（12-07 那份 PASS 报告是尺寸钉死，不是跨屏夹紧）；新增「端口待验证项」登记并开 T-016；B12 / B5 排为 T-017 / T-018。
+- 2026-12-07（晚）：**T-014 独立验收 PASS**（`acceptance/2026-12-07T055218Z-t014-window-clamp.md`，验收员自写探针起真编辑器、每组 20 次独立 `GetWindowRect` 采样；四组合最终落位 100% 在目标屏 work area 内、跨屏计数全 0）→ T-014 由「部分覆盖」改 **done**；随后按串行顺序放行 T-016 取证（`carla-t016-dev-20261207`）。T-018 / T-017 仍排队。
+- 2026-12-07 14:4x：**T-016 取证完成**（报告 `acceptance/2026-12-07T0635Z-port-mcp-verification.md`，证据 `Saved/port-check/20261207T060005Z/`），已开独立裁决单 `carla-t016-accept-20261207-v2` / `task_47a1d46e699d`（取证方结论不作状态依据，以验收 verdict 为准）。取证顺带查出并登记四条新缺陷：**B14** MCP 端口被占静默失效且不重试 🔴、**B15** 启动脚本 PS 5.1 解析失败 🟡、**B16** 文档点名的 `SceneTools` 本引擎不存在 ⚪、**B17** 启动脚本硬编码 `-game` 起不出真编辑器 🟡。为 B15+B17 立 **T-020**。**执行顺序（Chief 14:5x 最新裁定）：T-016 验收收口 → T-018 → T-020 → T-017** —— T-020 排在 T-018 之后（同属串行队列、都要占编辑器）；T-020 范围由 Chief 裁定扩为**三条「修好」**：①PS 5.1 下能解析（改存 UTF-8 with BOM 或注释改英文/ASCII，并把「团队统一用 pwsh」写进硬约束）②启动器能起真编辑器（显式开关 + `-game` 不起 MCP server 的明示）③收尾清理含启动器自启的后端。另：T-014 首帧闪现口径**待用户拍板**，T-019 在拍板前不派开发。
