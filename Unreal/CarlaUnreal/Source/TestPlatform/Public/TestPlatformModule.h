@@ -18,6 +18,7 @@ class APlayerController;
 class ARouteHintActor;
 class ARacingLineActor;
 class UGameViewportClient;
+class UGameInstance;
 class UWorld;
 
 /**
@@ -33,6 +34,14 @@ class FTestPlatformModule : public IModuleInterface
 public:
 	virtual void StartupModule() override;
 	virtual void ShutdownModule() override;
+
+	/**
+	 * FWorldDelegates::OnPIEEnded. The engine marks every PIE object as garbage
+	 * right after this delegate and then asserts when one of them is still
+	 * referenced, so whatever this module holds strongly against the session
+	 * has to be released here -- no ticker runs in between.
+	 */
+	void OnPIEEnded(UGameInstance* EndedInstance);
 
 	void ShowPanel();
 	void HidePanel();
@@ -335,6 +344,8 @@ private:
 	TWeakObjectPtr<UGameViewportClient> CachedViewportClient;
 	FTSTicker::FDelegateHandle RuntimeHandle;
 	FTSTicker::FDelegateHandle PollHandle;
+	/** FWorldDelegates::OnPIEEnded, unbound in ShutdownModule. */
+	FDelegateHandle PIEEndedHandle;
 
 	FPreviewCameraRig CameraRig;
 	FString LastSessionState = TEXT("none");

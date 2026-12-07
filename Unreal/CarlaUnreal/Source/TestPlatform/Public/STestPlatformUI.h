@@ -145,6 +145,14 @@ public:
 	void SetWeatherUiImpl(bool bUmg);
 	bool UsesUmgWeather() const { return bUseUmgWeather; }
 	/**
+	 * Drops every UObject this panel holds strongly whose outer belongs to a
+	 * world or a game instance (the UMG weather cards). Called when a PIE
+	 * session ends: a TStrongObjectPtr outlives the world, so a card created
+	 * with that world as its outer would keep it -- and its game instance --
+	 * from being collected, and the editor asserts on exactly that.
+	 */
+	void ReleaseWorldObjects();
+	/**
 	 * Select a weather preset exactly as clicking its chip does: a named preset
 	 * drops the custom block, 自定义 seeds the schema defaults, and a live
 	 * session gets the choice posted. Exposed so the console command

@@ -61,6 +61,14 @@ public:
 	TSharedRef<SWidget> EnsureShell();
 
 	/**
+	 * The shell that already exists, or null. Unlike EnsureShell() this never
+	 * builds one: a teardown path (a PIE session ending) must be able to ask
+	 * "is there a shell" without creating a widget whose outer is a game
+	 * instance that is about to be collected.
+	 */
+	TSharedPtr<SWidget> BuiltShell() const;
+
+	/**
 	 * Builds the scrollable map list into the cockpit's overlay canvas: one
 	 * card per map, each with the level's own screenshot, the map name and the
 	 * ACTIVE tag of the selected one.
@@ -165,6 +173,13 @@ private:
 	TMap<int32, bool> VisibilityCache;
 	/** FPlatformTime::Seconds() of the last driven panel refresh. */
 	double LastPanelRefreshAt = 0.0;
+	/**
+	 * FPlatformTime::Seconds() of the last time the cockpit pulled the backend's
+	 * route renderer back into the two it offers. It is rate limited: a backend
+	 * that is offline keeps saying "mesh", and this must not become a request
+	 * per frame.
+	 */
+	double LastRendererPulledAt = 0.0;
 	/**
 	 * The map cards' brushes: two frames and four level screenshots.
 	 *

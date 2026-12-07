@@ -194,15 +194,23 @@ def gen_left():
 
     The text entries are still registered, in the same order and with the same
     values as before, because the 140 text blocks are an index contract
-    (layout.json -> the UMG tree -> the C++). The cockpit hides the left
-    column's blocks at runtime, so the old title, search box and card
-    captions do not show up.
+    (layout.json -> the UMG tree -> the C++). The 01 number and its Chinese
+    title stay visible: every block in this cockpit is a numbered card, and
+    the map column is no exception. What is hidden is the English line under
+    them (section_title2 marks it itself), the old search box caption and the
+    old card captions -- they would sit under the live cards.
     """
     w, h = 402, 1004
     RX, RY = 14, 66
     L = Layer(w, h)
     holo_panel(L, w, h)
+    # The number and the Chinese title stay visible. section_title2 registers
+    # three entries here -- the number, the Chinese title and the English line
+    # -- and hides the last one itself; the first two are what the map column
+    # is identified by, so they are excluded from the hidden sweep below.
+    title_start = len(TEXTS)
     section_title2(L, 10, 10, '01', '空间数字孪生 · 地图矩阵', 'SPATIAL DIGITAL TWIN · MAP MATRIX', 'Left')
+    keep_visible = {title_start, title_start + 1}
 
     # the search box's caption (the box itself is gone)
     add_text('Left', '搜索地图 / 标签...', 38, 142, B2, CC)
@@ -234,12 +242,14 @@ def gen_left():
         add_text('Left', '★★★★★', 18, y0 + 50, B2, AMBER)
         add_text('Left', 'LIDAR SCAN', 382 - 14 - lw, y0 + 98, C, B2C, mono=True, align='C', w=lw)
 
-    # 左栏这一整组旧文本（01 编号、标题、搜索框、旧卡片说明）已经被可滚动的
-    # 地图卡片列表取代，全部标记 hidden：登记必须留着（140 条文本是索引契约），
-    # 但它们一个都不该出现在画面上。C++ 里那段 SetVisible(9..29,false) 是同一件事
-    # 的运行时兜底，两者同源。
-    for item in TEXTS:
-        if item['r'] == 'Left':
+    # 左栏的旧文本里，01 编号与中文标题要留着 —— 每个功能都是一张带编号的卡片，
+    # 地图这张也得有编号和标题；标题下的英文副标题由 section_title2 自己标了
+    # hidden。其余的（搜索框说明、旧卡片说明）已经被可滚动的地图卡片列表取代，
+    # 全部标记 hidden：登记必须留着（140 条文本是索引契约），但它们一个都不该
+    # 出现在画面上。C++ 里那段 SetVisible(11..29,false) 是同一件事的运行时兜底，
+    # 两者同源。
+    for i, item in enumerate(TEXTS):
+        if item['r'] == 'Left' and i not in keep_visible:
             item['hidden'] = True
 
     save('T_HoloLeft', L.finish())
@@ -286,6 +296,12 @@ def gen_viewport():
     def row(y, items, x0=16, tag=None):
         x = x0; out = []
         for it in items:
+            # A chip that is gone from the row: the text keeps its registration
+            # (the 140 blocks are an index contract) but it is marked hidden,
+            # so none of it reaches the screen and it takes no room.
+            if isinstance(it, tuple) and len(it) == 3 and it[2] == 'hidden':
+                add_text('Viewport', it[0], x, y + 13, B1, H2C, align='C', hidden=True)
+                continue
             txt, kw = (it, {}) if isinstance(it, str) else it
             pw2 = measure(txt, B1) + 20
             c = pill(L, x, y, pw2, 26, **kw)
@@ -298,9 +314,14 @@ def gen_viewport():
         return x
     row(30, [('▶ 城市环线 0.40 km', {'active': True}), '干道直行 0.63 km', '跨图长途 0.75 km', '路口穿行 0.91 km'],
         tag=['RouteChip0', 'RouteChip1', 'RouteChip2', 'RouteChip3'])
-    row(62, [('◉ 路径提示 · 显示中', {'active': True, 'teal': True}), '35', ('渲染：几何', {'active': True}),
-             '宽度：世界尺寸', '宽度：按车道比例'],
-        tag=['RouteHint', 'RacingWidth', 'RouteRenderer', 'WidthWorld', 'WidthLane'])
+    # The row keeps the route hint and the renderer chip. The racing width's
+    # value chip and the two width-mode chips are gone: their registrations stay
+    # (hidden) so the 140 text blocks keep their indices, and the renderer chip
+    # offers only the two renderers the cockpit can paint.
+    row(62, [('◉ 路径提示 · 显示中', {'active': True, 'teal': True}), ('35', {}, 'hidden'),
+             ('渲染：赛车线', {'active': True}), ('宽度：世界尺寸', {}, 'hidden'),
+             ('宽度：按车道比例', {}, 'hidden')],
+        tag=['RouteHint', 'RouteRenderer'])
     row(94, ['◎ 自定义 road / lane / s'])
     row(686, [('可行驶道路', {'active': True}), ('规划路线', {'active': True, 'teal': True}),
               ('主车', {'active': True, 'teal': True}), '水域'])
@@ -543,12 +564,15 @@ def main(argv=None):
     # ALLOWED 里只登记"已知且允许"的单条变化：
     #   index 5：顶栏 SERVER 行换成不说谎的中性占位
     #   index 6：假的性能行换成"后端目录实时同步"
+    #   index 37：渲染芯片的烘焙文字换成"赛车线"（几何不在座舱的选项里；
+    #             这一格运行时会被当前渲染器覆写）
     old = json.load(open(BASELINE_PATH, encoding='utf-8'))
     old_seq = [(t['r'], t['t']) for t in old['texts']]
     new_seq = [(t['r'], t['t']) for t in TEXTS]
     ALLOWED = {
         ('Header', '● SERVER: 127.0.0.1:2000 | REAL-TIME SYNC'): ('Header', '● SERVER — · 未连接'),
         ('Header', '60 FPS | LATENCY 0.5ms | SIMULATOR CORES: 128 | 性能就绪'): ('Header', '● 后端目录实时同步'),
+        ('Viewport', '渲染：几何'): ('Viewport', '渲染：赛车线'),
     }
     assert len(new_seq) == len(old_seq) == 140, ('text count changed', len(new_seq), len(old_seq))
     for i, (a, b) in enumerate(zip(old_seq, new_seq)):
@@ -595,10 +619,7 @@ def main(argv=None):
     hdr.append('\tconstexpr FHoloRect HeaderEnterWorld = %s;' % r('HeaderEnterWorld'))
     hdr.append('\tconstexpr FHoloRect RouteChips[4] = { %s };' % arr('RouteChip', 4))
     hdr.append('\tconstexpr FHoloRect RouteHint = %s;' % r('RouteHint'))
-    hdr.append('\tconstexpr FHoloRect RacingWidth = %s;' % r('RacingWidth'))
     hdr.append('\tconstexpr FHoloRect RouteRenderer = %s;' % r('RouteRenderer'))
-    hdr.append('\tconstexpr FHoloRect WidthWorld = %s;' % r('WidthWorld'))
-    hdr.append('\tconstexpr FHoloRect WidthLane = %s;' % r('WidthLane'))
     hdr.append('\tconstexpr FHoloRect VehicleSlots[8] = { %s };' % arr('VehicleSlot', 8))
     hdr.append('\tconstexpr FHoloRect WeatherReset = %s;' % r('WeatherReset'))
     hdr.append('\tconstexpr FHoloRect WeatherPresets[5] = { %s };' % arr('WeatherPreset', 5))

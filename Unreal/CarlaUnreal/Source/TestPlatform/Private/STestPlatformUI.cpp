@@ -2093,6 +2093,33 @@ void STestPlatformUI::SetCustomWeatherValueByKey(const FString& Key, float Value
 	}
 }
 
+void STestPlatformUI::ReleaseWorldObjects()
+{
+	// The UMG weather cards are created with the game world as their outer (see
+	// EnsureWeatherWidget) and held by TStrongObjectPtr, which is a GC root.
+	// Left alive past the end of a PIE session they keep that world -- and
+	// through it the game instance -- from being collected, which the editor
+	// reports as a fatal leak. Their host slots are emptied as well, so a card
+	// that no longer exists cannot be painted or clicked; the next session
+	// rebuilds both from MakeWeatherPresetRegion / RebuildWeather.
+	// The UMG implementation goes with the world. Until the next session
+	// rebuilds it from the cvar, the Slate cards are the honest answer -- a
+	// host left holding a widget whose object is about to be collected would
+	// paint a dead slate instead.
+	bUseUmgWeather = false;
+	WeatherPresetsWidget.Reset();
+	WeatherCustomWidget.Reset();
+	WeatherGrid.Reset();
+	if (WeatherPresetsHost.IsValid())
+	{
+		WeatherPresetsHost->SetContent(MakeWeatherPresetRegion());
+	}
+	if (WeatherCustomBox.IsValid())
+	{
+		WeatherCustomBox->ClearChildren();
+	}
+}
+
 void STestPlatformUI::SetWeatherUiImpl(bool bUmg)
 {
 	if (bUseUmgWeather == bUmg)

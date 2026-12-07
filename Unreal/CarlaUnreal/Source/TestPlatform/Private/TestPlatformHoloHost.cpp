@@ -69,8 +69,13 @@ namespace
 	/** The two algorithm rows the artwork shows. */
 	const TCHAR* const AlgorithmIds[2] = { TEXT("carla.behavior"), TEXT("carla.basic") };
 
-	/** The three route renderers the backend understands, in cycle order. */
-	const TCHAR* const RendererIds[3] = { TEXT("mesh"), TEXT("racing"), TEXT("debug") };
+	/**
+	 * The two route renderers the cockpit offers, in cycle order: the racing
+	 * line (the T-008 material ribbon) and the debug lines. The backend's third
+	 * one -- the panel's own geometric band -- is not on offer here; see
+	 * FTestPlatformHoloHost::Tick, which keeps the state inside these two.
+	 */
+	const TCHAR* const RendererIds[2] = { TEXT("racing"), TEXT("debug") };
 
 	/** Racing-line widths the width chip cycles through (metres). */
 	constexpr float RacingWidthSteps[] = { 2.f, 2.5f, 3.f, 3.5f, 4.f, 5.f, 6.f };
@@ -130,9 +135,15 @@ namespace
 	{
 		/** The left region is 402x1004 at (14, 66); the list is its inner area. */
 		constexpr float ListX = 24.f;
-		constexpr float ListY = 76.f;
+		/**
+	 * The list starts below the section title: the 01 number and the Chinese
+	 * title occupy design y 76..100 (T009/T010), so the cards begin at 108.
+	 * The list keeps its old bottom edge (1060, ten pixels above the region's
+	 * bottom at 1070).
+	 */
+	constexpr float ListY = 108.f;
 		constexpr float ListW = 382.f;
-		constexpr float ListH = 984.f;
+		constexpr float ListH = 952.f;
 
 		/** One card. The old "big" card was 382x400 and swallowed the panel;
 		 *  these rows are 255 tall, so the selected one is no longer twice the
@@ -521,16 +532,15 @@ private:
 		}
 
 		// ---- route switches (viewport, second row) ---------------------------
+		// Only the route hint and the renderer chip are on this row now: the
+		// racing width's value chip and the two width-mode chips are gone from
+		// the artwork, so they have no hotspots either. Their console actions
+		// (TestPlatform.HoloAction CycleRacingWidth / SetRacingWidthMode) and
+		// the native panel's own chips still work.
 		AddHotspot(HoloGeo::RouteHint,
 			[](FTestPlatformHoloHost& H) { H.OnToggleRouteHint(); });
-		AddHotspot(HoloGeo::RacingWidth,
-			[](FTestPlatformHoloHost& H) { H.OnCycleRacingWidth(); });
 		AddHotspot(HoloGeo::RouteRenderer,
 			[](FTestPlatformHoloHost& H) { H.OnCycleRouteRenderer(); });
-		AddHotspot(HoloGeo::WidthWorld,
-			[](FTestPlatformHoloHost& H) { H.OnSetRacingWidthMode(true); });
-		AddHotspot(HoloGeo::WidthLane,
-			[](FTestPlatformHoloHost& H) { H.OnSetRacingWidthMode(false); });
 
 		// ---- vehicle slots ---------------------------------------------------
 		for (int32 i = 0; i < 8; ++i)
@@ -685,7 +695,33 @@ void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 		LastPanelRefreshAt = Now;
 		P->TickRefresh(Now, DeltaSeconds);
 	}
+	// The cockpit offers two renderers -- the racing line and the debug lines --
+	// so the backend has to be one of them while the cockpit is up: a chip that
+	// named a third one would be a lie about what is painted. The backend's own
+	// default is the geometric band, which this cockpit does not offer, so it is
+	// pulled back to the racing line here. Rate limited, so a backend that is
+	// offline does not turn this into a request per frame.
+	if (P->Api.IsValid())
+	{
+		const FString Current = P->RendererValue;
+		if (Current != TEXT("racing") && Current != TEXT("debug")
+			&& Now - LastRendererPulledAt >= 1.0)
+		{
+			LastRendererPulledAt = Now;
+			P->RendererValue = TEXT("racing");
+			P->Api->SetRouteRenderer(P->RendererValue, nullptr);
+			UE_LOG(LogTestPlatformHolo, Log,
+				TEXT("cockpit: renderer '%s' is not one of the two this cockpit offers; switched to 'racing'"),
+				*Current);
+		}
+	}
 	RefreshTexts();
+}
+
+TSharedPtr<SWidget> FTestPlatformHoloHost::BuiltShell() const
+{
+	// Read-only on purpose; see the declaration in the header.
+	return Shell;
 }
 
 void FTestPlatformHoloHost::Detach()
@@ -762,8 +798,12 @@ void FTestPlatformHoloHost::BuildWidget()
 	CacheTextBlocks();
 
 	// The left column is a live map list now (see BuildMapCardList): the
-	// artwork's old title, search box and card captions would sit under it.
-	for (int32 Index = 9; Index <= 29; ++Index)
+	// artwork's old search box caption and card captions would sit under it.
+	// The 01 number (T009) and its Chinese title (T010) stay visible -- every
+	// block in this cockpit is a numbered card, and the map column is no
+	// exception. Only the English line under them (T011) and the captions
+	// (T012..T029) go away.
+	for (int32 Index = 11; Index <= 29; ++Index)
 	{
 		SetVisible(Index, false);
 	}
@@ -951,15 +991,15 @@ FString FTestPlatformHoloHost::ResolvedString(const FAlgoParam& Param) const
 
 FString FTestPlatformHoloHost::RendererLabel(const FString& Renderer) const
 {
-	if (Renderer == TEXT("racing"))
-	{
-		return TEXT("渲染：赛车线");
-	}
+	// Two renderers, two names. The backend's third one -- the geometric band --
+	// is not offered by this cockpit, and Tick switches the backend to the
+	// racing line when it reports one, so the chip never names a renderer the
+	// cockpit does not have.
 	if (Renderer == TEXT("debug"))
 	{
-		return TEXT("渲染：debug");
+		return TEXT("渲染：线条");
 	}
-	return TEXT("渲染：几何");
+	return TEXT("渲染：赛车线");
 }
 
 FString FTestPlatformHoloHost::VehicleName(const FString& VehicleId) const

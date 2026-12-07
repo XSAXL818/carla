@@ -19,10 +19,7 @@ namespace HoloGeo
 	constexpr FHoloRect HeaderEnterWorld = { 1743.00f, 16.00f, 163.00f, 34.00f };
 	constexpr FHoloRect RouteChips[4] = { { 442.00f, 96.00f, 140.00f, 26.00f }, { 588.00f, 96.00f, 129.00f, 26.00f }, { 723.00f, 96.00f, 129.00f, 26.00f }, { 858.00f, 96.00f, 129.00f, 26.00f } };
 	constexpr FHoloRect RouteHint = { 442.00f, 128.00f, 142.00f, 26.00f };
-	constexpr FHoloRect RacingWidth = { 590.00f, 128.00f, 36.00f, 26.00f };
-	constexpr FHoloRect RouteRenderer = { 632.00f, 128.00f, 90.00f, 26.00f };
-	constexpr FHoloRect WidthWorld = { 728.00f, 128.00f, 118.00f, 26.00f };
-	constexpr FHoloRect WidthLane = { 852.00f, 128.00f, 132.00f, 26.00f };
+	constexpr FHoloRect RouteRenderer = { 590.00f, 128.00f, 104.00f, 26.00f };
 	constexpr FHoloRect VehicleSlots[8] = { { 438.00f, 837.00f, 123.38f, 58.00f }, { 565.38f, 839.00f, 123.38f, 58.00f }, { 692.75f, 842.00f, 123.38f, 58.00f }, { 820.12f, 845.00f, 123.38f, 58.00f }, { 947.50f, 845.00f, 123.38f, 58.00f }, { 1074.88f, 842.00f, 123.38f, 58.00f }, { 1202.25f, 839.00f, 123.38f, 58.00f }, { 1329.62f, 837.00f, 123.38f, 58.00f } };
 	constexpr FHoloRect WeatherReset = { 1380.00f, 930.00f, 76.00f, 24.00f };
 	constexpr FHoloRect WeatherPresets[5] = { { 569.00f, 966.00f, 92.00f, 20.00f }, { 569.00f, 986.00f, 92.00f, 20.00f }, { 569.00f, 1006.00f, 92.00f, 20.00f }, { 569.00f, 1026.00f, 92.00f, 20.00f }, { 569.00f, 1046.00f, 92.00f, 20.00f } };

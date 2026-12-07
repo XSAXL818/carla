@@ -173,6 +173,24 @@ try:
         rep['changed'] += 1
         rep['sizes'][name] = [old, t['px'] * 0.75]
 
+    # ---- 2b) every region image must paint the texture this script imported ----
+    # A texture that is imported but not referenced changes nothing on screen,
+    # and the failure is invisible: the file browser shows the new artwork
+    # while the cockpit keeps showing the old one. That happened once (the
+    # widget painted a temporary "_V2" copy of the background and the
+    # viewport), so the brushes are checked against the imports here.
+    for rg in layout['regions']:
+        img_name = 'R_' + rg['name']
+        img = unreal.find_object(None, WBP + '.WBP_CarlaHoloCockpit:WidgetTree.' + img_name)
+        if img is None:
+            rep['errors'].append('missing image ' + img_name)
+            continue
+        used = str(img.get_editor_property('brush').get_editor_property('resource_object'))
+        want = TEXROOT + '/' + rg['tex']
+        if want not in used:
+            rep['errors'].append('%s paints %s instead of %s' % (img_name, used, want))
+        rep.setdefault('brush', {})[img_name] = used
+
     # ---- 3) save ----
     ok = unreal.EditorAssetLibrary.save_loaded_asset(wbp, False)
     rep['saved_wbp'] = str(ok)

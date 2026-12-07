@@ -212,8 +212,7 @@
    "b": true,
    "m": true,
    "a": "L",
-   "wrap": false,
-   "hidden": true
+   "wrap": false
   },
   {
    "r": "Left",
@@ -227,8 +226,7 @@
    "b": true,
    "m": false,
    "a": "L",
-   "wrap": false,
-   "hidden": true
+   "wrap": false
   },
   {
    "r": "Left",
@@ -605,21 +603,22 @@
    "t": "35",
    "x": 164.0,
    "y": 66.6,
-   "w": 36.0,
+   "w": 24.0,
    "h": 16.8,
    "px": 14,
    "c": "#eef8ff",
    "b": false,
    "m": false,
    "a": "C",
-   "wrap": false
+   "wrap": false,
+   "hidden": true
   },
   {
    "r": "Viewport",
-   "t": "渲染：几何",
-   "x": 206.0,
+   "t": "渲染：赛车线",
+   "x": 164.0,
    "y": 66.6,
-   "w": 90.0,
+   "w": 104.0,
    "h": 16.8,
    "px": 14,
    "c": "#ffffff",
@@ -631,30 +630,32 @@
   {
    "r": "Viewport",
    "t": "宽度：世界尺寸",
-   "x": 302.0,
+   "x": 274.0,
    "y": 66.6,
-   "w": 118.0,
+   "w": 106.0,
    "h": 16.8,
    "px": 14,
    "c": "#eef8ff",
    "b": false,
    "m": false,
    "a": "C",
-   "wrap": false
+   "wrap": false,
+   "hidden": true
   },
   {
    "r": "Viewport",
    "t": "宽度：按车道比例",
-   "x": 426.0,
+   "x": 274.0,
    "y": 66.6,
-   "w": 132.0,
+   "w": 120.0,
    "h": 16.8,
    "px": 14,
    "c": "#eef8ff",
    "b": false,
    "m": false,
    "a": "C",
-   "wrap": false
+   "wrap": false,
+   "hidden": true
   },
   {
    "r": "Viewport",

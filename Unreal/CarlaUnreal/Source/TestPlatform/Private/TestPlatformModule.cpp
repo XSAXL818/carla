@@ -12,6 +12,7 @@
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GenericPlatform/GenericWindow.h"
@@ -314,6 +315,12 @@ void FTestPlatformModule::StartupModule()
 	PollHandle = FTSTicker::GetCoreTicker().AddTicker(
 		FTickerDelegate::CreateRaw(this, &FTestPlatformModule::TickSessionPoll), 0.2f);
 
+	// A PIE session's objects are marked garbage and then checked for stale
+	// references inside UEditorEngine::EndPlayMap, before any ticker runs, so
+	// the release hangs off the engine's own PIE-ended delegate.
+	PIEEndedHandle = FWorldDelegates::OnPIEEnded.AddRaw(
+		this, &FTestPlatformModule::OnPIEEnded);
+
 	if (IConsoleManager::Get().FindConsoleObject(TEXT("TestPlatform.Panel")) == nullptr)
 	{
 		IConsoleManager::Get().RegisterConsoleCommand(
@@ -597,8 +604,56 @@ void FTestPlatformModule::HoloActionFromConsole(const TArray<FString>& Args)
 	HoloHost->DumpStateToLog();
 }
 
+void FTestPlatformModule::OnPIEEnded(UGameInstance* EndedInstance)
+{
+	// UEditorEngine::EndPlayMap marks every PIE world and game instance as
+	// garbage right after this delegate, collects, and then asserts when one of
+	// them is still reachable. A TStrongObjectPtr in a host that outlives the
+	// session is exactly such a reference, and nothing ticks in between -- so
+	// the release has to happen here.
+	UGameViewportClient* ViewportClient = (GEngine != nullptr) ? GEngine->GameViewport : nullptr;
+	if (ViewportClient != nullptr && bPanelAdded)
+	{
+		// Take off what was actually added, and never through EnsureShell(): that
+		// would build a fresh widget whose outer is the game instance that is
+		// about to be collected.
+		if (bHoloMode && HoloHost.IsValid())
+		{
+			if (TSharedPtr<SWidget> Shell = HoloHost->BuiltShell())
+			{
+				ViewportClient->RemoveViewportWidgetContent(Shell.ToSharedRef());
+			}
+		}
+		else if (UI.IsValid())
+		{
+			ViewportClient->RemoveViewportWidgetContent(UI.ToSharedRef());
+		}
+	}
+	if (HoloHost.IsValid())
+	{
+		HoloHost->Detach();
+		HoloHost.Reset();
+	}
+	if (UI.IsValid())
+	{
+		UI->ReleaseWorldObjects();
+	}
+	bPanelAdded = false;
+	CachedViewportClient.Reset();
+	LockedWindow.Reset();
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("PIE ended (%s): released the cockpit widget, the panel's world objects and the viewport binding before the session is collected"),
+		*GetNameSafe(EndedInstance));
+	GLog->Flush();
+}
+
 void FTestPlatformModule::ShutdownModule()
 {
+	if (PIEEndedHandle.IsValid())
+	{
+		FWorldDelegates::OnPIEEnded.Remove(PIEEndedHandle);
+		PIEEndedHandle.Reset();
+	}
 	for (FTSTicker::FDelegateHandle* Handle : { &RuntimeHandle, &PollHandle })
 	{
 		if (Handle->IsValid())
