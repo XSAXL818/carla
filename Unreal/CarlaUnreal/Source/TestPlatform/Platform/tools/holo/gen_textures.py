@@ -312,14 +312,22 @@ def gen_viewport():
             for i, nm in enumerate(tag):
                 hs(nm, RX, RY, out[i][0], y, out[i][1], 26)
         return x
-    row(30, [('▶ 城市环线 0.40 km', {'active': True}), '干道直行 0.63 km', '跨图长途 0.75 km', '路口穿行 0.91 km'],
+    # The four route chips share one deep background. The selected one used
+    # to be the only chip with a pale cyan fill, and that fill was baked into
+    # the first chip only -- so switching routes moved the bright label while
+    # the pale background stayed behind, and white text on that pale fill was
+    # hard to read. The selection is now drawn at runtime (a cyan frame and a
+    # cyan bold label on the chosen chip), so every chip keeps the same deep
+    # background and every label stays legible.
+    row(30, ['▶ 城市环线 0.40 km', '干道直行 0.63 km', '跨图长途 0.75 km', '路口穿行 0.91 km'],
         tag=['RouteChip0', 'RouteChip1', 'RouteChip2', 'RouteChip3'])
     # The row keeps the route hint and the renderer chip. The racing width's
     # value chip and the two width-mode chips are gone: their registrations stay
     # (hidden) so the 140 text blocks keep their indices, and the renderer chip
-    # offers only the two renderers the cockpit can paint.
-    row(62, [('◉ 路径提示 · 显示中', {'active': True, 'teal': True}), ('35', {}, 'hidden'),
-             ('渲染：赛车线', {'active': True}), ('宽度：世界尺寸', {}, 'hidden'),
+    # offers only the two renderers the cockpit can paint. Both chips get the
+    # same deep background for the same reason as the route chips above.
+    row(62, ['◉ 路径提示 · 显示中', ('35', {}, 'hidden'),
+             '渲染：赛车线', ('宽度：世界尺寸', {}, 'hidden'),
              ('宽度：按车道比例', {}, 'hidden')],
         tag=['RouteHint', 'RouteRenderer'])
     row(94, ['◎ 自定义 road / lane / s'])

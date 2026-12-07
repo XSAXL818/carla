@@ -462,13 +462,23 @@ async def post_route_view_rect(request: Request):
         if float(viewport[0]) <= 0.0 or float(viewport[1]) <= 0.0:
             raise HTTPException(status_code=400, detail="viewport_px 必须大于 0")
 
+    before_rect = session_runner._route_view_rect_snapshot()
+    before_viewport = session_runner._route_view_rect_viewport_snapshot()
     stored = session_runner._route_view_rect_update(rect, viewport)
 
     # Re-frame the live preview, but not by touching the camera from this
     # thread: a load in flight owns the pose and would overwrite it. The session
     # recomputes on its own tick when the rect changed (see the tick loop).
+    # Only when it *changed*: the cockpit reports its free band as a
+    # heartbeat (it is a constant of the design, so the value is the same every
+    # time), and re-framing on every heartbeat would throw away a view the
+    # operator had panned or zoomed by hand. A changed rectangle or a changed
+    # viewport size (the fit is a pixel computation) is a real change.
+    changed = (before_rect != stored
+               or before_viewport != session_runner._route_view_rect_viewport_snapshot())
+
     session = session_runner.manager.current()
-    if session is not None:
+    if session is not None and changed:
         session.request_preview_reframe()
 
     return {

@@ -3749,6 +3749,16 @@ class Session:
                 # The previous preset's line is still on screen; ask the tick
                 # loop to wipe it so only the newly selected route is visible.
                 self._route_clear_pending = True
+                # The route just changed, so the overview pose that frames it
+                # is stale: the camera still shows the old route's bounds. Re-
+                # frame from the new points, so the new route is what the
+                # operator sees.
+                #
+                # The fit uses *every* point of the plan (the plan is the whole
+                # route, walked lane by lane), so a route that closes a polygon
+                # is framed by its whole extent, not by its first and last
+                # waypoint.
+                self.request_preview_reframe()
             elif preset_id != previous_preset:
                 # No live world (the session already stopped), so the new
                 # preset's geometry cannot be built here. The kept polyline

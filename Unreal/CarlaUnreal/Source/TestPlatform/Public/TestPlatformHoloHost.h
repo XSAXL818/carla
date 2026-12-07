@@ -75,6 +75,13 @@ public:
 	 */
 	void BuildMapCardList(SCanvas& Canvas);
 
+	/**
+	 * Stores the selection frame of a route chip. The overlay builds the
+	 * frames (the artwork cannot: which chip is chosen changes at runtime)
+	 * and hands them over here.
+	 */
+	void SetRouteChipFrame(int32 Index, TSharedPtr<SWidget> Frame);
+
 	/** Per-frame work: the panel's refresh, then the live text. */
 	void Tick(float DeltaSeconds);
 
@@ -141,11 +148,15 @@ private:
 		Teal,          // teal, regular
 		Muted,         // the baked muted colour, regular
 		ActiveRegular, // white, regular
+		Chosen,        // cyan, bold -- the route chip that is currently selected
 	};
 
 	void BuildWidget();
 	void CacheTextBlocks();
 	void RefreshTexts();
+	/** Shows the cyan frame on the chosen route chip and hides it on the rest.
+	 *  INDEX_NONE means no route is chosen, so no frame is shown at all. */
+	void UpdateRouteChipFrames(int32 ChosenIndex);
 	/** Repaints the map cards: the selected one gets the bright frame and the
 	 *  ACTIVE tag, the others the dim frame. */
 	void UpdateMapCards();
@@ -209,6 +220,23 @@ private:
 	TSharedPtr<SImage> MapCardShots[4];
 	TSharedPtr<STextBlock> MapCardNames[4];
 	TSharedPtr<SWidget> MapCardBadges[4];
+
+	/**
+	 * The cyan frame that marks the selected route chip. The four chips share
+	 * one baked background now, so the selection cannot be a baked fill any
+	 * more: it is a frame drawn over the chosen chip, and only one frame is
+	 * ever visible.
+	 */
+	TSharedPtr<SWidget> RouteChipFrames[4];
+
+	/**
+	 * The last viewport size the cockpit's free 3D band was reported in. The
+	 * backend's framing is a pixel computation, so a new size means the
+	 * report has to be sent again.
+	 */
+	FIntPoint LastReportedViewportSize = FIntPoint::ZeroValue;
+	/** When the free 3D band was last reported to the backend. */
+	double LastViewRectReportAt = 0.0;
 
 	/** Points a brush at an asset, pins the texture, and fixes the draw size. */
 	void SetMapCardBrush(FSlateBrush& Brush, TStrongObjectPtr<UTexture2D>& KeepAlive,

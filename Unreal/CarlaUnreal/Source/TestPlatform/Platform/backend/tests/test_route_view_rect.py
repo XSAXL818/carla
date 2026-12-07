@@ -644,3 +644,107 @@ class OverviewWidthCalibrationTest(_RectTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RouteSwitchReframeTest(unittest.TestCase):
+    """Switching the route has to re-frame the overview.
+
+    The pose that frames the old route's bounds shows the wrong ground, so a
+    preset switch must ask for a new one. This is what makes "select a route
+    and the map shows exactly that route" true: without the re-frame the
+    camera keeps the pose of the route the operator just replaced, and the
+    new route is framed by whatever the old pose happened to cover.
+    """
+
+    def setUp(self):
+        session_runner._route_view_rect_update(
+            {"x": 0.157, "y": 0.190, "w": 0.629, "h": 0.195}, [1920, 1019])
+
+    def tearDown(self):
+        session_runner._route_view_rect_update(None)
+
+    @staticmethod
+    def _session_with_route(points):
+        road = _FakeMap()
+        road.waypoints = [_FakeWaypoint(-1000.0, -1000.0),
+                          _FakeWaypoint(1028.0, 1028.0)]
+        session = _bare_session(road, points)
+        session.state = "preview"
+        session.config = {"route": {}}
+        session.route_waypoints = []
+        session._plan = []
+        session._plan_snapshot = []
+        session._route_clear_pending = False
+        session._preview_reframe_pending = False
+        session._resolve_route = lambda: []
+        session._build_plan = lambda: []
+        session._route_points_to_cache = list(points)
+        session._cache_route_points = lambda: setattr(
+            session, "_route_points", list(session._route_points_to_cache))
+        session.status = lambda: {}
+        return session
+
+    def test_a_preset_switch_asks_for_a_new_framing(self):
+        old = [_FakeLocation(-111.1, -68.7)]
+        new = [_FakeLocation(300.0, 400.0), _FakeLocation(900.0, 1200.0)]
+        session = self._session_with_route(old)
+        # The switch installs the new route's points.
+        session._route_points_to_cache = new
+        session.set_route(preset_id="other")
+        # A live session owns the pose, so the switch raises the flag and the
+        # tick loop recomputes on its next tick.
+        self.assertTrue(session._preview_reframe_pending)
+
+    def test_the_new_framing_uses_the_new_routes_points(self):
+        """Every point of the new route counts: the bounds are its extent."""
+        old = [_FakeLocation(-111.1, -68.7)]
+        new = [_FakeLocation(300.0, 400.0), _FakeLocation(900.0, 1200.0)]
+        session = self._session_with_route(old)
+        # The switch installs the new route's points.
+        session._route_points_to_cache = new
+        session.set_route(preset_id="other")
+        session._reframe_preview_if_asked()
+        self.assertEqual(session._preview_framing["source"], "route")
+        bounds = session._preview_framing["bounds_m"]
+        self.assertAlmostEqual(bounds[0], 300.0, places=3)
+        self.assertAlmostEqual(bounds[1], 400.0, places=3)
+        self.assertAlmostEqual(bounds[2], 900.0, places=3)
+        self.assertAlmostEqual(bounds[3], 1200.0, places=3)
+
+
+class ViewRectHeartbeatTest(_RectTestBase):
+    """The cockpit reports its free band as a heartbeat; only a change re-frames.
+
+    The cockpit's band is a constant of the design, so it reports the same
+    rectangle every two seconds. Re-framing on every heartbeat would throw
+    away a view the operator had panned or zoomed by hand -- the camera would
+    snap back under the pointer. A changed rectangle, or a changed viewport
+    size (the fit is a pixel computation), is a real change and does re-frame.
+    """
+
+    RECT = {"x": 0.2, "y": 0.2, "w": 0.6, "h": 0.6}
+
+    def test_the_same_rect_twice_reframes_once(self):
+        session = _RecordingSession()
+        body = dict(self.RECT, viewport_px=[1920, 1080])
+        self.post(body, manager=_OneSession(session))
+        self.assertEqual(session.reframes, 1)
+        self.post(body, manager=_OneSession(session))
+        self.assertEqual(session.reframes, 1)
+
+    def test_a_changed_rect_reframes_again(self):
+        session = _RecordingSession()
+        self.post(dict(self.RECT, viewport_px=[1920, 1080]),
+                  manager=_OneSession(session))
+        self.post(dict(self.RECT, x=0.3, viewport_px=[1920, 1080]),
+                  manager=_OneSession(session))
+        self.assertEqual(session.reframes, 2)
+
+    def test_a_changed_viewport_reframes_again(self):
+        """The fit is a pixel computation, so a new window size is a change."""
+        session = _RecordingSession()
+        self.post(dict(self.RECT, viewport_px=[1920, 1080]),
+                  manager=_OneSession(session))
+        self.post(dict(self.RECT, viewport_px=[1600, 900]),
+                  manager=_OneSession(session))
+        self.assertEqual(session.reframes, 2)

@@ -18,6 +18,8 @@
 #include "TestPlatformLog.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -484,6 +486,52 @@ private:
 		TSharedRef<SCanvas> Canvas = SNew(SCanvas);
 		const TWeakPtr<FTestPlatformHoloHost> HostWeak = Host;
 
+		// The cyan frame that marks a chosen chip. Four thin edges rather than
+		// a filled box: a fill would cover the label underneath it. The brush
+		// is a process level static, because the border only keeps a raw
+		// pointer to it.
+		static const TSharedRef<FSlateBrush> CyanBrush = []
+		{
+			TSharedRef<FSlateBrush> Brush = MakeShared<FSlateBrush>(
+				*FCoreStyle::Get().GetBrush("WhiteBrush"));
+			Brush->TintColor = FSlateColor(FLinearColor(0.133f, 0.827f, 0.933f, 1.f));
+			return Brush;
+		}();
+		auto MakeEdge = []()
+		{
+			return SNew(SBorder)
+				.BorderImage(&CyanBrush.Get())
+				.Padding(0.f);
+		};
+		auto MakeFrame = [MakeEdge]()
+		{
+			return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				SNew(SBox).WidthOverride(1.5f)[MakeEdge()]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SBox).HeightOverride(1.5f)[MakeEdge()]
+				]
+				+ SVerticalBox::Slot().FillHeight(1.f)
+				[
+					SNullWidget::NullWidget
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SBox).HeightOverride(1.5f)[MakeEdge()]
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				SNew(SBox).WidthOverride(1.5f)[MakeEdge()]
+			];
+		};
+
 		auto AddHotspot = [&Canvas, HostWeak](const FHoloRect& Rect,
 			TFunction<void(FTestPlatformHoloHost&)> Action)
 		{
@@ -525,10 +573,47 @@ private:
 		}
 
 		// ---- route chips (viewport, first row) -------------------------------
+		// The four chips share one deep background now, so the chosen one is
+		// marked with a cyan frame that lives in this overlay: the artwork
+		// cannot draw it, because which chip is chosen changes at runtime.
+		// Exactly one frame is visible at a time, so the four options stay
+		// exclusive. The frame is four thin edges rather than a filled box,
+		// because a fill would cover the label underneath it.
+		{
+			if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+			{
+				for (int32 i = 0; i < 4; ++i)
+				{
+					const FHoloRect Rect = HoloGeo::RouteChips[i];
+					TSharedRef<SWidget> FrameWidget = MakeFrame();
+					Canvas->AddSlot()
+						.Position(FVector2D(Rect.X, Rect.Y))
+						.Size(FVector2D(Rect.W, Rect.H))
+						[
+							FrameWidget
+						];
+					Pinned->SetRouteChipFrame(i, FrameWidget);
+				}
+			}
+		}
 		for (int32 i = 0; i < 4; ++i)
 		{
 			AddHotspot(HoloGeo::RouteChips[i],
 				[i](FTestPlatformHoloHost& H) { H.OnSelectRoutePreset(i); });
+		}
+
+		// ---- the renderer chip -----------------------------------------------
+		// The renderer chip names the renderer that is in force, and the two
+		// renderers are exclusive, so it carries the same chosen mark as a
+		// selected route chip: a cyan frame plus a cyan bold label.
+		{
+			const FHoloRect Rect = HoloGeo::RouteRenderer;
+			Canvas->AddSlot()
+				.Position(FVector2D(Rect.X, Rect.Y))
+				.Size(FVector2D(Rect.W, Rect.H))
+				[
+					MakeFrame()
+				];
 		}
 
 		// ---- route switches (viewport, second row) ---------------------------
@@ -715,6 +800,41 @@ void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 				*Current);
 		}
 	}
+	// The panel is headless, so its catcher never measures the free 3D area
+	// and the backend never learns where the operator can see: it then frames
+	// the overview for the whole road network, and a route inside a 2 km map
+	// is a speck in it. The cockpit knows its own free band (it is a constant
+	// of the design), so it reports that band instead -- and it reports it
+	// again whenever the viewport size changes, because the backend's fit is a
+	// pixel computation. A slow heartbeat covers the rest: the backend can
+	// come up after the first report, and a report that failed is never
+	// retried by the module.
+	if (P->OnViewRectChanged)
+	{
+		FIntPoint ViewportSize = FIntPoint::ZeroValue;
+		if (GEngine != nullptr && GEngine->GameViewport != nullptr
+			&& GEngine->GameViewport->Viewport != nullptr)
+		{
+			ViewportSize = GEngine->GameViewport->Viewport->GetSizeXY();
+		}
+		// The heartbeat is 30 s, not 2 s: a backend that still re-frames on
+		// every report (one that has not been restarted since the "only a
+		// changed rect re-frames" fix) would otherwise throw away a view the
+		// operator panned by hand, every few seconds. On a current backend the
+		// heartbeat costs one POST and changes nothing.
+		const bool bSizeChanged = ViewportSize != LastReportedViewportSize;
+		if (ViewportSize.X > 0 && ViewportSize.Y > 0
+			&& (bSizeChanged || Now - LastViewRectReportAt >= 30.0))
+		{
+			LastReportedViewportSize = ViewportSize;
+			LastViewRectReportAt = Now;
+			const FVector4 Band = FreeViewRect();
+			P->OnViewRectChanged(Band, FVector2D(ViewportSize.X, ViewportSize.Y));
+			UE_LOG(LogTestPlatformHolo, Log,
+				TEXT("cockpit: reported the free 3D band (%.3f,%.3f,%.3f,%.3f) in %dx%d px"),
+				Band.X, Band.Y, Band.Z, Band.W, ViewportSize.X, ViewportSize.Y);
+		}
+	}
 	RefreshTexts();
 }
 
@@ -889,6 +1009,13 @@ void FTestPlatformHoloHost::SetEmphasis(int32 Index, EEmphasis Emphasis)
 		Font.TypefaceFontName = FName("Bold");
 		Color = FLinearColor::White;
 		break;
+	case EEmphasis::Chosen:
+		// The chosen route chip sits on a deep background, so a bright cyan
+		// bold label reads at a glance and cannot be confused with the
+		// regular white labels of the other three chips.
+		Font.TypefaceFontName = FName("Bold");
+		Color = FLinearColor(0.133f, 0.827f, 0.933f, 1.f);
+		break;
 	case EEmphasis::ActiveRegular:
 		Font.TypefaceFontName = FName("Regular");
 		Color = FLinearColor::White;
@@ -898,8 +1025,10 @@ void FTestPlatformHoloHost::SetEmphasis(int32 Index, EEmphasis Emphasis)
 		Color = FLinearColor(0.176f, 0.831f, 0.749f, 1.f);
 		break;
 	case EEmphasis::Muted:
+		// Lifted a little: the chips carry a deep background now, and the
+		// old muted grey was too close to it to read.
 		Font.TypefaceFontName = FName("Regular");
-		Color = FLinearColor(0.337f, 0.451f, 0.549f, 1.f);
+		Color = FLinearColor(0.451f, 0.573f, 0.686f, 1.f);
 		break;
 	case EEmphasis::Idle:
 	default:
@@ -1207,6 +1336,30 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 		];
 }
 
+void FTestPlatformHoloHost::SetRouteChipFrame(int32 Index, TSharedPtr<SWidget> Frame)
+{
+	if (Index >= 0 && Index < UE_ARRAY_COUNT(RouteChipFrames))
+	{
+		RouteChipFrames[Index] = Frame;
+	}
+}
+
+void FTestPlatformHoloHost::UpdateRouteChipFrames(int32 ChosenIndex)
+{
+	for (int32 i = 0; i < UE_ARRAY_COUNT(RouteChipFrames); ++i)
+	{
+		if (!RouteChipFrames[i].IsValid())
+		{
+			continue;
+		}
+		// HitTestInvisible: the frame marks the chip, it must never eat the
+		// click that selects it.
+		RouteChipFrames[i]->SetVisibility(i == ChosenIndex
+			? EVisibility::HitTestInvisible
+			: EVisibility::Collapsed);
+	}
+}
+
 void FTestPlatformHoloHost::UpdateMapCards()
 {
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
@@ -1318,13 +1471,23 @@ void FTestPlatformHoloHost::RefreshTexts()
 	UpdateMapCards();
 
 	// ---- route chips -------------------------------------------------------
+	// One chip at a time: the chosen one gets the cyan label and the cyan
+	// frame, the other three stay regular. Both marks come from the same
+	// comparison, so the frame can never sit on a chip that is not the
+	// chosen one.
+	int32 ChosenRoute = INDEX_NONE;
 	for (int32 i = 0; i < 4; ++i)
 	{
 		if (Presets.IsValidIndex(i))
 		{
 			SetText(Text::RouteChip0 + i, P->PresetLabel(Presets[i]));
+			const bool bChosen = Presets[i].Id == P->Config.RoutePresetId;
 			SetEmphasis(Text::RouteChip0 + i,
-				Presets[i].Id == P->Config.RoutePresetId ? EEmphasis::Active : EEmphasis::Idle);
+				bChosen ? EEmphasis::Chosen : EEmphasis::Idle);
+			if (bChosen)
+			{
+				ChosenRoute = i;
+			}
 		}
 		else
 		{
@@ -1332,13 +1495,17 @@ void FTestPlatformHoloHost::RefreshTexts()
 			SetEmphasis(Text::RouteChip0 + i, EEmphasis::Idle);
 		}
 	}
+	UpdateRouteChipFrames(ChosenRoute);
 	SetText(Text::RouteHint, P->bShowRoute
 		? TEXT("◉ 路径提示 · 显示中")
 		: TEXT("◉ 路径提示 · 已隐藏"));
 	SetEmphasis(Text::RouteHint, P->bShowRoute ? EEmphasis::Teal : EEmphasis::Muted);
 	SetText(Text::RacingWidth, FString::Printf(TEXT("%.1f"), P->RacingWidthM));
 	SetText(Text::Renderer, RendererLabel(P->RendererValue));
-	SetEmphasis(Text::Renderer, EEmphasis::ActiveRegular);
+	// The renderer chip is the one that is in force, so it wears the chosen
+	// mark: a cyan bold label on the deep chip background, with the cyan
+	// frame drawn over it by the overlay.
+	SetEmphasis(Text::Renderer, EEmphasis::Chosen);
 	const bool bWorldWidth = P->RacingWidthMode != TEXT("lane_ratio");
 	SetEmphasis(Text::WidthWorld, bWorldWidth ? EEmphasis::ActiveRegular : EEmphasis::Idle);
 	SetEmphasis(Text::WidthLane, bWorldWidth ? EEmphasis::Idle : EEmphasis::ActiveRegular);
