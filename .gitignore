@@ -58,3 +58,8 @@ Unreal/CarlaUnreal/Source/TestPlatform/Platform/**/__pycache__/
 Unreal/CarlaUnreal/Source/TestPlatform/Platform/**/*.py[cod]
 Unreal/CarlaUnreal/Source/TestPlatform/Platform/runs/
 Unreal/CarlaUnreal/Source/TestPlatform/Platform/backend/data/cache/
+
+# One-off calibration scripts from the round-15 probe: temporary, not
+# product code, never committed.
+Unreal/CarlaUnreal/Source/TestPlatform/_r15_cal.py
+Unreal/CarlaUnreal/Source/TestPlatform/Platform/backend/_r15_model.py

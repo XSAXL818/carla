@@ -35,6 +35,21 @@ Plugins/Carla/Saved
 # -> save_map(copy) -> load_map(copy) -> place ARacingLineActor -> save_current_level().
 /Content/PathLine/L_Town10HD_Tune.umap
 
+# Probe-only assets stay local: the round-10 probe level and the round-6
+# tuning instances (tasks/T-012.md, Docs/UI-MIGRATION-BRIEF.md). Listed one
+# by one on purpose -- the shipped racing-line assets sitting next to them
+# (L_PathLineTest.umap, MI_RacingPath*, MI_PathLine*) must stay tracked.
+/Content/PathLine/L_PmcProbe.umap
+/Content/PathLine/MI_R6H_00.uasset
+/Content/PathLine/MI_R6H_01.uasset
+/Content/PathLine/MI_R6H_02.uasset
+/Content/PathLine/MI_R6H_03.uasset
+/Content/PathLine/MI_R6H_04.uasset
+/Content/PathLine/MI_R6H_05.uasset
+# Probe widget from the round-15 UI checks (WBP_Probe.uasset): the whole
+# Scratch folder holds probe widgets only, so it stays local too.
+/Content/TestPlatform/UI/Holo/Scratch/
+
 # Acceptance *evidence* (screenshots, logs, capture scripts, 50-400 MB per round)
 # stays on the machine that produced it. What GitHub has to carry is the code, the
 # docs and the assets needed to build on another machine -- not the pictures that

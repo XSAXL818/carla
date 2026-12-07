@@ -6,7 +6,7 @@
 
 ---
 
-## B1 🔴 天气接口返回 400 Bad Request
+## B1 ✅ 天气接口返回 400 Bad Request（已修复 · 2026-12-07 对账核实）
 
 **现象**：界面上切换天气，后端日志出现
 ```
@@ -37,9 +37,17 @@ if preset == "custom" and weather_cfg.get("custom"):
 
 **影响面**：天气自定义功能完全不可用；A2 任务的前置阻塞。
 
+**已修复（2026-12-07 对账核实）**：原根因描述的是旧代码路径，已不存在。
+
+- **代码现状**：`session_runner.py:1718` 的 `_resolve_weather_params(preset, custom)` 是 **world-free 校验**（模块级、不碰 world），`custom` 走 `:1739` 的 `_custom_weather_params(custom)` —— 空/缺 `custom` 时以 `carla.WeatherParameters.ClearNoon` 为基线逐字段填充，**不再因为 `custom` 为空而落到 `getattr(carla.WeatherParameters, "custom")` → `None` → 400**。未知键与非有限数值改为**报错并点名 offending key**，不再静默丢弃。
+- **修复提交**：`4eb2a79fd`（2026-11-30 07:37，"weather writes validated before any session destruction or world apply"）、`1ee27bace`（2026-11-30 03:52，"修复自定义天气空参、首次路线规划未就绪与同步子步参数三处缺陷"）。
+- **验收证据**：`acceptance/25-20261129-231723.md`（自定义天气空参 → PASS）、`acceptance/26-20261129-235812.md`（天气非法值的当场拒绝 / 会话不被破坏 / 布尔值拒绝 → PASS）、`acceptance/27-20261130T041811Z.md`（回归 → PASS）、`acceptance/20261201T0926Z-weather-custom.md`（自定义天气独立验收，首行 `verdict: PASS`；实测非法值返回 `HTTP 400 {"detail": "weather.custom.precipitation 应在 0–100 之间，收到 150"}` —— 文案已从"未知天气预设"改为指名 offending key）。
+- **原建议修法第 2 条（界面须提交完整 custom 字典）**：已由后端基线化取代，界面不再需要为"空 custom"兜底。
+- **影响面**：已消除。
+
 ---
 
-## B2 🟡 路线首次规划全部失败，重试才成功
+## B2 ✅ 路线首次规划全部失败，重试才成功（已修复 · 2026-12-07 对账核实）
 
 **现象**：新建会话后，第一次规划结果为空：
 ```
@@ -61,9 +69,16 @@ if preset == "custom" and weather_cfg.get("custom"):
 
 **影响面**：第一次进预览时路线可能不显示、`/start` 可能拿到空计划；用户会看到"路线没出来"，重试才好。
 
+**已修复（2026-12-07 对账核实）**：
+
+- **代码现状**：`session_runner.py:2434` 已有 `_wait_for_map_ready()` —— 规划前先做**有界等待**：拓扑图非空（`trace_route` 走的边）**且**首个预设航点能解析，才算地图就绪；上限 `MAP_READY_TIMEOUT_S = 30.0`（`:675`），轮询间隔 `MAP_READY_POLL_S`。就绪后仍解析不了的航点就是**真·预设问题**，日志分开报（`map_ready` 通过/等待上限/尝试次数/可解析航点数），不再把两者混为一谈。
+- **修复提交**：`1ee27bace`（2026-11-30 03:52，含"首次路线规划未就绪"）。
+- **验收证据**：`acceptance/25-20261129-231723.md` §2「三次冷启动的首次进场」（实测三次均 `map_ready: 地图就绪检查：通过，等待上限 30 s，实际 0.00 s，尝试 1 次，航点 24/24 可解析，拓扑 200`）；`acceptance/27-20261130T041811Z.md` 回归 PASS。
+- **影响面**：已消除。
+
 ---
 
-## B3 🟡 同步模式子步参数不匹配
+## B3 ✅ 同步模式子步参数不匹配（已修复 · 2026-12-07 对账核实）
 
 > **编号说明（2026-12-03）**：本条是**后端**的同步模式子步参数问题。用户口头提过的「B3 停止按钮点击不生效」是**面板**问题，不是本条，已另立为下方的 **B13**。两条历史上都被叫过 B3，此后引用一律用编号，不再用「B3」泛指。
 
@@ -81,6 +96,14 @@ Be very careful about that, the time deltas are not guaranteed.
 **建议修法**：在 `_set_settings()` 里显式设置 `max_substep_delta_time`（如 0.01）与 `max_substeps`（如 10），使 `0.01 × 10 = 0.1 >= 0.05`；或者把 `fixed_delta_seconds` 提到 0.1 并相应调整 `max_substeps`。
 
 **影响面**：物理时间步不保证准确 → 速度/位置/碰撞的数值可信度下降；也可能是"仿真时钟只有 0.14–0.8× 实时"的成因之一。
+
+**已修复（2026-12-07 对账核实）**：
+
+- **代码现状**：`session_runner.py:765` `MAX_SUBSTEPS = 16`（硬上限，引擎要求 `max_substeps ∈ [1,16]`），`:764` `PHYSICS_SUBSTEP_S = 0.01`；写设置处 `:2105-2106` **显式**设 `settings.max_substep_delta_time = substep_dt` 与 `settings.max_substeps = substeps`（`substeps = max(1, min(MAX_SUBSTEPS, ceil(delta / PHYSICS_SUBSTEP_S)))`），**不再依赖 CARLA 默认值**，两条约束（`fixed_delta_seconds ≤ max_substep_delta_time × max_substeps`、`1 ≤ max_substeps ≤ 16`）由构造保证。
+- **修复提交**：`1ee27bace`（2026-11-30 03:52，含"同步子步参数"）。
+- **验收证据**：`acceptance/24-20261129-201945.md` §3（1–100 Hz 全域两条约束成立：1981 个速率静态复算 0 违规；1/5/20/100 Hz 实跑零警告；并做了控制实验证明警告通道本身是活的，所以"没有警告"是有效证据）、`acceptance/25-20261129-231723.md` §3（1966 个速率 0 违规）、`acceptance/26-20261129-235812.md`（`t5_substeps.py` 静态 1966 个频率 + 三个真实频率全过）、`acceptance/27-20261130T041811Z.md` 回归 PASS。
+- **注意（与本条不同的另一件事）**：`Docs/BUGS-PENDING.md` 里另有独立小节「`World::ApplySettings: After 30 attemps`」——那是 1 Hz 慢放时的另一条警告，**不在本条范围**，其边界仍未定位，按该小节的结论暂不修。
+- **影响面**：已消除。
 
 ---
 
@@ -151,7 +174,7 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 
 ---
 
-## B8 ⚪ N2 竞态窗口：预览预期可能被旧错误清掉
+## B8 ✅ N2 竞态窗口：预览预期可能被旧错误清掉（已修复 · 2026-12-07 对账核实）
 
 **现象**：`ExpectedPreviewMap` 在 POST 之前设置，而任何 `state == "error"` 的轮询都会清掉它。若此时存在**上一次会话遗留的 error 状态**，一个落在窗口内的轮询会误清掉本次合法的预览预期。
 
@@ -160,6 +183,13 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 **建议修法**：清掉预期时校验 error 是否属于**当前** session/请求；或给预览预期加一个请求序号，只有同序号的错误才清。
 
 **影响面**：极窄，暂不影响使用。
+
+**已修复（2026-12-07 对账核实）**：按原建议修法实现了——**清掉预期时校验 error 是否属于当前请求**。
+
+- **代码现状**：`Private/TestPlatformModule.cpp:696` 把 `POST /sessions/preview_map` 回执里的**新会话 id** 存进 `PreviewSessionId`；判定处 `:2991-2997` 为 `bIsRequestSession = !PreviewSessionId.IsEmpty() && PolledSessionId == PreviewSessionId` —— **只有属于"这次请求自己创建的会话"的 error 才清期望**，旧会话迟到的 error、别的会话的 error 一律保留。请求在飞行中（回执未到）时 `PreviewSessionId` 为空，同样保留；另有 300 s 时效兜底。
+- **修复提交**：`6b05e7678`（2026-12-07 10:20，"全息座舱新界面，并修复闸门竞态与窗口尺寸钉死"）。
+- **验收证据**：`acceptance/2026-12-07T0145Z-holo-cockpit-gate-race-and-window-lock.md`（首行 `verdict: PASS`）。该报告用`delay-proxy.ps1` 造出旧竞态时序（`/sessions/current` 压后 6 s），日志实证旧会话 error 被保留（`panel gate: keeping the expected preview Town10HD: the error is from session 20261207-094421-6577c3, which is not the session this request created () (B8)`），并在最终二进制上补验了反向分支（请求自己的会话 error → 期望照旧被清掉）。
+- **影响面**：已消除。
 
 ---
 
