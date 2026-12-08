@@ -1284,19 +1284,15 @@ void FTestPlatformHoloHost::BuildWidget()
 		SetVisible(Index, false);
 	}
 
-	// The viewport's English title band is gone as well (the operator's
-	// call): it is collapsed here and gen_textures.py marks the same one
-	// hidden, so the asset and the runtime agree on what is gone. Its
-	// registration stays -- the 140 text blocks are an index contract.
+	// The viewport's English title band is gone (the operator's call),
+	// but the registration is not: T030 carries the region's name now
+	// ("地图预览口", see gen_textures.py), so this block is visible again.
+	// It stays where it is -- the 140 text blocks are an index contract.
 	//
 	// The header's wordmark is gone too, but its three text blocks (T000..
 	// T002) did not disappear with it: they carry the three header tabs now
 	// (see Text::Tab0), because a new registration would have to be
 	// appended and the contract may not be stretched.
-	for (const int32 Index : { 30 })
-	{
-		SetVisible(Index, false);
-	}
 }
 
 void FTestPlatformHoloHost::CacheTextBlocks()

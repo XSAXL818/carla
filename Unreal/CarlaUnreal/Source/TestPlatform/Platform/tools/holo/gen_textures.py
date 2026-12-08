@@ -239,7 +239,7 @@ def gen_left():
     # -- and hides the last one itself; the first two are what the map column
     # is identified by, so they are excluded from the hidden sweep below.
     title_start = len(TEXTS)
-    section_title2(L, 10, 10, '01', '空间数字孪生 · 地图矩阵', 'SPATIAL DIGITAL TWIN · MAP MATRIX', 'Left')
+    section_title2(L, 10, 10, '01', '地图卡片', 'MAP CARDS', 'Left')
     keep_visible = {title_start, title_start + 1}
 
     # the search box's caption (the box itself is gone)
@@ -320,14 +320,18 @@ def gen_viewport():
     for path in [[(2, 58), (2, 18), (18, 2), (64, 2)], [(936, 2), (982, 2), (998, 18), (998, 58)],
                  [(998, 382), (998, 422), (982, 438), (936, 438)], [(64, 438), (18, 438), (2, 422), (2, 382)]]:
         L.line([(sx(a), sy(b)) for a, b in path], col(CYAN), 2.6)
-    # 视口顶部那条英文横幅连同它的梯形底框一起去掉了（运营方的要求）：
+    # 视口顶部原来的英文横幅连同它的梯形底框一起去掉了（运营方的要求）：
     # 视口上边缘不再压着一条装饰条，3D 画面直接顶到框线。
-    # 英文文本的登记保留（140 个 TextBlock 是索引契约：T030），只打 hidden
-    # 标记；UMG 侧由 apply_layout.py 收成 Collapsed。
-    tw = 460
-    t = '3D HOLOGRAPHIC DIGITAL TWIN SIMULATION VIEWPORT'
-    add_text('Viewport', t, (w - tw) / 2.0, 12, C, H3C, bold=True, mono=True, align='C', w=tw, hidden=True)
-    TEXTS[-1]['ls'] = 1
+    # 那条登记（140 个 TextBlock 是索引契约：T030）就地改成区域名
+    # 「地图预览口」—— 视口没有编号，但区域名要有，而且不能新增登记。
+    #
+    # 这一块压着的是 3D 画面（白天是亮天空），白字读不出来，所以底板烤进
+    # 贴图：跟芯片同款的深底 + 暗边（muted），任何背景下都读得清。为了
+    # 放得下一档 H3 字号，路线芯片那三行整体下移几像素（热区跟着重算）。
+    t = '地图预览口'
+    tw = measure(t, H3, True) + 30
+    pill(L, 16, 9, tw, 23, muted=True)
+    add_text('Viewport', t, 16 + 15, 20, H3, H2C, bold=True, align='C', w=tw - 30)
     def row(y, items, x0=16, tag=None):
         x = x0; out = []
         for it in items:
@@ -354,18 +358,18 @@ def gen_viewport():
     # hard to read. The selection is now drawn at runtime (a cyan frame and a
     # cyan bold label on the chosen chip), so every chip keeps the same deep
     # background and every label stays legible.
-    row(30, ['▶ 城市环线 0.40 km', '干道直行 0.63 km', '跨图长途 0.75 km', '路口穿行 0.91 km'],
+    row(35, ['▶ 城市环线 0.40 km', '干道直行 0.63 km', '跨图长途 0.75 km', '路口穿行 0.91 km'],
         tag=['RouteChip0', 'RouteChip1', 'RouteChip2', 'RouteChip3'])
     # The row keeps the route hint and the renderer chip. The racing width's
     # value chip and the two width-mode chips are gone: their registrations stay
     # (hidden) so the 140 text blocks keep their indices, and the renderer chip
     # offers only the two renderers the cockpit can paint. Both chips get the
     # same deep background for the same reason as the route chips above.
-    row(62, ['◉ 路径提示 · 显示中', ('35', {}, 'hidden'),
+    row(66, ['◉ 路径提示 · 显示中', ('35', {}, 'hidden'),
              '渲染：赛车线', ('宽度：世界尺寸', {}, 'hidden'),
              ('宽度：按车道比例', {}, 'hidden')],
         tag=['RouteHint', 'RouteRenderer'])
-    row(94, ['◎ 自定义 road / lane / s'])
+    row(97, ['◎ 自定义 road / lane / s'])
     # 视口底部那组图例（可行驶道路 / 规划路线 / 主车 / 水域）和右下角的
     # 「视角：俯视 / 跟随 / 驾驶员」芯片都去掉了（运营方的要求）：它们压在
     # 3D 画面上，并不说明任何操作状态。登记保留（索引契约），只打 hidden。
@@ -401,20 +405,23 @@ def gen_pedestal():
         sel = (i == 0)
         bottom = 102 - lifts[i]; top2 = bottom - 58
         bw2 = measure('Selected', C, True, True) + 12
-        if sel:
-            # 选中态不再烤进贴图。原来那块渐变面板和琥珀「Selected」徽章
-            # 烤死在第一格上：不管运营方选了哪台车，看上去永远是第一格被
-            # 选中。现在真车的渲染图、选中框和徽章都由座舱运行时画，画在
-            # 真正被选中的那一格上。
-            # 「Selected」这条登记必须留着（140 条文本是索引契约），只打
-            # hidden 标记。
-            add_text('Pedestal', 'Selected', x0 + slotW - bw2, top2 - 3.5, C, DARK, bold=True, mono=True, align='C', w=bw2, hidden=True)
         pw2 = slotW * 0.72
         px = x0 + (slotW - pw2) / 2
-        # 槽里那块「3D SLOT」占位药丸去掉了（运营方的要求）：真车的渲染图
-        # 由座舱运行时画在槽里（flipbook）。登记保留（索引契约），只打
-        # hidden 标记。
-        add_text('Pedestal', '3D SLOT', px, top2 + 22, C, CC, mono=True, align='C', w=pw2, hidden=True)
+        if sel:
+            # 第 0 格这两条登记就地改成车辆台的编号与标题：「02 车辆模型选中」。
+            # 它们原本是烤死的「Selected」徽章文本和槽里的「3D SLOT」占位
+            # 药丸 —— 徽章现在由运行时画（Slate 控件），车图是运行时贴的
+            # flipbook，两条登记都空着。140 条文本是索引契约：不能新增、
+            # 不能删除，只能改内容，所以编号用「Selected」那条、标题用
+            # 「3D SLOT」那条，两条都挪到车辆台上方（视口下沿与展台斜切
+            # 边之间那条空档）。
+            add_text('Pedestal', '02', 10, 14, B2, H3C, bold=True, mono=True)
+            add_text('Pedestal', '车辆模型选中', 10 + measure('02', B2, True, True) + 8, 14, B2, H2C, bold=True)
+        else:
+            # 槽里那块「3D SLOT」占位药丸去掉了（运营方的要求）：真车的渲染图
+            # 由座舱运行时画在槽里（flipbook）。登记保留（索引契约），只打
+            # hidden 标记。
+            add_text('Pedestal', '3D SLOT', px, top2 + 22, C, CC, mono=True, align='C', w=pw2, hidden=True)
         # 车名的颜色由运行时按当前主车刷（SetEmphasis），贴图里不再烤死。
         add_text('Pedestal', nm, x0, bottom - 9, B1, B2C, align='C', w=slotW)
         hs('VehicleSlot%d' % i, RX, RY, x0, top2, slotW, 58)
@@ -431,7 +438,7 @@ def gen_weather():
     RX, RY = 426, 920
     L = Layer(w, h)
     holo_panel(L, w, h)
-    section_title2(L, 9, 9, '03', '环境与气象控制仓', 'ENVIRONMENTAL & ATMOSPHERIC SYNTHESIZER', 'Weather')
+    section_title2(L, 9, 9, '03', '环境与气象控制仓', 'ENVIRONMENT & WEATHER CONTROL', 'Weather')
     rw = measure('恢复默认', B1) + 20
     pill(L, 1030 - rw, 10, rw, 24)
     add_text('Weather', '恢复默认', 1030 - rw, 22, B1, H2C, align='C', w=rw)
@@ -486,7 +493,7 @@ def gen_r4():
     RX, RY = 1475, 66
     L = Layer(w, h)
     holo_panel(L, w, h)
-    section_title2(L, 10, 10, '04', '智驾决策算法', 'AUTONOMOUS BRAIN & AGENTS', 'Right04')
+    section_title2(L, 10, 10, '04', '智驾决策', 'AUTONOMOUS DRIVING DECISION', 'Right04')
     L.rrect(10, 50, 411, 30, 3, fill=Q('#2922d3ee'), outline=col(CYAN), width=1)
     add_text('Right04', '▶ BehaviorAgent (CARLA 内置)', 18, 65, B1, H1C)
     aw = measure('ACTIVE', B2) + 20
@@ -551,7 +558,7 @@ def gen_r6():
     RX, RY = 1475, 763
     L = Layer(w, h)
     holo_panel(L, w, h)
-    section_title2(L, 10, 10, '06', '本次配置摘要', 'SIMULATION SUMMARY', 'Right06')
+    section_title2(L, 10, 10, '06', '配置摘要', 'SIMULATION SUMMARY', 'Right06')
     pw2 = measure('待确认', B2) + 20
     c = pill(L, 421 - pw2, 14, pw2, 22, active=True, amber=True)
     add_text('Right06', '待确认', 421 - pw2, 25, B2, c, align='C', w=pw2)

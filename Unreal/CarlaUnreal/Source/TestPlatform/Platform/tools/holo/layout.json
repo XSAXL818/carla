@@ -216,7 +216,7 @@
   },
   {
    "r": "Left",
-   "t": "空间数字孪生 · 地图矩阵",
+   "t": "地图卡片",
    "x": 36.0,
    "y": 9.3,
    "w": 138.0,
@@ -230,7 +230,7 @@
   },
   {
    "r": "Left",
-   "t": "SPATIAL DIGITAL TWIN · MAP MATRIX",
+   "t": "MAP CARDS",
    "x": 36.0,
    "y": 23.7,
    "w": 173.0,
@@ -496,7 +496,7 @@
   },
   {
    "r": "Viewport",
-   "t": "3D HOLOGRAPHIC DIGITAL TWIN SIMULATION VIEWPORT",
+   "t": "地图预览口",
    "x": 324.5,
    "y": 4.6,
    "w": 390,
@@ -721,7 +721,7 @@
   },
   {
    "r": "Pedestal",
-   "t": "Selected",
+   "t": "02",
    "x": 91.38,
    "y": 31.7,
    "w": 44,
@@ -735,7 +735,7 @@
   },
   {
    "r": "Pedestal",
-   "t": "3D SLOT",
+   "t": "车辆模型选中",
    "x": 29.27,
    "y": 55.8,
    "w": 88.83,
@@ -987,7 +987,7 @@
   },
   {
    "r": "Weather",
-   "t": "ENVIRONMENTAL & ATMOSPHERIC SYNTHESIZER",
+   "t": "ENVIRONMENT & WEATHER CONTROL",
    "x": 35.0,
    "y": 22.7,
    "w": 203.0,
@@ -1337,7 +1337,7 @@
   },
   {
    "r": "Right04",
-   "t": "智驾决策算法",
+   "t": "智驾决策",
    "x": 36.0,
    "y": 9.3,
    "w": 80.0,
@@ -1351,7 +1351,7 @@
   },
   {
    "r": "Right04",
-   "t": "AUTONOMOUS BRAIN & AGENTS",
+   "t": "AUTONOMOUS DRIVING DECISION",
    "x": 36.0,
    "y": 23.7,
    "w": 133.0,
@@ -1841,7 +1841,7 @@
   },
   {
    "r": "Right06",
-   "t": "本次配置摘要",
+   "t": "配置摘要",
    "x": 36.0,
    "y": 9.3,
    "w": 80.0,
