@@ -302,6 +302,27 @@ try:
         rep['changed'] += 1
         rep['sizes'][name] = [old, t['px'] * 0.75]
 
+    # ---- 2a) every region image sits exactly where the layout says ----
+    # A region image keeps the slot size the widget blueprint was authored
+    # with. So when the layout moves a region or changes its size -- the
+    # viewport got shorter, the vehicle card taller -- the new artwork was
+    # still drawn into the old box and got stretched (the frame of the
+    # viewport ended up lower than the layout says). The slot is set here,
+    # from the same layout that drives the hotspots and the text blocks.
+    for rg in layout['regions']:
+        name = 'R_' + rg['name']
+        img = unreal.find_object(None, WBP + '.WBP_CarlaHoloCockpit:WidgetTree.' + name)
+        if img is None:
+            rep['errors'].append('missing image ' + name)
+            continue
+        try:
+            slot = img.get_editor_property('slot')
+            slot.set_position(unreal.Vector2D(rg['x'], rg['y']))
+            slot.set_size(unreal.Vector2D(rg['w'], rg['h']))
+            rep.setdefault('regions', {})[name] = [rg['x'], rg['y'], rg['w'], rg['h']]
+        except Exception as exc:
+            rep.setdefault('warnings', []).append('%s slot: %s' % (name, exc))
+
     # ---- 2b) every region image must paint the texture this script imported ----
     # A texture that is imported but not referenced changes nothing on screen,
     # and the failure is invisible: the file browser shows the new artwork

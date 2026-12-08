@@ -77,19 +77,27 @@ def save(name, im):
 def hs(name, rx, ry, x, y, w, h):
     HS[name] = [round(rx + x, 2), round(ry + y, 2), round(w, 2), round(h, 2)]
 
-def section_title2(L, x, y, num, cn, en, region):
-    """编号 + 中文标题 + 英文副标题。
+def section_title2(L, x, y, num, cn, region, en=None):
+    """编号 + 中文标题（+ 可选的英文副标题）。
 
-    英文副标题已经不出现在界面上了：每个功能是一张带编号的卡片，编号下面
-    不再挂英文解释。这条登记本身必须留着 —— 140 条文本就是 UMG 文本块的
-    索引契约（layout.json -> UMG 树 -> C++），删掉会让后面的索引整体错位。
-    真正让它消失的是 'hidden' 标记：apply_layout.py 读到它就把对应的
-    TextBlock 置成 Collapsed，预览图也跳过它。
+    **所有带编号的卡片标题都走这一个入口** —— 样式只有这一份：编号是 H2
+    档的青绿等宽粗体，中文标题是 H2 档的近白粗体，谁都不自己另立一套。
+
+    英文副标题是可选的，而且已经不出现在界面上了：每个功能是一张带编号的
+    卡片，编号下面不再挂英文解释。这条登记本身必须留着 —— 140 条文本就是
+    UMG 文本块的索引契约（layout.json -> UMG 树 -> C++），删掉会让后面的
+    索引整体错位。真正让它消失的是 'hidden' 标记：apply_layout.py 读到它
+    就把对应的 TextBlock 置成 Collapsed，预览图也跳过它。
+
+    车辆台那条标题（02）没有英文副标题：它复用两条已经空着的登记（徽章
+    文本与槽内占位文本），只够放编号与中文两行；英文行本来就不可见，少
+    一条不影响界面。
     """
     add_text(region, num, x, y + 12, H2, H3C, bold=True, mono=True)
     nx = x + measure(num, H2, True, True) + 8
     add_text(region, cn, nx, y + 12, H2, H2C, bold=True)
-    add_text(region, en, nx, y + 29, C, B2C, mono=True, hidden=True)
+    if en is not None:
+        add_text(region, en, nx, y + 29, C, B2C, mono=True, hidden=True)
 
 def seg_ctrl2(L, x, y, w, h, items, sel, region, px=B2, mono=False):
     L.rrect(x, y, w, h, 3, fill=Q('#e6040c18'), outline=Q('#3822d3ee'), width=1)
@@ -239,7 +247,7 @@ def gen_left():
     # -- and hides the last one itself; the first two are what the map column
     # is identified by, so they are excluded from the hidden sweep below.
     title_start = len(TEXTS)
-    section_title2(L, 10, 10, '01', '地图卡片', 'MAP CARDS', 'Left')
+    section_title2(L, 10, 10, '01', '地图卡片', 'Left', 'MAP CARDS')
     keep_visible = {title_start, title_start + 1}
 
     # the search box's caption (the box itself is gone)
@@ -305,7 +313,9 @@ def gen_cards():
 
 
 def gen_viewport():
-    w, h = 1039, 730
+    # 视口比原来矮 38px：地图预览让出空间，车辆卡才有地方挂一整档标题带
+    # （运营方的要求：车辆卡的标题要和其它卡片标题同样大小）。
+    w, h = 1039, 692
     RX, RY = 426, 66
     base = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     L = Layer(w, h)
@@ -378,7 +388,7 @@ def gen_viewport():
     vt = '视角：俯视 / 跟随 / 驾驶员'
     vw = measure(vt, B1) + 20
     add_text('Viewport', vt, w - 16 - vw, 699, B1, H2C, align='C', w=vw, hidden=True)
-    hs('FreeView', 0, 0, 426, 214, 1039, 538)
+    hs('FreeView', 0, 0, 426, 214, 1039, 501)
     hs('StatusLine', 0, 0, 442, 192, 700, 18)
     base.alpha_composite(L.finish())
     save('T_HoloViewport', base)
@@ -386,11 +396,15 @@ def gen_viewport():
 
 # =============== 4. pedestal ===============
 def gen_pedestal():
-    w, h = 1039, 112
-    RX, RY = 426, 802
+    # 车辆卡从 112 加高到 150：多出的 38px 是一条标题带（和 03/04/05/06
+    # 一样的编号 + 中文标题），展台本身往下挪，形状不变。
+    w, h = 1039, 150
+    RX, RY = 426, 764
     L = Layer(w, h)
     sx = lambda v: v / 1000.0 * w
-    sy = lambda v: v / 100.0 * h
+    # 展台原来占满 112px 的整块区域；现在上面留出标题带，形状整体下移并
+    # 压扁一点（94px 高），底边仍然落在名字那行之后。
+    sy = lambda v: 52 + (v - 8) * 0.93
     top = quad((sx(16), sy(42)), (sx(500), sy(8)), (sx(984), sy(42)))
     bot = quad((sx(998), sy(76)), (sx(500), sy(108)), (sx(2), sy(76)))
     L.grad_poly(top + bot, [(0.0, Q('#b80b243c')), (1.0, Q('#f204101e'))], yr=(sy(8), h))
@@ -403,7 +417,7 @@ def gen_pedestal():
     for i, nm in enumerate(names):
         x0 = 12 + i * (slotW + 4)
         sel = (i == 0)
-        bottom = 102 - lifts[i]; top2 = bottom - 58
+        bottom = 142 - lifts[i]; top2 = bottom - 58
         bw2 = measure('Selected', C, True, True) + 12
         pw2 = slotW * 0.72
         px = x0 + (slotW - pw2) / 2
@@ -413,10 +427,11 @@ def gen_pedestal():
             # 药丸 —— 徽章现在由运行时画（Slate 控件），车图是运行时贴的
             # flipbook，两条登记都空着。140 条文本是索引契约：不能新增、
             # 不能删除，只能改内容，所以编号用「Selected」那条、标题用
-            # 「3D SLOT」那条，两条都挪到车辆台上方（视口下沿与展台斜切
-            # 边之间那条空档）。
-            add_text('Pedestal', '02', 10, 14, B2, H3C, bold=True, mono=True)
-            add_text('Pedestal', '车辆模型选中', 10 + measure('02', B2, True, True) + 8, 14, B2, H2C, bold=True)
+            # 「3D SLOT」那条。
+            # 标题走 section_title2 —— 和 01/03/04/05/06 同一个入口、同一
+            # 套样式（编号 H2 青绿等宽粗体，中文 H2 近白粗体），不再自己
+            # 另立一档字号。
+            section_title2(L, 10, 10, '02', '车辆模型选中', 'Pedestal')
         else:
             # 槽里那块「3D SLOT」占位药丸去掉了（运营方的要求）：真车的渲染图
             # 由座舱运行时画在槽里（flipbook）。登记保留（索引契约），只打
@@ -438,7 +453,7 @@ def gen_weather():
     RX, RY = 426, 920
     L = Layer(w, h)
     holo_panel(L, w, h)
-    section_title2(L, 9, 9, '03', '环境与气象控制仓', 'ENVIRONMENT & WEATHER CONTROL', 'Weather')
+    section_title2(L, 9, 9, '03', '环境与气象控制仓', 'Weather', 'ENVIRONMENT & WEATHER CONTROL')
     rw = measure('恢复默认', B1) + 20
     pill(L, 1030 - rw, 10, rw, 24)
     add_text('Weather', '恢复默认', 1030 - rw, 22, B1, H2C, align='C', w=rw)
@@ -493,7 +508,7 @@ def gen_r4():
     RX, RY = 1475, 66
     L = Layer(w, h)
     holo_panel(L, w, h)
-    section_title2(L, 10, 10, '04', '智驾决策', 'AUTONOMOUS DRIVING DECISION', 'Right04')
+    section_title2(L, 10, 10, '04', '智驾决策', 'Right04', 'AUTONOMOUS DRIVING DECISION')
     L.rrect(10, 50, 411, 30, 3, fill=Q('#2922d3ee'), outline=col(CYAN), width=1)
     add_text('Right04', '▶ BehaviorAgent (CARLA 内置)', 18, 65, B1, H1C)
     aw = measure('ACTIVE', B2) + 20
@@ -531,7 +546,7 @@ def gen_r5():
     RX, RY = 1475, 449
     L = Layer(w, h)
     holo_panel(L, w, h)
-    section_title2(L, 10, 10, '05', '运行设置', 'SIMULATION RUN SETTINGS', 'Right05')
+    section_title2(L, 10, 10, '05', '运行设置', 'Right05', 'SIMULATION RUN SETTINGS')
     pw2 = measure('世界设置', B2) + 20
     pill(L, 421 - pw2, 14, pw2, 22, muted=True)
     add_text('Right05', '世界设置', 421 - pw2, 25, B2, B2C, align='C', w=pw2)
@@ -558,7 +573,7 @@ def gen_r6():
     RX, RY = 1475, 763
     L = Layer(w, h)
     holo_panel(L, w, h)
-    section_title2(L, 10, 10, '06', '配置摘要', 'SIMULATION SUMMARY', 'Right06')
+    section_title2(L, 10, 10, '06', '配置摘要', 'Right06', 'SIMULATION SUMMARY')
     pw2 = measure('待确认', B2) + 20
     c = pill(L, 421 - pw2, 14, pw2, 22, active=True, amber=True)
     add_text('Right06', '待确认', 421 - pw2, 25, B2, c, align='C', w=pw2)
