@@ -55,6 +55,29 @@ namespace
 		TEXT("sun_azimuth_angle"), TEXT("wetness"), TEXT("cloudiness"), TEXT("fog_density"),
 		TEXT("precipitation"), TEXT("wind_intensity"), TEXT("precipitation_deposits"), TEXT("dust_storm") };
 
+	/** The three header tabs. The first one is the page that exists; the two
+	 *  others are reserved and answer with a note when they are clicked. */
+	const TCHAR* const TabNames[3] = { TEXT("场景配置"), TEXT("场景库"), TEXT("AI创建") };
+
+	/** The frames of one vehicle's turntable sheet. */
+	constexpr int32 VehicleFrameCount = 24;
+
+	/** How fast the turntable turns while the pointer rests on a slot. */
+	constexpr float VehicleFramesPerSecond = 12.f;
+
+	/** The aspect of one frame of a turntable sheet (246x98), as the
+	 *  renderer produced it. It is only a fallback: once the texture is
+	 *  built, its real size is measured. */
+	constexpr float VehicleFrameAspect = 246.f / 98.f;
+
+	/** The eight turntable sheets, one per pedestal slot. They are rendered
+	 *  offline (tools/holo/render_vehicle_shots.py) and imported as textures;
+	 *  each sheet holds the 24 frames of one turn side by side. */
+	const TCHAR* const VehicleTexIds[8] = {
+		TEXT("T_Veh_tesla_model3"), TEXT("T_Veh_lincoln_mkz"), TEXT("T_Veh_audi_tt"),
+		TEXT("T_Veh_mercedes_ccc"), TEXT("T_Veh_nissan_patrol"), TEXT("T_Veh_dodge_charger"),
+		TEXT("T_Veh_mini_cooper"), TEXT("T_Veh_kia_niro") };
+
 	/** The five weather chips; the fifth is the synthetic custom preset. */
 	const TCHAR* const WeatherPresetIds[4] = {
 		TEXT("ClearNoon"), TEXT("CloudyNoon"), TEXT("HardRainNoon"), TEXT("ClearSunset") };
@@ -119,6 +142,28 @@ namespace
 		constexpr int32 SummaryRoute = 134;
 		constexpr int32 SummaryWeather = 136;
 		constexpr int32 SummaryAlgo = 138;
+		// The three header tabs. They take over the three blocks the
+		// cleared wordmark left behind (T000..T002): the registrations
+		// stay, so the index contract is neither broken nor stretched.
+		constexpr int32 Tab0 = 0;        // 0..2
+	}
+
+	/** The groups of runtime-drawn selection frames. At most one frame of a
+	 *  group is visible at a time, so a group is exclusive by construction --
+	 *  whatever the artwork baked into it. */
+	namespace SelGroup
+	{
+		enum Type
+		{
+			RouteChip = 0,
+			Renderer = 1,
+			WeatherPreset = 2,
+			Tab = 3,
+			AlgoRow = 4,
+			BehaviorSeg = 5,
+			TrafficSeg = 6,
+			Count = 7
+		};
 	}
 
 	/** The four map cards, in the order the artwork draws them. */
@@ -242,10 +287,20 @@ public:
 		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 		const float Fraction = FMath::Clamp(CurrentFraction(), 0.f, 1.f);
 		const FVector2f Size(AllottedGeometry.GetLocalSize());
-		// The baked track is 3 units tall at y = 5.5 of this 16-unit box.
-		constexpr float TrackY = 5.5f;
+		// The baked track sits 7.5 units below the top of this box (the
+		// artwork puts the track at y+17.5 and the hotspot at y+10), so the
+		// knob lands on the track instead of floating above it.
+		constexpr float TrackY = 7.5f;
 		const FLinearColor Cyan(0.133f, 0.827f, 0.933f, 1.f);
 		const FLinearColor Core(0.016f, 0.063f, 0.118f, 1.f);
+		// The knob is a circle, the way the artwork used to bake it: a rounded
+		// box whose corner radius is half its size is a circle, and it needs
+		// no texture. The brushes are process level statics, because the draw
+		// element only keeps a raw pointer to them.
+		static const TSharedRef<FSlateBrush> KnobBrush = MakeShared<FSlateRoundedBoxBrush>(
+			FLinearColor::White, 5.f, FVector2f(10.f, 10.f));
+		static const TSharedRef<FSlateBrush> KnobCoreBrush = MakeShared<FSlateRoundedBoxBrush>(
+			FLinearColor::White, 2.f, FVector2f(4.f, 4.f));
 		if (Fraction > 0.f)
 		{
 			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
@@ -258,12 +313,12 @@ public:
 			AllottedGeometry.ToPaintGeometry(
 				FVector2f(10.f, 10.f),
 				FSlateLayoutTransform(FVector2f(Size.X * Fraction - 5.f, TrackY - 3.5f))),
-			White, ESlateDrawEffect::None, Cyan);
+			&KnobBrush.Get(), ESlateDrawEffect::None, Cyan);
 		FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 2,
 			AllottedGeometry.ToPaintGeometry(
 				FVector2f(4.f, 4.f),
 				FSlateLayoutTransform(FVector2f(Size.X * Fraction - 2.f, TrackY - 1.f))),
-			White, ESlateDrawEffect::None, Core);
+			&KnobCoreBrush.Get(), ESlateDrawEffect::None, Core);
 		return LayerId + 3;
 	}
 
@@ -434,6 +489,179 @@ private:
 };
 
 // ---------------------------------------------------------------------- //
+// SHoloVehicleSlot
+//
+// One pedestal slot. The artwork no longer draws a "3D SLOT" pill: the slot
+// shows the vehicle itself -- a turntable sheet that was rendered offline
+// (tools/holo/render_vehicle_shots.py) with the 24 frames of one turn side
+// by side. The widget cuts the frame it needs out of that sheet with the
+// brush's UV region and advances it while the pointer rests on the slot, so
+// the car turns when you look at it.
+//
+// The slot is also the control: clicking it selects the vehicle, and the
+// vehicle in force wears a cyan frame plus the amber badge above it.
+// ---------------------------------------------------------------------- //
+
+class SHoloVehicleSlot : public SLeafWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SHoloVehicleSlot) {}
+		SLATE_ARGUMENT(TWeakPtr<FTestPlatformHoloHost>, Host)
+		SLATE_ARGUMENT(int32, Index)
+		/** The height of the picture inside the slot, in design pixels. */
+		SLATE_ARGUMENT(float, PictureHeight)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs)
+	{
+		Host = InArgs._Host;
+		Index = InArgs._Index;
+		PictureHeight = InArgs._PictureHeight;
+		Brush = MakeShared<FSlateBrush>(*FCoreStyle::Get().GetBrush("WhiteBrush"));
+		Brush->DrawAs = ESlateBrushDrawType::Image;
+	}
+
+	/** Points the slot at its turntable sheet. */
+	void SetSheet(UTexture2D* Texture)
+	{
+		Brush->SetResourceObject(Texture);
+		Invalidate(EInvalidateWidgetReason::Paint);
+	}
+
+	virtual FVector2D ComputeDesiredSize(float) const override
+	{
+		return FVector2D(123.f, 58.f);
+	}
+
+	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& AllottedGeometry,
+		const FSlateRect&, FSlateWindowElementList& OutDrawElements, int32 LayerId,
+		const FWidgetStyle&, bool) const override
+	{
+		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
+		const FVector2f Size(AllottedGeometry.GetLocalSize());
+		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
+		const bool bSelected = Pinned.IsValid() && Pinned->IsVehicleSelected(Index);
+		const bool bHovered = Pinned.IsValid() && Pinned->IsVehicleHovered(Index);
+
+		if (Brush->GetResourceObject() != nullptr)
+		{
+			// The sheet holds the frames side by side, so a frame is a slice
+			// of it: the brush's UV region is the frame, and the slice is
+			// drawn into the picture area of the slot.
+			//
+			// The sheet's pixel size is only known once the texture is
+			// built: right after it is loaded it still reports the 32x32
+			// placeholder, and a frame measured on that is a sliver. So the
+			// size is read at paint time, and until the real one is there the
+			// aspect the renderer used (246x98) is assumed.
+			const UTexture2D* SheetTexture = Cast<UTexture2D>(Brush->GetResourceObject());
+			const int32 TexWidth = SheetTexture ? SheetTexture->GetSizeX() : 0;
+			const int32 TexHeight = SheetTexture ? SheetTexture->GetSizeY() : 0;
+			float Aspect = VehicleFrameAspect;
+			if (TexWidth > 0 && TexHeight > 0
+				&& TexWidth % VehicleFrameCount == 0
+				&& TexWidth >= VehicleFrameCount * 16)
+			{
+				Aspect = (float(TexWidth) / float(VehicleFrameCount)) / float(TexHeight);
+			}
+			float Width = Size.X;
+			float Height = Width / Aspect;
+			if (Height > PictureHeight)
+			{
+				Height = PictureHeight;
+				Width = Height * Aspect;
+			}
+			const float U = float(CurrentFrame()) / float(VehicleFrameCount);
+			Brush->SetUVRegion(FBox2f(FVector2f(U, 0.f),
+				FVector2f(U + 1.f / float(VehicleFrameCount), 1.f)));
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(FVector2f(Width, Height),
+					FSlateLayoutTransform(FVector2f((Size.X - Width) * 0.5f, 0.f))),
+				Brush.Get(), ESlateDrawEffect::None, FLinearColor::White);
+		}
+
+		// The pointer is on the slot: the same faint teal wash the invisible
+		// hotspots use, so the slot reads as a control and not as a picture.
+		if (bHovered)
+		{
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 1,
+				AllottedGeometry.ToPaintGeometry(FVector2f(Size.X, PictureHeight),
+					FSlateLayoutTransform(FVector2f::ZeroVector)),
+				White, ESlateDrawEffect::None,
+				FLinearColor(0.133f, 0.827f, 0.933f, 0.12f));
+		}
+
+		// The vehicle in force wears a cyan frame, like a chosen route chip:
+		// four thin edges, because a fill would cover the car.
+		if (bSelected)
+		{
+			const FLinearColor Cyan(0.133f, 0.827f, 0.933f, 1.f);
+			const float Thickness = 1.5f;
+			const float Bottom = PictureHeight;
+			auto Edge = [&](const FVector2f& Offset, const FVector2f& Dim)
+			{
+				FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 2,
+					AllottedGeometry.ToPaintGeometry(Dim, FSlateLayoutTransform(Offset)),
+					White, ESlateDrawEffect::None, Cyan);
+			};
+			Edge(FVector2f(0.f, 0.f), FVector2f(Size.X, Thickness));
+			Edge(FVector2f(0.f, Bottom - Thickness), FVector2f(Size.X, Thickness));
+			Edge(FVector2f(0.f, 0.f), FVector2f(Thickness, Bottom));
+			Edge(FVector2f(Size.X - Thickness, 0.f), FVector2f(Thickness, Bottom));
+		}
+		return LayerId + 3;
+	}
+
+	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry,
+		const FPointerEvent& MouseEvent) override
+	{
+		if (MouseEvent.GetEffectingButton() != EKeys::LeftMouseButton)
+		{
+			return FReply::Unhandled();
+		}
+		if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+		{
+			Pinned->OnSelectVehicle(Index);
+		}
+		return FReply::Handled();
+	}
+
+	virtual void OnMouseEnter(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+		{
+			Pinned->OnHoverVehicle(Index);
+		}
+	}
+
+	virtual void OnMouseLeave(const FPointerEvent& MouseEvent) override
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+		{
+			Pinned->OnUnhoverVehicle(Index);
+		}
+	}
+
+private:
+	/** The frame on screen: the turntable only turns under the pointer. */
+	int32 CurrentFrame() const
+	{
+		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
+		if (!Pinned.IsValid() || !Pinned->IsVehicleHovered(Index))
+		{
+			return 0;
+		}
+		const int32 Frame = FMath::FloorToInt(Pinned->VehicleFrame() * float(VehicleFrameCount));
+		return FMath::Clamp(Frame, 0, VehicleFrameCount - 1);
+	}
+
+	TWeakPtr<FTestPlatformHoloHost> Host;
+	int32 Index = 0;
+	float PictureHeight = 39.f;
+	TSharedPtr<FSlateBrush> Brush;
+};
+
+// ---------------------------------------------------------------------- //
 // STestPlatformHoloShell
 // ---------------------------------------------------------------------- //
 
@@ -478,6 +706,28 @@ public:
 				]
 			]
 		];
+	}
+
+	// The cockpit's own catcher (the free 3D band) takes the drag, the wheel
+	// and the double click it wants. Everything that reaches the shell came
+	// from a card, and a card must not steer the map: swallowing the event
+	// here keeps it from bubbling into the game viewport, whose camera the
+	// operator would otherwise steer by scrolling over the weather sliders.
+	virtual FReply OnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override
+	{
+		return FReply::Handled();
+	}
+	virtual FReply OnMouseButtonUp(const FGeometry& Geometry, const FPointerEvent& Event) override
+	{
+		return FReply::Handled();
+	}
+	virtual FReply OnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event) override
+	{
+		return FReply::Handled();
+	}
+	virtual FReply OnMouseButtonDoubleClick(const FGeometry& Geometry, const FPointerEvent& Event) override
+	{
+		return FReply::Handled();
 	}
 
 private:
@@ -563,6 +813,35 @@ private:
 		AddHotspot(HoloGeo::HeaderEnterWorld,
 			[](FTestPlatformHoloHost& H) { H.OnEnterWorld(); });
 
+		// ---- the three header tabs --------------------------------------------
+		// The page that exists and two reserved ones. The underline under the
+		// tab in force is drawn here, because the artwork cannot know which
+		// tab is in force. A reserved tab is a hotspot as well: it answers
+		// with a note in the status line instead of switching.
+		{
+			if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+			{
+				for (int32 i = 0; i < 3; ++i)
+				{
+					const FHoloRect Rect = HoloGeo::HoloTab[i];
+					const FHoloRect Under = HoloGeo::HoloTabUnderline[i];
+					TSharedRef<SWidget> Underline = SNew(SBorder)
+						.BorderImage(&CyanBrush.Get())
+						.Padding(0.f);
+					Underline->SetVisibility(EVisibility::Collapsed);
+					Canvas->AddSlot()
+						.Position(FVector2D(Under.X, Under.Y))
+						.Size(FVector2D(Under.W, Under.H))
+						[
+							Underline
+						];
+					Pinned->SetTabUnderline(i, Underline);
+					AddHotspot(Rect,
+						[i](FTestPlatformHoloHost& H) { H.OnSelectTab(i); });
+				}
+			}
+		}
+
 		// ---- map cards ------------------------------------------------------
 		// The list is live Slate: a scroll box of cards, each with the level's
 		// own screenshot. The artwork only draws the panel behind them, so the
@@ -628,10 +907,51 @@ private:
 			[](FTestPlatformHoloHost& H) { H.OnCycleRouteRenderer(); });
 
 		// ---- vehicle slots ---------------------------------------------------
-		for (int32 i = 0; i < 8; ++i)
+		// The artwork no longer draws a "3D SLOT" pill: each slot shows the
+		// vehicle itself, so the slot is a widget that paints the turntable
+		// sheet, shows the mark that says which vehicle is in force, and
+		// takes the click that selects it. The amber badge above the slot is
+		// a widget of its own -- a badge is a box with a word in it.
+		if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
 		{
-			AddHotspot(VehicleSlotRect(i),
-				[i](FTestPlatformHoloHost& H) { H.OnSelectVehicle(i); });
+			for (int32 i = 0; i < 8; ++i)
+			{
+				const FHoloRect Rect = HoloGeo::VehicleSlots[i];
+				const FHoloRect Picture = HoloGeo::HoloVehicleImage[i];
+				const FHoloRect Badge = HoloGeo::HoloVehicleBadge[i];
+				TSharedRef<SHoloVehicleSlot> Slot = SNew(SHoloVehicleSlot)
+					.Host(HostWeak)
+					.Index(i)
+					.PictureHeight(Picture.H);
+				Canvas->AddSlot()
+					.Position(FVector2D(Rect.X, Rect.Y))
+					.Size(FVector2D(Rect.W, Rect.H))
+					[
+						Slot
+					];
+				Pinned->SetVehicleSlot(i, Slot);
+
+				TSharedRef<SWidget> BadgeWidget = SNew(SBorder)
+					.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+					.BorderBackgroundColor(FLinearColor(0.96f, 0.62f, 0.04f, 1.f))
+					.Padding(FMargin(6.f, 1.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TEXT("Selected")))
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+						.Justification(ETextJustify::Center)
+						.ColorAndOpacity(FLinearColor(0.02f, 0.06f, 0.12f, 1.f))
+					];
+				BadgeWidget->SetVisibility(EVisibility::Collapsed);
+				Canvas->AddSlot()
+					.Position(FVector2D(Badge.X, Badge.Y))
+					.Size(FVector2D(Badge.W, Badge.H))
+					[
+						BadgeWidget
+					];
+				Pinned->SetVehicleBadge(i, BadgeWidget);
+			}
+			Pinned->LoadVehicleAssets();
 		}
 
 		// ---- weather ---------------------------------------------------------
@@ -641,6 +961,27 @@ private:
 		{
 			AddHotspot(HoloGeo::WeatherPresets[i],
 				[i](FTestPlatformHoloHost& H) { H.OnSelectWeatherPreset(i); });
+		}
+		// The five weather chips share one idle background now, so the chip in
+		// force is marked with a cyan frame drawn here: the artwork cannot
+		// know which one is chosen, and a baked frame left "custom" lit all
+		// the time. Exactly one frame is visible, so the five stay exclusive.
+		{
+			if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+			{
+				for (int32 i = 0; i < 5; ++i)
+				{
+					const FHoloRect Rect = HoloGeo::WeatherPresets[i];
+					TSharedRef<SWidget> FrameWidget = MakeFrame();
+					Canvas->AddSlot()
+						.Position(FVector2D(Rect.X, Rect.Y))
+						.Size(FVector2D(Rect.W, Rect.H))
+						[
+							FrameWidget
+						];
+					Pinned->AddSelectionFrame(SelGroup::WeatherPreset, i, FrameWidget);
+				}
+			}
 		}
 		for (int32 i = 0; i < 8; ++i)
 		{
@@ -705,7 +1046,7 @@ private:
 			.Size(FVector2D(HoloGeo::StatusLine.W, HoloGeo::StatusLine.H))
 			[
 				SNew(STextBlock)
-				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 13))
+				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 15))
 				.Visibility(EVisibility::SelfHitTestInvisible)
 				.Text_Lambda([HostWeak]()
 				{
@@ -835,6 +1176,21 @@ void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 				Band.X, Band.Y, Band.Z, Band.W, ViewportSize.X, ViewportSize.Y);
 		}
 	}
+	// The turntable of the slot under the pointer turns while the pointer
+	// rests on it: a car that turns when you look at it is the difference
+	// between a picture of a vehicle and a vehicle.
+	if (HoveredVehicleSlot != INDEX_NONE)
+	{
+		VehicleFrameIndex += DeltaSeconds * VehicleFramesPerSecond / float(VehicleFrameCount);
+		if (VehicleFrameIndex >= 1.f)
+		{
+			VehicleFrameIndex -= FMath::FloorToFloat(VehicleFrameIndex);
+		}
+		if (VehicleSlots[HoveredVehicleSlot].IsValid())
+		{
+			VehicleSlots[HoveredVehicleSlot]->Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
 	RefreshTexts();
 }
 
@@ -924,6 +1280,20 @@ void FTestPlatformHoloHost::BuildWidget()
 	// exception. Only the English line under them (T011) and the captions
 	// (T012..T029) go away.
 	for (int32 Index = 11; Index <= 29; ++Index)
+	{
+		SetVisible(Index, false);
+	}
+
+	// The viewport's English title band is gone as well (the operator's
+	// call): it is collapsed here and gen_textures.py marks the same one
+	// hidden, so the asset and the runtime agree on what is gone. Its
+	// registration stays -- the 140 text blocks are an index contract.
+	//
+	// The header's wordmark is gone too, but its three text blocks (T000..
+	// T002) did not disappear with it: they carry the three header tabs now
+	// (see Text::Tab0), because a new registration would have to be
+	// appended and the contract may not be stretched.
+	for (const int32 Index : { 30 })
 	{
 		SetVisible(Index, false);
 	}
@@ -1029,6 +1399,11 @@ void FTestPlatformHoloHost::SetEmphasis(int32 Index, EEmphasis Emphasis)
 		// old muted grey was too close to it to read.
 		Font.TypefaceFontName = FName("Regular");
 		Color = FLinearColor(0.451f, 0.573f, 0.686f, 1.f);
+		break;
+	case EEmphasis::Warn:
+		// Amber: the state an operator must not scroll past.
+		Font.TypefaceFontName = FName("Regular");
+		Color = FLinearColor(0.961f, 0.620f, 0.043f, 1.f);
 		break;
 	case EEmphasis::Idle:
 	default:
@@ -1240,7 +1615,7 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 		TSharedRef<SImage> Shot = SNew(SImage).Image(&MapCardShotBrush[i]);
 		TSharedRef<STextBlock> Name = SNew(STextBlock)
 			.Text(FText::FromString(MapId))
-			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 16))
+			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 18))
 			.ColorAndOpacity(MapList::MapTeal());
 		TSharedRef<SWidget> Badge = SNew(SBorder)
 			.Padding(FMargin(10.f, 3.f))
@@ -1248,7 +1623,7 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 			[
 				SNew(STextBlock)
 				.Text(FText::FromString(TEXT("ACTIVE")))
-				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 12))
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 13))
 				.ColorAndOpacity(FLinearColor::White)
 			];
 
@@ -1360,6 +1735,145 @@ void FTestPlatformHoloHost::UpdateRouteChipFrames(int32 ChosenIndex)
 	}
 }
 
+int32 FTestPlatformHoloHost::AddSelectionFrame(int32 Group, int32 Index, TSharedRef<SWidget> Widget)
+{
+	FSelectionFrame Frame;
+	Frame.Group = Group;
+	Frame.Index = Index;
+	Frame.Widget = Widget;
+	// A frame starts hidden: the group shows one of them at a time, and
+	// until the first refresh says which one, none of them may be visible.
+	Widget->SetVisibility(EVisibility::Collapsed);
+	SelectionFrames.Add(Frame);
+	return SelectionFrames.Num() - 1;
+}
+
+void FTestPlatformHoloHost::UpdateSelectionFrame(int32 Group, int32 Index)
+{
+	// One frame per group is visible: a group is exclusive by construction,
+	// whatever the artwork baked into it.
+	for (const FSelectionFrame& Frame : SelectionFrames)
+	{
+		if (!Frame.Widget.IsValid())
+		{
+			continue;
+		}
+		// HitTestInvisible: the frame marks the item, it must never eat the
+		// click that selects it.
+		Frame.Widget->SetVisibility(Frame.Group == Group && Frame.Index == Index
+			? EVisibility::HitTestInvisible
+			: EVisibility::Collapsed);
+	}
+}
+
+void FTestPlatformHoloHost::OnHoverVehicle(int32 Slot)
+{
+	HoveredVehicleSlot = Slot;
+}
+
+void FTestPlatformHoloHost::OnUnhoverVehicle(int32 Slot)
+{
+	if (HoveredVehicleSlot == Slot)
+	{
+		HoveredVehicleSlot = INDEX_NONE;
+		VehicleFrameIndex = 0.f;
+	}
+}
+
+float FTestPlatformHoloHost::VehicleFrame() const
+{
+	return VehicleFrameIndex;
+}
+
+bool FTestPlatformHoloHost::IsVehicleHovered(int32 Slot) const
+{
+	return HoveredVehicleSlot == Slot;
+}
+
+bool FTestPlatformHoloHost::IsVehicleSelected(int32 Slot) const
+{
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	if (!P.IsValid() || Slot < 0 || Slot >= UE_ARRAY_COUNT(VehicleIds))
+	{
+		return false;
+	}
+	return P->Config.EgoBlueprint == VehicleIds[Slot];
+}
+
+void FTestPlatformHoloHost::SetVehicleSlot(int32 Index, TSharedRef<SHoloVehicleSlot> Slot)
+{
+	if (Index >= 0 && Index < UE_ARRAY_COUNT(VehicleSlots))
+	{
+		VehicleSlots[Index] = Slot;
+	}
+}
+
+void FTestPlatformHoloHost::SetVehicleBadge(int32 Index, TSharedPtr<SWidget> Badge)
+{
+	if (Index >= 0 && Index < UE_ARRAY_COUNT(VehicleBadges))
+	{
+		VehicleBadges[Index] = Badge;
+	}
+}
+
+void FTestPlatformHoloHost::SetTabUnderline(int32 Index, TSharedPtr<SWidget> Underline)
+{
+	if (Index >= 0 && Index < UE_ARRAY_COUNT(TabUnderlines))
+	{
+		TabUnderlines[Index] = Underline;
+	}
+}
+
+void FTestPlatformHoloHost::OnSelectTab(int32 Index)
+{
+	if (Index < 0 || Index >= UE_ARRAY_COUNT(TabNames))
+	{
+		return;
+	}
+	if (Index == ActiveTab)
+	{
+		SetStatusMessage(FString::Printf(TEXT("「%s」是当前页"), TabNames[Index]));
+		return;
+	}
+	// The other two pages are reserved: they do not switch, they say so.
+	SetStatusMessage(FString::Printf(TEXT("「%s」尚未实现（预留页签）"), TabNames[Index]));
+}
+
+void FTestPlatformHoloHost::LoadVehicleAssets()
+{
+	// The turntable sheets were rendered offline (tools/holo/render_vehicle_shots.py)
+	// and imported as textures: one sheet per vehicle, the 24 frames of one
+	// turn side by side. A sheet that is not there leaves its slot empty --
+	// an empty slot is honest, a placeholder that pretends to be a car is not.
+	for (int32 i = 0; i < 8; ++i)
+	{
+		if (!VehicleTextures[i].IsValid())
+		{
+			const FString Path = FString::Printf(
+				TEXT("/Game/TestPlatform/UI/Holo/Vehicles/%s.%s"), VehicleTexIds[i], VehicleTexIds[i]);
+			UTexture2D* Texture = LoadObject<UTexture2D>(nullptr, *Path);
+			if (Texture == nullptr)
+			{
+				UE_LOG(LogTestPlatformHolo, Warning,
+					TEXT("cockpit: the turntable sheet %s is not there; its slot stays empty"),
+					VehicleTexIds[i]);
+				continue;
+			}
+			VehicleTextures[i].Reset(Texture);
+		}
+		if (VehicleSlots[i].IsValid())
+		{
+			VehicleSlots[i]->SetSheet(VehicleTextures[i].Get());
+		}
+	}
+}
+
+void FTestPlatformHoloHost::SetStatusMessage(const FString& Text)
+{
+	StatusMessage = Text;
+	StatusMessageUntil = FPlatformTime::Seconds() + 4.0;
+}
+
 void FTestPlatformHoloHost::UpdateMapCards()
 {
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
@@ -1405,15 +1919,21 @@ void FTestPlatformHoloHost::RefreshTexts()
 	// the fake FPS line this cockpit replaced. Say what is true instead: the
 	// endpoint the backend reported, and the state it is in now.
 	{
-		const bool bHasEndpoint = P->Api.IsValid() && P->Api->HasCarlaEndpoint();
-		const FString Endpoint = bHasEndpoint
-			? FString::Printf(TEXT("%s:%d"), *P->Api->CarlaHost(), P->Api->CarlaPort())
-			: FString(TEXT("—"));
+		// The header names no endpoint any more. It says what is true right
+		// now: is the backend there, what is the session doing, and how fast
+		// is the clock running. The old line baked "127.0.0.1:2000 | REAL-TIME
+		// SYNC" into the artwork, which is a claim about a simulator that is
+		// usually not there -- the same class of lie as the fake FPS line.
+		const bool bBackendUp = P->IsBackendReachable();
+		const FString BackendWord = bBackendUp ? TEXT("在线") : TEXT("未连接");
+		const FString SessionWord = bBackendUp
+			? P->StateText(P->Session.State)
+			: TEXT("未知");
 		FString State;
 		EEmphasis Tone = EEmphasis::Muted;
-		if (!P->Api.IsValid() || !P->Api->IsCarlaConnected())
+		if (!bBackendUp)
 		{
-			State = TEXT("未连接");
+			State = TEXT("同步模式 —");
 		}
 		else if (P->Session.bSyncMode)
 		{
@@ -1460,9 +1980,25 @@ void FTestPlatformHoloHost::RefreshTexts()
 			State = TEXT("异步模式");
 			Tone = EEmphasis::Idle;
 		}
-		SetText(Text::ServerLine,
-			FString::Printf(TEXT("● SERVER %s · %s"), *Endpoint, *State));
-		SetEmphasis(Text::ServerLine, Tone);
+		SetText(Text::ServerLine, FString::Printf(TEXT("● 后端 · %s · 会话 · %s · %s"),
+			*BackendWord, *SessionWord, *State));
+		SetEmphasis(Text::ServerLine, bBackendUp ? Tone : EEmphasis::Muted);
+	}
+
+	// ---- header tabs -------------------------------------------------------
+	// The first tab is the page that exists; the other two are reserved and
+	// say so when they are clicked. The underline under the tab in force is
+	// drawn by the overlay: the artwork cannot know which one it is.
+	for (int32 i = 0; i < 3; ++i)
+	{
+		SetText(Text::Tab0 + i, TabNames[i]);
+		SetEmphasis(Text::Tab0 + i, i == ActiveTab ? EEmphasis::Active : EEmphasis::Muted);
+		if (TabUnderlines[i].IsValid())
+		{
+			TabUnderlines[i]->SetVisibility(i == ActiveTab
+				? EVisibility::HitTestInvisible
+				: EVisibility::Collapsed);
+		}
 	}
 
 	// ---- map cards --------------------------------------------------------
@@ -1511,21 +2047,40 @@ void FTestPlatformHoloHost::RefreshTexts()
 	SetEmphasis(Text::WidthLane, bWorldWidth ? EEmphasis::Idle : EEmphasis::ActiveRegular);
 
 	// ---- vehicle slots -----------------------------------------------------
+	// The name is a text block, so the vehicle in force is marked twice: the
+	// name wears the active colour and the slot wears the cyan frame and the
+	// amber badge the overlay draws.
 	for (int32 i = 0; i < 8; ++i)
 	{
 		const int32 Index = Text::VehicleName0 + i * 2;
-		SetEmphasis(Index, P->Config.EgoBlueprint == VehicleIds[i]
-			? EEmphasis::Active
-			: EEmphasis::Idle);
+		const bool bChosen = P->Config.EgoBlueprint == VehicleIds[i];
+		SetEmphasis(Index, bChosen ? EEmphasis::Active : EEmphasis::Idle);
+		if (VehicleBadges[i].IsValid())
+		{
+			VehicleBadges[i]->SetVisibility(bChosen
+				? EVisibility::HitTestInvisible
+				: EVisibility::Collapsed);
+		}
 	}
 
 	// ---- weather -----------------------------------------------------------
+	// The five weather chips share one idle background now, so the chip in
+	// force is marked by the overlay: a cyan frame over the chosen chip and
+	// the chosen colour on its label. The artwork cannot do either -- it
+	// used to bake the frame in, which left "custom" lit all the time.
+	int32 ChosenWeather = INDEX_NONE;
 	for (int32 i = 0; i < 5; ++i)
 	{
 		const FString Wanted = (i < 4) ? FString(WeatherPresetIds[i]) : P->CustomWeatherId();
+		const bool bChosen = P->Config.WeatherId == Wanted;
 		SetEmphasis(Text::WeatherPreset0 + i,
-			P->Config.WeatherId == Wanted ? EEmphasis::ActiveRegular : EEmphasis::Idle);
+			bChosen ? EEmphasis::Chosen : EEmphasis::Idle);
+		if (bChosen)
+		{
+			ChosenWeather = i;
+		}
 	}
+	UpdateSelectionFrame(SelGroup::WeatherPreset, ChosenWeather);
 	for (int32 i = 0; i < 8; ++i)
 	{
 		const int32 Index = Text::WeatherValue0 + i * 2;
@@ -1642,6 +2197,12 @@ float FTestPlatformHoloHost::GetWeatherSliderFraction(int32 Slider) const
 
 FString FTestPlatformHoloHost::GetStatusLine() const
 {
+	// A short message the cockpit put there itself (a reserved page's
+	// answer) wins over the panel's own status, but only for a few seconds.
+	if (!StatusMessage.IsEmpty() && FPlatformTime::Seconds() < StatusMessageUntil)
+	{
+		return StatusMessage;
+	}
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
 	if (!P.IsValid())
 	{
@@ -1992,6 +2553,11 @@ void FTestPlatformHoloHost::OnSelectTraffic(int32 Index)
 
 void FTestPlatformHoloHost::OnViewportPan(const FVector2D& CursorDelta)
 {
+	// Only the free 3D band reaches this: the shell swallows the drag that
+	// starts on a card, so the map is steered by the band and by nothing
+	// else. The log line is the evidence of that.
+	UE_LOG(LogTestPlatformHolo, Log,
+		TEXT("cockpit: pan (%.1f,%.1f) from the free 3D band"), CursorDelta.X, CursorDelta.Y);
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
 	{
 		if (P->OnPan)
@@ -2003,6 +2569,10 @@ void FTestPlatformHoloHost::OnViewportPan(const FVector2D& CursorDelta)
 
 void FTestPlatformHoloHost::OnViewportZoom(float WheelDelta)
 {
+	// Same boundary as the pan: the wheel only steers the map from inside
+	// the free 3D band.
+	UE_LOG(LogTestPlatformHolo, Log,
+		TEXT("cockpit: zoom (%.1f) from the free 3D band"), WheelDelta);
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
 	{
 		if (P->OnZoom)

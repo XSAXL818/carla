@@ -15,23 +15,27 @@ namespace HoloGeo
 		float H = 0.f;
 	};
 
-	constexpr FHoloRect HeaderReload = { 1637.00f, 16.00f, 96.00f, 34.00f };
-	constexpr FHoloRect HeaderEnterWorld = { 1743.00f, 16.00f, 163.00f, 34.00f };
-	constexpr FHoloRect RouteChips[4] = { { 442.00f, 96.00f, 140.00f, 26.00f }, { 588.00f, 96.00f, 129.00f, 26.00f }, { 723.00f, 96.00f, 129.00f, 26.00f }, { 858.00f, 96.00f, 129.00f, 26.00f } };
-	constexpr FHoloRect RouteHint = { 442.00f, 128.00f, 142.00f, 26.00f };
-	constexpr FHoloRect RouteRenderer = { 590.00f, 128.00f, 104.00f, 26.00f };
+	constexpr FHoloRect HeaderReload = { 1611.00f, 16.00f, 104.00f, 34.00f };
+	constexpr FHoloRect HeaderEnterWorld = { 1725.00f, 16.00f, 181.00f, 34.00f };
+	constexpr FHoloRect HoloTab[3] = { { 21.00f, 14.00f, 106.00f, 40.00f }, { 127.00f, 14.00f, 84.00f, 40.00f }, { 211.00f, 14.00f, 82.00f, 40.00f } };
+	constexpr FHoloRect HoloTabUnderline[3] = { { 30.00f, 46.00f, 88.00f, 2.00f }, { 136.00f, 46.00f, 66.00f, 2.00f }, { 220.00f, 46.00f, 64.00f, 2.00f } };
+	constexpr FHoloRect RouteChips[4] = { { 442.00f, 96.00f, 159.00f, 26.00f }, { 607.00f, 96.00f, 145.00f, 26.00f }, { 758.00f, 96.00f, 145.00f, 26.00f }, { 909.00f, 96.00f, 145.00f, 26.00f } };
+	constexpr FHoloRect RouteHint = { 442.00f, 128.00f, 161.00f, 26.00f };
+	constexpr FHoloRect RouteRenderer = { 609.00f, 128.00f, 116.00f, 26.00f };
 	constexpr FHoloRect VehicleSlots[8] = { { 438.00f, 837.00f, 123.38f, 58.00f }, { 565.38f, 839.00f, 123.38f, 58.00f }, { 692.75f, 842.00f, 123.38f, 58.00f }, { 820.12f, 845.00f, 123.38f, 58.00f }, { 947.50f, 845.00f, 123.38f, 58.00f }, { 1074.88f, 842.00f, 123.38f, 58.00f }, { 1202.25f, 839.00f, 123.38f, 58.00f }, { 1329.62f, 837.00f, 123.38f, 58.00f } };
-	constexpr FHoloRect WeatherReset = { 1380.00f, 930.00f, 76.00f, 24.00f };
+	constexpr FHoloRect HoloVehicleImage[8] = { { 438.00f, 837.00f, 123.38f, 39.00f }, { 565.38f, 839.00f, 123.38f, 39.00f }, { 692.75f, 842.00f, 123.38f, 39.00f }, { 820.12f, 845.00f, 123.38f, 39.00f }, { 947.50f, 845.00f, 123.38f, 39.00f }, { 1074.88f, 842.00f, 123.38f, 39.00f }, { 1202.25f, 839.00f, 123.38f, 39.00f }, { 1329.62f, 837.00f, 123.38f, 39.00f } };
+	constexpr FHoloRect HoloVehicleBadge[8] = { { 485.38f, 826.00f, 76.00f, 15.00f }, { 612.75f, 828.00f, 76.00f, 15.00f }, { 740.12f, 831.00f, 76.00f, 15.00f }, { 867.50f, 834.00f, 76.00f, 15.00f }, { 994.88f, 834.00f, 76.00f, 15.00f }, { 1122.25f, 831.00f, 76.00f, 15.00f }, { 1249.62f, 828.00f, 76.00f, 15.00f }, { 1377.00f, 826.00f, 76.00f, 15.00f } };
+	constexpr FHoloRect WeatherReset = { 1372.00f, 930.00f, 84.00f, 24.00f };
 	constexpr FHoloRect WeatherPresets[5] = { { 569.00f, 966.00f, 92.00f, 20.00f }, { 569.00f, 986.00f, 92.00f, 20.00f }, { 569.00f, 1006.00f, 92.00f, 20.00f }, { 569.00f, 1026.00f, 92.00f, 20.00f }, { 569.00f, 1046.00f, 92.00f, 20.00f } };
 	constexpr FHoloRect WeatherSliders[8] = { { 667.00f, 976.00f, 387.50f, 14.00f }, { 1068.50f, 976.00f, 387.50f, 14.00f }, { 667.00f, 1002.00f, 387.50f, 14.00f }, { 1068.50f, 1002.00f, 387.50f, 14.00f }, { 667.00f, 1028.00f, 387.50f, 14.00f }, { 1068.50f, 1028.00f, 387.50f, 14.00f }, { 667.00f, 1054.00f, 387.50f, 14.00f }, { 1068.50f, 1054.00f, 387.50f, 14.00f } };
 	constexpr FHoloRect AlgoRows[2] = { { 1485.00f, 116.00f, 411.00f, 30.00f }, { 1485.00f, 150.00f, 411.00f, 30.00f } };
 	constexpr FHoloRect BehaviorSeg[3] = { { 1765.00f, 222.00f, 43.33f, 22.00f }, { 1808.33f, 222.00f, 43.33f, 22.00f }, { 1851.67f, 222.00f, 43.33f, 22.00f } };
 	constexpr FHoloRect NumberTargetSpeed = { 1675.00f, 252.00f, 221.00f, 18.00f };
 	constexpr FHoloRect NumberSampling = { 1675.00f, 278.00f, 221.00f, 18.00f };
-	constexpr FHoloRect BoolTrafficLights = { 1485.00f, 307.00f, 91.00f, 18.00f };
-	constexpr FHoloRect BoolStopSigns = { 1582.00f, 307.00f, 104.00f, 18.00f };
-	constexpr FHoloRect BoolVehicles = { 1485.00f, 335.00f, 104.00f, 18.00f };
-	constexpr FHoloRect TrafficSeg[4] = { { 1544.00f, 523.00f, 87.75f, 22.00f }, { 1631.75f, 523.00f, 87.75f, 22.00f }, { 1719.50f, 523.00f, 87.75f, 22.00f }, { 1807.25f, 523.00f, 87.75f, 22.00f } };
+	constexpr FHoloRect BoolTrafficLights = { 1485.00f, 307.00f, 96.00f, 18.00f };
+	constexpr FHoloRect BoolStopSigns = { 1587.00f, 307.00f, 110.00f, 18.00f };
+	constexpr FHoloRect BoolVehicles = { 1485.00f, 335.00f, 110.00f, 18.00f };
+	constexpr FHoloRect TrafficSeg[4] = { { 1548.00f, 523.00f, 86.75f, 22.00f }, { 1634.75f, 523.00f, 86.75f, 22.00f }, { 1721.50f, 523.00f, 86.75f, 22.00f }, { 1808.25f, 523.00f, 86.75f, 22.00f } };
 	constexpr FHoloRect FreeView = { 426.00f, 214.00f, 1039.00f, 538.00f };
 	constexpr FHoloRect StatusLine = { 442.00f, 192.00f, 700.00f, 18.00f };
 }

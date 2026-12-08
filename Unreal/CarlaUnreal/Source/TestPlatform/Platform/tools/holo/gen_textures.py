@@ -46,7 +46,9 @@ PREVIEW_OUT = os.path.abspath(os.environ.get('HOLO_PREVIEW_OUT')
                               or os.path.join(ROOT, 'preview_v2.png'))
 
 # ---------------- type scale ----------------
-H1, H2, H3, B1, B2, C = 24, 20, 16, 14, 13, 12
+# 字号（运营方的要求：整体大一点）。UMG 侧按 px*0.75 写入，所以这里是设计稿
+# 的字号：H1 26 -> UMG 19.5。
+H1, H2, H3, B1, B2, C = 26, 22, 18, 16, 14, 13
 H1C = (255, 255, 255)      # page title
 H2C = (238, 248, 255)      # section title
 H3C = (34, 211, 238)       # card / row title
@@ -54,6 +56,15 @@ B1C = (207, 227, 242)      # control body
 B2C = (143, 178, 204)      # secondary
 CC  = (111, 142, 168)      # caption / mono footnote
 DARK = (4, 16, 30)
+
+# 顶栏的三枚页签：第一个是当前页（场景配置），后两个先预留。
+TAB_NAMES = ['场景配置', '场景库', 'AI创建']
+# 页签的文字登记必须追加在索引末尾（T140..T142），所以先存在这里，
+# 由 main() 在所有区域之后统一登记。
+TABS = []
+
+# 文本块总数（索引契约）。追加登记时这个数跟着涨，前面的索引一个不动。
+EXPECTED_TEXT_COUNT = 140
 
 TEX = {}
 HS = {}
@@ -146,22 +157,41 @@ def gen_header():
     w, h = 1892, 54
     RX, RY = 14, 6
     L = Layer(w, h)
-    ox, oy = 0, 11
-    L.poly([(ox + 16, oy + 2), (ox + 30, oy + 10), (ox + 30, oy + 26), (ox + 16, oy + 34), (ox + 2, oy + 26), (ox + 2, oy + 10)],
-           fill=Q('#1f22d3ee'), outline=col(CYAN), width=1.8)
-    L.poly([(ox + 16, oy + 7), (ox + 27, oy + 24), (ox + 5, oy + 24)], outline=col(TEAL), width=1.6)
-    L.circle(ox + 16, oy + 19, 3, fill=col(CYAN))
-    add_text('Header', 'CARLA', 42, 14, H1, H1C, bold=True)
-    add_text('Header', 'AD SIMULATION MATRIX', 42, 31, C, H3C, mono=True)
-    add_text('Header', '自动驾驶测试平台', 42, 43, C, B2C)
-    L.poly([(200, 26), (232, 26), (232, 27), (200, 27)], fill=col(TEAL))
+    # ---- 顶栏左上角：三枚页签 --------------------------------------------
+    # 样式照运营方给的参考图：激活项白字粗体 + 底部一条青绿色
+    # 下划线，未激活项灰字，页签之间一条细竖分隔线。
+    # 下划线不能烤进贴图（页签要能换），由座舱运行时画；竖分隔线是静态的，烤进贴图。
+    tab_x = 16
+    tab_layout = []
+    for i, name in enumerate(TAB_NAMES):
+        tw2 = measure(name, H2, True)
+        if i:
+            # 页签之间的细竖分隔线
+            L.line([(tab_x - 9, 15), (tab_x - 9, 39)], Q('#3a56738c'), 1)
+        TABS.append((name, tab_x, tw2))
+        tab_layout.append((name, tab_x, tw2))
+        hs('HoloTab%d' % i, RX, RY, tab_x - 9, 8, tw2 + 18, 40)
+        # 激活页签下面那条青绿色下划线：由座舱运行时画在真正激活的那一枚下面。
+        hs('HoloTabUnderline%d' % i, RX, RY, tab_x, 40, tw2, 2)
+        tab_x += tw2 + 18
+    # ---- 顶栏左上角：整块清空（运营方的要求） ----------------------------
+    # 六边形标志、三行 CARLA 字、「场景配置器 · 运行中」药丸（含圆点和左边
+    # 那道青色短横线）、「● 后端目录实时同步」全都不要了。
+    # 三行 CARLA 字的文本块（T000..T002）没有随它们一起消失：页签就是用这三个块做的
+    # （运营方把字样删了，但登记必须留着 —— 140 条文本是索引契约），
+    # 所以就地复用，不在末尾追加新索引：契约不能破，也不能插队。
+    # 「场景配置器 · 运行中」（T003）与「● 后端目录实时同步」（T006）
+    # 的登记保留（同样是索引契约），只打 hidden 标记；UMG 侧由 apply_layout.py 收成 Collapsed。
+    add_text('Header', TAB_NAMES[0], tab_layout[0][1], 28, H2, H1C, bold=True)
+    add_text('Header', TAB_NAMES[1], tab_layout[1][1], 28, H2, B2C)
+    add_text('Header', TAB_NAMES[2], tab_layout[2][1], 28, H2, B2C)
     sw = measure('场景配置器 · 运行中', C) + 24
-    L.rrect(240, 14, sw, 26, 13, fill=Q('#d9061626'), outline=Q('#802dd4bf'), width=1)
-    # The status dot must not sit on top of the first glyph: the chip's
-    # text block is centred in the pill, so its first glyph starts at
-    # x=252. The dot goes to the left of that (its right edge is 250.5).
-    L.circle(247, 27, 3.5, fill=col(TEAL))
-    add_text('Header', '场景配置器 · 运行中', 240, 27, C, TEAL, align='C', w=sw)
+    add_text('Header', '场景配置器 · 运行中', 240, 27, C, TEAL, align='C', w=sw, hidden=True)
+    # ---- 顶栏左上角：三枚页签（场景配置 / 场景库 / AI创建） ----------------
+    # 样式照运营方给的参考图：激活项白字粗体 + 底部一条青绿色下划线，未激活
+    # 项灰字，页签之间一条细竖分隔线。
+    # 下划线不能烤进贴图（选中项要能换），由座舱运行时画；文字必须是 UMG 的
+    # 文本块（要能换颜色与字重），就地用上面那三个空出来的文本块（T000..T002）。
     bx, bw = 680, 560
     trapezoid(L, bx, 1, bw, 52, 22)
     add_text('Header', 'CARLA 自动驾驶云端仿真测试中心', bx, 19, H1, H1C, bold=True, align='C', w=bw)
@@ -170,8 +200,8 @@ def gen_header():
     # "● SERVER <endpoint> · <state>"，未连接时 endpoint 是 "—"）。
     # 这里曾经烘焙的 "127.0.0.1:2000 | REAL-TIME SYNC" 是一句静态谎报：它写死了
     # 一个面板并不假设的端点，还在模拟器不在的时候一直宣称实时同步。
-    add_text('Header', '● SERVER — · 未连接', bx, 40, C, B2C, mono=True, align='C', w=bw)
-    add_text('Header', '● 后端目录实时同步', 380, 27, C, CC, mono=True)
+    add_text('Header', '● 后端 — · 会话 — · 同步模式 —', bx, 40, C, B2C, mono=True, align='C', w=bw)
+    add_text('Header', '● 后端目录实时同步', 380, 27, C, CC, mono=True, hidden=True)
     w2 = measure('进入 CARLA 世界 →', B1, True) + 40
     w1 = measure('载入预设', B1, True) + 40
     x2 = w - w2; x1 = x2 - 10 - w1
@@ -281,17 +311,22 @@ def gen_viewport():
     L = Layer(w, h)
     sx = lambda v: v / 1000.0 * w
     sy = lambda v: v / 440.0 * h
-    outer = [(18, 2), (290, 2), (306, 18), (694, 18), (710, 2), (982, 2), (998, 18), (998, 422), (982, 438), (18, 438), (2, 422), (2, 18)]
-    inner = [(24, 8), (284, 8), (300, 24), (700, 24), (716, 8), (976, 8), (992, 24), (992, 416), (976, 432), (24, 432), (8, 416), (8, 24)]
+    # 视口边框的上沿原本在中间往下沉一格：那个缺口就是英文横幅的槽位。
+    # 横幅去掉之后，缺口没有用处了，上沿拉直——没有标题的框就是直的。
+    outer = [(18, 2), (982, 2), (998, 18), (998, 422), (982, 438), (18, 438), (2, 422), (2, 18)]
+    inner = [(24, 8), (976, 8), (992, 24), (992, 416), (976, 432), (24, 432), (8, 416), (8, 24)]
     L.poly([(sx(a), sy(b)) for a, b in outer], outline=Q('#8c22d3ee'), width=1.5)
     L.poly([(sx(a), sy(b)) for a, b in inner], outline=Q('#382dd4bf'), width=1.0)
     for path in [[(2, 58), (2, 18), (18, 2), (64, 2)], [(936, 2), (982, 2), (998, 18), (998, 58)],
                  [(998, 382), (998, 422), (982, 438), (936, 438)], [(64, 438), (18, 438), (2, 422), (2, 382)]]:
         L.line([(sx(a), sy(b)) for a, b in path], col(CYAN), 2.6)
+    # 视口顶部那条英文横幅连同它的梯形底框一起去掉了（运营方的要求）：
+    # 视口上边缘不再压着一条装饰条，3D 画面直接顶到框线。
+    # 英文文本的登记保留（140 个 TextBlock 是索引契约：T030），只打 hidden
+    # 标记；UMG 侧由 apply_layout.py 收成 Collapsed。
     tw = 460
-    trapezoid(L, (w - tw) / 2.0, 0, tw, 24, 14)
     t = '3D HOLOGRAPHIC DIGITAL TWIN SIMULATION VIEWPORT'
-    add_text('Viewport', t, (w - tw) / 2.0, 12, C, H3C, bold=True, mono=True, align='C', w=tw)
+    add_text('Viewport', t, (w - tw) / 2.0, 12, C, H3C, bold=True, mono=True, align='C', w=tw, hidden=True)
     TEXTS[-1]['ls'] = 1
     def row(y, items, x0=16, tag=None):
         x = x0; out = []
@@ -331,12 +366,14 @@ def gen_viewport():
              ('宽度：按车道比例', {}, 'hidden')],
         tag=['RouteHint', 'RouteRenderer'])
     row(94, ['◎ 自定义 road / lane / s'])
-    row(686, [('可行驶道路', {'active': True}), ('规划路线', {'active': True, 'teal': True}),
-              ('主车', {'active': True, 'teal': True}), '水域'])
+    # 视口底部那组图例（可行驶道路 / 规划路线 / 主车 / 水域）和右下角的
+    # 「视角：俯视 / 跟随 / 驾驶员」芯片都去掉了（运营方的要求）：它们压在
+    # 3D 画面上，并不说明任何操作状态。登记保留（索引契约），只打 hidden。
+    row(686, [('可行驶道路', {}, 'hidden'), ('规划路线', {}, 'hidden'),
+              ('主车', {}, 'hidden'), ('水域', {}, 'hidden')])
     vt = '视角：俯视 / 跟随 / 驾驶员'
     vw = measure(vt, B1) + 20
-    pill(L, w - 16 - vw, 686, vw, 26)
-    add_text('Viewport', vt, w - 16 - vw, 699, B1, H2C, align='C', w=vw)
+    add_text('Viewport', vt, w - 16 - vw, 699, B1, H2C, align='C', w=vw, hidden=True)
     hs('FreeView', 0, 0, 426, 214, 1039, 538)
     hs('StatusLine', 0, 0, 442, 192, 700, 18)
     base.alpha_composite(L.finish())
@@ -363,26 +400,28 @@ def gen_pedestal():
         x0 = 12 + i * (slotW + 4)
         sel = (i == 0)
         bottom = 102 - lifts[i]; top2 = bottom - 58
+        bw2 = measure('Selected', C, True, True) + 12
         if sel:
-            L.grad_poly([(x0, top2), (x0 + slotW, top2), (x0 + slotW, bottom), (x0, bottom)],
-                        [(0.0, Q('#3d2dd4bf')), (0.65, Q('#1422d3ee')), (1.0, Q('#612dd4bf'))])
-            L.rrect(x0, top2, slotW, 58, 5, outline=Q('#c72dd4bf'), width=1.0)
-            L.grad_poly([(x0 + 6, 0), (x0 + slotW - 6, 0), (x0 + slotW - 6, bottom - 10), (x0 + 6, bottom - 10)],
-                        [(0.0, (45, 212, 191, 0)), (1.0, Q('#382dd4bf'))])
-            bw2 = measure('Selected', C, True, True) + 12
-            L.grad_poly([(x0 + slotW - bw2, top2 - 11), (x0 + slotW, top2 - 11), (x0 + slotW, top2 + 4), (x0 + slotW - bw2, top2 + 4)],
-                        [(0.0, col(AMBER_L)), (1.0, col(AMBER))])
-            L.rrect(x0 + slotW - bw2, top2 - 11, bw2, 15, 2, outline=col(AMBER_L), width=0.8)
-            add_text('Pedestal', 'Selected', x0 + slotW - bw2, top2 - 3.5, C, DARK, bold=True, mono=True, align='C', w=bw2)
+            # 选中态不再烤进贴图。原来那块渐变面板和琥珀「Selected」徽章
+            # 烤死在第一格上：不管运营方选了哪台车，看上去永远是第一格被
+            # 选中。现在真车的渲染图、选中框和徽章都由座舱运行时画，画在
+            # 真正被选中的那一格上。
+            # 「Selected」这条登记必须留着（140 条文本是索引契约），只打
+            # hidden 标记。
+            add_text('Pedestal', 'Selected', x0 + slotW - bw2, top2 - 3.5, C, DARK, bold=True, mono=True, align='C', w=bw2, hidden=True)
         pw2 = slotW * 0.72
         px = x0 + (slotW - pw2) / 2
-        if sel:
-            L.rrect(px, top2 + 10, pw2, 24, 6, fill=Q('#4422d3ee'), outline=col(TEAL), width=1)
-        else:
-            L.rrect(px, top2 + 10, pw2, 24, 6, fill=Q('#228fb2cc'), outline=Q('#448fb2cc'), width=1)
-        add_text('Pedestal', '3D SLOT', px, top2 + 22, C, H1C if sel else CC, mono=True, align='C', w=pw2)
-        add_text('Pedestal', nm, x0, bottom - 9, B1, H1C if sel else B2C, bold=sel, align='C', w=slotW)
+        # 槽里那块「3D SLOT」占位药丸去掉了（运营方的要求）：真车的渲染图
+        # 由座舱运行时画在槽里（flipbook）。登记保留（索引契约），只打
+        # hidden 标记。
+        add_text('Pedestal', '3D SLOT', px, top2 + 22, C, CC, mono=True, align='C', w=pw2, hidden=True)
+        # 车名的颜色由运行时按当前主车刷（SetEmphasis），贴图里不再烤死。
+        add_text('Pedestal', nm, x0, bottom - 9, B1, B2C, align='C', w=slotW)
         hs('VehicleSlot%d' % i, RX, RY, x0, top2, slotW, 58)
+        # 真车图片画在名字上方这一块（名字在下面约 18px）。
+        hs('HoloVehicleImage%d' % i, RX, RY, x0, top2, slotW, 39)
+        # 「Selected」徽章在槽的上沿（运行时的 Slate 徽章画在这里）。
+        hs('HoloVehicleBadge%d' % i, RX, RY, x0 + slotW - bw2, top2 - 11, bw2, 15)
     save('T_HoloPedestal', L.finish())
     add_region('Pedestal', RX, RY, w, h, 'T_HoloPedestal')
 
@@ -417,10 +456,10 @@ def gen_weather():
     presets = ['晴 · 正午', '多云 · 正午', '暴雨 · 正午', '晴 · 黄昏', '自定义']
     for i, p in enumerate(presets):
         y = 46 + i * 20
-        act = (p == '自定义')
-        L.rrect(143, y, 92, 20, 3, fill=Q('#3822d3ee') if act else Q('#d9040d19'),
-                outline=col(CYAN) if act else Q('#4022d3ee'), width=1)
-        add_text('Weather', p, 149, y + 10, B2, H1C if act else B2C)
+        # 五枚芯片的底框统一画成 idle 深底：选中态不能烤进贴图（选中项
+        # 要能换），由座舱运行时画选中框 —— 和路线芯片同一套做法。
+        L.rrect(143, y, 92, 20, 3, fill=Q('#d9040d19'), outline=Q('#4022d3ee'), width=1)
+        add_text('Weather', p, 149, y + 10, B2, B2C)
         hs('WeatherPreset%d' % i, RX, RY, 143, y, 92, 20)
     labels = ['太阳方位角', '湿滑度', '云量', '雾浓度', '降水', '风速', '路面积水', '沙尘']
     vals = [45, 0, 10, 0, 0, 10, 0, 0]
@@ -434,12 +473,9 @@ def gen_weather():
         vs = (str(vals[i]) + '°') if i == 0 else (str(vals[i]) + '%')
         add_text('Weather', vs, x + cw - 64, y + 6, B1, AMBER_L if i == 0 else H3C, mono=True, align='R', w=64)
         sy0 = y + 12
+        # 只画轨道底槽：填充段和旋钮由座舱运行时画（SHoloSlider）。
+        # 烤在贴图里的旋钮不会跟着值走，滑动之后旧位置会留下一个圆圈。
         L.rrect(x, sy0 + 5.5, cw, 3, 1.5, fill=Q('#4022d3ee'))
-        frac = vals[i] / float(rng[i])
-        if frac > 0:
-            L.rrect(x, sy0 + 5.5, max(3.0, cw * frac), 3, 1.5, fill=col(CYAN))
-        L.circle(x + cw * frac, sy0 + 7, 5, fill=col(CYAN))
-        L.circle(x + cw * frac, sy0 + 7, 2, fill=_Ccol('#04101e'))
         hs('WeatherSlider%d' % i, RX, RY, x, y + 10, cw, 14)
     save('T_HoloWeather', L.finish())
     add_region('Weather', RX, RY, w, h, 'T_HoloWeather')
@@ -567,10 +603,10 @@ def main(argv=None):
     gen_bg(); gen_header(); gen_left(); gen_cards(); gen_viewport(); gen_pedestal(); gen_weather(); gen_r4(); gen_r5(); gen_r6()
 
     # ---------------- guards ----------------
-    # 140 条文本的顺序就是 UMG 里 TextBlock 的索引（T000..T139）：顺序一变，
+    # 文本块的顺序就是 UMG 里 TextBlock 的索引（T000..）：顺序一变，
     # apply_layout.py 就会把样式刷到错误的控件上，所以每次生成都要拿基线核对。
     # ALLOWED 里只登记"已知且允许"的单条变化：
-    #   index 5：顶栏 SERVER 行换成不说谎的中性占位
+    #   index 5：顶栏 SERVER 行换成后端健康 + 会话 + 同步模式的中性占位
     #   index 6：假的性能行换成"后端目录实时同步"
     #   index 37：渲染芯片的烘焙文字换成"赛车线"（几何不在座舱的选项里；
     #             这一格运行时会被当前渲染器覆写）
@@ -578,15 +614,16 @@ def main(argv=None):
     old_seq = [(t['r'], t['t']) for t in old['texts']]
     new_seq = [(t['r'], t['t']) for t in TEXTS]
     ALLOWED = {
-        ('Header', '● SERVER: 127.0.0.1:2000 | REAL-TIME SYNC'): ('Header', '● SERVER — · 未连接'),
+        ('Header', '● SERVER — · 未连接'): ('Header', '● 后端 — · 会话 — · 同步模式 —'),
         ('Header', '60 FPS | LATENCY 0.5ms | SIMULATOR CORES: 128 | 性能就绪'): ('Header', '● 后端目录实时同步'),
         ('Viewport', '渲染：几何'): ('Viewport', '渲染：赛车线'),
     }
-    assert len(new_seq) == len(old_seq) == 140, ('text count changed', len(new_seq), len(old_seq))
+    assert len(new_seq) == len(old_seq), ('text count changed', len(new_seq), len(old_seq))
+    assert len(new_seq) == EXPECTED_TEXT_COUNT, ('unexpected text count', len(new_seq), EXPECTED_TEXT_COUNT)
     for i, (a, b) in enumerate(zip(old_seq, new_seq)):
         if a != b:
             assert ALLOWED.get(a) == b, ('text order/content changed at %d' % i, a, b)
-    print('text sequence guard OK (140 blocks, same order)')
+    print('text sequence guard OK (%d blocks, same order)' % len(new_seq))
 
     layout = {'regions': REGIONS, 'texts': TEXTS}
     for p in (LAYOUT_OUT, HOTSPOTS_OUT):
@@ -625,10 +662,14 @@ def main(argv=None):
     hdr.append('')
     hdr.append('\tconstexpr FHoloRect HeaderReload = %s;' % r('HeaderReload'))
     hdr.append('\tconstexpr FHoloRect HeaderEnterWorld = %s;' % r('HeaderEnterWorld'))
+    hdr.append('\tconstexpr FHoloRect HoloTab[3] = { %s };' % arr('HoloTab', 3))
+    hdr.append('\tconstexpr FHoloRect HoloTabUnderline[3] = { %s };' % arr('HoloTabUnderline', 3))
     hdr.append('\tconstexpr FHoloRect RouteChips[4] = { %s };' % arr('RouteChip', 4))
     hdr.append('\tconstexpr FHoloRect RouteHint = %s;' % r('RouteHint'))
     hdr.append('\tconstexpr FHoloRect RouteRenderer = %s;' % r('RouteRenderer'))
     hdr.append('\tconstexpr FHoloRect VehicleSlots[8] = { %s };' % arr('VehicleSlot', 8))
+    hdr.append('\tconstexpr FHoloRect HoloVehicleImage[8] = { %s };' % arr('HoloVehicleImage', 8))
+    hdr.append('\tconstexpr FHoloRect HoloVehicleBadge[8] = { %s };' % arr('HoloVehicleBadge', 8))
     hdr.append('\tconstexpr FHoloRect WeatherReset = %s;' % r('WeatherReset'))
     hdr.append('\tconstexpr FHoloRect WeatherPresets[5] = { %s };' % arr('WeatherPreset', 5))
     hdr.append('\tconstexpr FHoloRect WeatherSliders[8] = { %s };' % arr('WeatherSlider', 8))

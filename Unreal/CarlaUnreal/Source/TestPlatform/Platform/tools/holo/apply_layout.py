@@ -57,8 +57,22 @@ CARDSROOT = '/Game/TestPlatform/UI/Holo/Cards'
 SHOTSROOT = '/Game/TestPlatform/UI/Holo/Shots'
 # 卡片边框贴图在 tex 目录里，关卡截图在 shots 目录里（render_map_shots.py 产出）。
 CARDS_TEX = ['T_MapCardIdle', 'T_MapCardActive']
+# 车辆转台 flipbook：每个车型一张横向长图（24 帧并排），由
+# tools/holo/render_vehicle_shots.py 离线渲出。
+VEHROOT = '/Game/TestPlatform/UI/Holo/Vehicles'
+VEH_SOURCES = [
+    ('vehicle.tesla.model3', 'T_Veh_tesla_model3'),
+    ('vehicle.lincoln.mkz', 'T_Veh_lincoln_mkz'),
+    ('vehicle.ue4.audi.tt', 'T_Veh_audi_tt'),
+    ('vehicle.ue4.mercedes.ccc', 'T_Veh_mercedes_ccc'),
+    ('vehicle.nissan.patrol', 'T_Veh_nissan_patrol'),
+    ('vehicle.dodge.charger', 'T_Veh_dodge_charger'),
+    ('vehicle.mini.cooper', 'T_Veh_mini_cooper'),
+    ('vehicle.kia.niro', 'T_Veh_kia_niro'),
+]
 SHOT_IDS = ['Town10HD', 'Town01', 'Town04', 'Town07']
 SHOTS_DIR = os.path.join(ROOT, 'shots')
+VEH_DIR = os.path.join(SHOTS_DIR, 'vehicles')
 ROBOTO = '/Engine/EngineFonts/Roboto.Roboto'
 MONO = '/Engine/EngineFonts/DroidSansMono.DroidSansMono'
 JUST = {'L': unreal.TextJustify.LEFT, 'C': unreal.TextJustify.CENTER, 'R': unreal.TextJustify.RIGHT}
@@ -69,6 +83,63 @@ if not os.path.isfile(LAYOUT):
     raise SystemExit('找不到排版文件 %s；请设置 HOLO_LAYOUT 指向 layout_v2.json。' % LAYOUT)
 
 layout = json.load(open(LAYOUT, encoding='utf-8'))
+
+
+def pick(enum_type, *names):
+    """The first of these names the engine actually has.
+
+    The enum members move between engine versions (TC_UserInterface2D is
+    gone in 5.8), and a missing one must not take the whole run down.
+    """
+    for name in names:
+        if hasattr(enum_type, name):
+            return getattr(enum_type, name)
+    return None
+
+
+def widget_tree(wbp):
+    """The widget tree of the cockpit blueprint.
+
+    It is a sub object of the package, not a property of the blueprint in
+    this engine version, so it is fetched by its path.
+    """
+    try:
+        tree = wbp.get_editor_property('widget_tree')
+        if tree is not None:
+            return tree
+    except Exception:
+        pass
+    return unreal.find_object(None, WBP + '.WBP_CarlaHoloCockpit:WidgetTree')
+
+
+def find_canvas(tree):
+    """The canvas panel the text blocks live in (the one with the most of them)."""
+    best = None
+    for widget in tree.get_editor_property('all_widgets'):
+        if isinstance(widget, unreal.CanvasPanel):
+            if best is None or len(widget.get_editor_property('slots')) > len(best.get_editor_property('slots')):
+                best = widget
+    return best
+
+
+def create_text_block(wbp, name):
+    """Creates one TextBlock in the cockpit's widget tree.
+
+    The text blocks are an index contract (layout.json -> the UMG tree ->
+    the C++), and a new registration -- the three header tabs -- has to be
+    able to arrive at the end of it. A widget that does not exist cannot be
+    styled, so it is created here, in the canvas that already holds the
+    other blocks, so it lands in the same layout.
+    """
+    tree = widget_tree(wbp)
+    if tree is None:
+        return None
+    canvas = find_canvas(tree)
+    if canvas is None:
+        return None
+    block = tree.new_widget(unreal.TextBlock, name)
+    canvas.add_child_to_canvas(block)
+    return block
 
 
 def s2l(c):
@@ -126,6 +197,56 @@ try:
     rep['cards'] = [str(t.imported_object_paths) for t in card_tasks]
     rep['shots'] = [str(t.imported_object_paths) for t in shot_tasks]
 
+    # ---- 1c) the vehicle turntable sheets -----------------------------------
+    # One sheet per vehicle: the 24 frames of one turn side by side. They are
+    # drawn by the cockpit at runtime (a UV slice of the sheet), so they must
+    # not be mipmapped (a mip chain would blur one frame into the next) and
+    # must stay in the UI compression.
+    veh_tasks = []
+    for bp_id, tex_name in VEH_SOURCES:
+        src = os.path.join(VEH_DIR, bp_id + '.png')
+        if not os.path.isfile(src):
+            rep['errors'].append('missing vehicle sheet %s' % src)
+            continue
+        t = unreal.AssetImportTask()
+        t.filename = src
+        t.destination_path = VEHROOT
+        t.destination_name = tex_name
+        t.replace_existing = True
+        t.automated = True
+        t.save = True
+        veh_tasks.append(t)
+    if veh_tasks:
+        unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(veh_tasks)
+        rep['vehicles'] = [str(t.imported_object_paths) for t in veh_tasks]
+        # A sheet is a picture of a car, not a surface: no mip chain (a mip
+        # chain would blur one frame into the next one) and an uncompressed
+        # RGBA so the cut-out edges stay clean.
+        compression = pick(unreal.TextureCompressionSettings,
+                           'TC_EDITOR_ICON', 'TC_USERINTERFACE2D', 'TC_USER_INTERFACE_2D')
+        mips = pick(unreal.TextureMipGenSettings, 'TMGS_NO_MIPMAPS')
+        bilinear = pick(unreal.TextureFilter, 'TF_BILINEAR')
+        clamp = pick(unreal.TextureAddress, 'TA_CLAMP')
+        for t in veh_tasks:
+            for path in t.imported_object_paths:
+                tex = unreal.load_object(None, path)
+                if tex is None:
+                    continue
+                try:
+                    if compression is not None:
+                        tex.set_editor_property('compression_settings', compression)
+                    if mips is not None:
+                        tex.set_editor_property('mip_gen_settings', mips)
+                    if bilinear is not None:
+                        tex.set_editor_property('filter', bilinear)
+                    if clamp is not None:
+                        tex.set_editor_property('address_x', clamp)
+                        tex.set_editor_property('address_y', clamp)
+                    tex.set_editor_property('never_stream', True)
+                    unreal.EditorAssetLibrary.save_loaded_asset(tex, False)
+                except Exception as exc:
+                    rep.setdefault('warnings', []).append('%s: %s' % (path, exc))
+
     # ---- 2) restyle every text block ----
     origin = {r['name']: (r['x'], r['y']) for r in layout['regions']}
     font_sans = unreal.load_object(None, ROBOTO)
@@ -136,8 +257,16 @@ try:
         name = 'T%03d' % i
         tb = unreal.find_object(None, WBP + '.WBP_CarlaHoloCockpit:WidgetTree.' + name)
         if tb is None:
-            rep['errors'].append('missing ' + name)
-            continue
+            try:
+                tb = create_text_block(wbp, name)
+            except Exception as exc:
+                rep['errors'].append('cannot create %s: %s' % (name, exc))
+                tb = None
+            if tb is None:
+                if name not in [e.split()[1] for e in rep['errors']]:
+                    rep['errors'].append('missing ' + name)
+                continue
+            rep.setdefault('created', []).append(name)
         ox, oy = origin[t['r']]
         old = tb.get_editor_property('font').get_editor_property('size')
         f = unreal.SlateFontInfo()
@@ -192,6 +321,23 @@ try:
         rep.setdefault('brush', {})[img_name] = used
 
     # ---- 3) save ----
+    # The widget tree may have grown (the header tabs), and the generated
+    # class has to know about it: a widget blueprint that is saved without
+    # being compiled keeps the old tree at runtime.
+    if rep.get('created'):
+        # Only a tree that grew needs a new class; the name of the helper
+        # that compiles a blueprint moved between engine versions.
+        for api in ('KismetEditorLibrary', 'BlueprintEditorLibrary'):
+            lib = getattr(unreal, api, None)
+            if lib is not None and hasattr(lib, 'compile_blueprint'):
+                try:
+                    lib.compile_blueprint(wbp)
+                    rep['compiled'] = True
+                except Exception as exc:
+                    rep.setdefault('warnings', []).append('compile_blueprint: %s' % exc)
+                break
+    else:
+        rep['compiled'] = True
     ok = unreal.EditorAssetLibrary.save_loaded_asset(wbp, False)
     rep['saved_wbp'] = str(ok)
 except Exception:

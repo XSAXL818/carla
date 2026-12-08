@@ -11,6 +11,7 @@
 #include "Widgets/SWidget.h"
 
 class SCanvas;
+class SHoloVehicleSlot;
 class SImage;
 class STestPlatformUI;
 class STestPlatformHoloShell;
@@ -18,6 +19,7 @@ class STextBlock;
 class UTextBlock;
 struct FWeatherParam;
 struct FAlgoParam;
+class SImage;
 
 /**
  * Hosts the holographic cockpit (WBP_CarlaHoloCockpit) on the game viewport and
@@ -115,6 +117,31 @@ public:
 	void OnCycleNumberParam(const FString& Key);
 	void OnToggleBoolParam(const FString& Key);
 	void OnSelectTraffic(int32 Index);
+	/** A header tab was clicked. Only the first page exists so far; the two
+	 *  reserved ones answer with a note in the status line. */
+	void OnSelectTab(int32 Index);
+
+	/** Stores the slot widget of one pedestal (the shell builds it). */
+	void SetVehicleSlot(int32 Index, TSharedRef<SHoloVehicleSlot> Slot);
+	/** Stores the badge widget of one pedestal (the shell builds it). */
+	void SetVehicleBadge(int32 Index, TSharedPtr<SWidget> Badge);
+	/** Stores the underline widget of one header tab (the shell builds it). */
+	void SetTabUnderline(int32 Index, TSharedPtr<SWidget> Underline);
+	/** Registers a selection frame drawn by the overlay, not by the artwork.
+	 *  The artwork cannot know which item of a group is chosen, so the frame
+	 *  lives in the overlay and only the chosen item's frame is visible. */
+	int32 AddSelectionFrame(int32 Group, int32 Index, TSharedRef<SWidget> Widget);
+	/** Loads the eight turntable sheets, one texture per vehicle. */
+	void LoadVehicleAssets();
+	/** True while the pointer rests on this slot. */
+	bool IsVehicleHovered(int32 Slot) const;
+	/** The vehicle slot the pointer is over, or INDEX_NONE. */
+	void OnHoverVehicle(int32 Slot);
+	void OnUnhoverVehicle(int32 Slot);
+	/** True when this slot holds the vehicle that is in force. */
+	bool IsVehicleSelected(int32 Slot) const;
+	/** Which frame of the vehicle's turntable is on screen, 0..1. */
+	float VehicleFrame() const;
 
 	// ---- the free 3D area (drag pans, wheel zooms, double click resets) -----
 	void OnViewportPan(const FVector2D& CursorDelta);
@@ -149,6 +176,7 @@ private:
 		Muted,         // the baked muted colour, regular
 		ActiveRegular, // white, regular
 		Chosen,        // cyan, bold -- the route chip that is currently selected
+		Warn,          // amber -- a state an operator must not miss
 	};
 
 	void BuildWidget();
@@ -164,6 +192,11 @@ private:
 	void SetEmphasis(int32 Index, EEmphasis Emphasis);
 	void SetVisible(int32 Index, bool bVisible);
 	UTextBlock* FindText(int32 Index) const;
+	/** Shows one frame of a group and hides the rest: the group is exclusive
+	 *  by construction, whatever the artwork baked into it. */
+	void UpdateSelectionFrame(int32 Group, int32 Index);
+	/** A short line for the status bar (a reserved page's answer, for now). */
+	void SetStatusMessage(const FString& Text);
 
 	const FWeatherParam* FindWeatherParam(const TCHAR* Key) const;
 	const FAlgoParam* FindAlgoParam(const FString& Key) const;
@@ -182,6 +215,34 @@ private:
 	TMap<int32, FString> TextCache;
 	TMap<int32, int32> EmphasisCache;
 	TMap<int32, bool> VisibilityCache;
+	/** One selection frame drawn by the overlay: the group it belongs to, the
+	 *  item inside that group, and the widget that draws it. */
+	struct FSelectionFrame
+	{
+		int32 Group = INDEX_NONE;
+		int32 Index = INDEX_NONE;
+		TSharedPtr<SWidget> Widget;
+	};
+	TArray<FSelectionFrame> SelectionFrames;
+	/** The vehicle slot the pointer is over, and the frame of its turntable. */
+	int32 HoveredVehicleSlot = INDEX_NONE;
+	/** How far the turntable has turned, 0..1 (one turn). */
+	float VehicleFrameIndex = 0.f;
+	/** The eight pedestal slots. Each one paints its vehicle's turntable
+	 *  sheet, shows the mark that says which vehicle is in force, and takes
+	 *  the click that selects it. */
+	TSharedPtr<SHoloVehicleSlot> VehicleSlots[8];
+	/** The amber "Selected" badge over the vehicle in force. */
+	TSharedPtr<SWidget> VehicleBadges[8];
+	/** The eight turntable sheets, one texture per vehicle. */
+	TStrongObjectPtr<UTexture2D> VehicleTextures[8];
+	/** The teal underline under the header tab that is in force. */
+	TSharedPtr<SWidget> TabUnderlines[3];
+	/** The header tab that is in force. */
+	int32 ActiveTab = 0;
+	/** A transient line for the status bar, and the time it expires. */
+	FString StatusMessage;
+	double StatusMessageUntil = 0.0;
 	/** FPlatformTime::Seconds() of the last driven panel refresh. */
 	double LastPanelRefreshAt = 0.0;
 	/**
