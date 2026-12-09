@@ -42,10 +42,11 @@
 #
 # -Monitor picks the display the window is confined to (primary = default,
 # secondary, or a 1-based screen index). The requested -ResX/-ResY are clamped to
-# that screen's work area - the taskbar is excluded - and the window is moved
-# there once it exists, because the engine opens it at whatever position the last
-# session saved and UE's own -WinX/-WinY do not take effect in this version. That
-# saved position is why a launch used to straddle two monitors.
+# that screen's work area (taskbar excluded). Both -WinX= and -WinY= are passed
+# to the engine using client-area coordinates compensated for the OS non-client
+# border (GameEngine.cpp:567 + WindowsWindow.cpp:168), so the window spawns
+# inside the target work area on Frame 0 instead of flashing on the prior
+# session's monitor; SetWindowPos + GetWindowRect remain as defense-in-depth.
 #
 # An editor / CarlaUnreal / LiveCodingConsole that is already running is only
 # *reported* by default: the launch is refused with exit code 3, because an open
@@ -294,22 +295,122 @@ $panelText = if ($panelExpected) {
 }
 
 # ---------------------------------------------------------------------------
-# 目标显示器：窗口必须完整落在所选那块屏的 work area 内，而不是横跨两块屏。
+# 目标显示器：窗口必须从首帧起完整落在所选屏的 work area 内，而不是先在旧屏闪现。
 #
-# 实测（2026-12-05，本机 Windows 11 + UE 5.8，两屏缩放不同）：
-#   DISPLAY2 主屏  bounds x=0 .. 1920       work 1920x1032
-#   DISPLAY1 副屏  bounds x=-2560 .. -853   work 1707x1019（缩放后的逻辑尺寸）
-#   请求 1920x1080 启动后窗口 L=-2568 T=-31 R=-632 B=1027 -> 1936x1058：左上角
-#   落在副屏原点，右边溢出 221 px 压在两屏之间，看上去就是「每次都跨屏幕」。
-#   成因是引擎启动时套用了 Saved/Config 里上一次会话保存的窗口位置/尺寸；
-#   UE 的 -WinX/-WinY 在本版本实测不生效，所以位置只能在窗口出现后用
-#   SetWindowPos 兜底，并且要再确认一次，因为引擎可能又自己套用一遍旧位置。
-#
-# 非客户区（边框/标题栏）实测常量：窗口外框比客户区宽约 16 px、高约 39 px
-# （左右各 8 px 边框；标题栏 31~32 px 加下边框 8 px）。它们只用于预留余量，
-# 真正的判据是启动后的 GetWindowRect 自检：越界就再修，三次仍越界才报警。
-$NonClientWidth = 16   # 实测：1920 客户区 -> 1936 外框
-$NonClientHeight = 39  # 实测：标题栏 + 上下边框
+# UE 5.8 源码机制（已核实 GameEngine.cpp:567 与 WindowsWindow.cpp:165-173）：
+#   1. 只有当 -WinX= 与 -WinY= **同时传入** 时，UGameEngine::CreateGameWindow()
+#      才会将 AutoCenterType 设为 EAutoCenter::None，从而跳过 637 行的 MonitorIndex
+#      分支（否则它会读取 Saved/Config/WindowsEditor/GameUserSettings.ini 里保存的
+#      DisplayIndex 并在旧屏居中）。
+#   2. FWindowsWindow::Initialize() 把 (WinX, WinY) 当作**客户区**左上角，通过
+#      ::AdjustWindowRectEx(&BorderRect, WS_OVERLAPPEDWINDOW, false, WS_EX_APPWINDOW)
+#      加上负边框偏移（96 DPI 下 BorderRect={-8,-31,8,8}）。因此传入补偿后的客户区坐标：
+#        WinX = WorkArea.Left - BorderRect.Left (= WorkArea.Left + 8)
+#        WinY = WorkArea.Top  - BorderRect.Top  (= WorkArea.Top  + 31)
+#      即可让 CreateWindowEx 在首帧就把窗口外框对齐到目标屏 work area 原点。
+#   3. 启动后仍保留 SetWindowPos + GetWindowRect 自检作为兜底，越界重试三次。
+$borderLeft = -8
+$borderTop = -31
+$borderRight = 8
+$borderBottom = 8
+
+# Win32 边框测量与窗口定位封装（需在计算 WinX/WinY 与 -ResolveOnly 前加载）。
+$win32HelperLoaded = ('DshWindowPlacement' -as [type]) -ne $null
+if (-not $win32HelperLoaded) {
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class DshWindowPlacement
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")]
+    public static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")]
+    public static extern bool AdjustWindowRectEx(ref RECT lpRect, uint dwStyle, bool bMenu, uint dwExStyle);
+
+    public const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
+    public const uint WS_EX_APPWINDOW = 0x00040000;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const int SW_RESTORE = 9;
+
+    public static bool TryGetStandardBorder(out int left, out int top, out int right, out int bottom)
+    {
+        RECT r = new RECT { Left = 0, Top = 0, Right = 0, Bottom = 0 };
+        if (!AdjustWindowRectEx(ref r, WS_OVERLAPPEDWINDOW, false, WS_EX_APPWINDOW))
+        {
+            left = -8; top = -31; right = 8; bottom = 8;
+            return false;
+        }
+        left = r.Left; top = r.Top; right = r.Right; bottom = r.Bottom;
+        return true;
+    }
+
+    // The largest visible, titled top-level window of that process: the engine's
+    // splash screen belongs to the same process and is far smaller, so picking the
+    // biggest window skips it.
+    public static IntPtr FindLargestWindow(int processId, int minWidth, int minHeight)
+    {
+        IntPtr best = IntPtr.Zero;
+        long bestArea = 0;
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            if ((int)pid != processId) return true;
+            if (!IsWindowVisible(hWnd)) return true;
+            if (GetWindowTextLength(hWnd) == 0) return true;
+            RECT r;
+            if (!GetWindowRect(hWnd, out r)) return true;
+            int w = r.Right - r.Left;
+            int h = r.Bottom - r.Top;
+            if (w < minWidth || h < minHeight) return true;
+            long area = (long)w * h;
+            if (area > bestArea) { bestArea = area; best = hWnd; }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+
+    public static bool TryGetRect(IntPtr hWnd, out int left, out int top, out int right, out int bottom)
+    {
+        RECT r;
+        if (!GetWindowRect(hWnd, out r)) { left = 0; top = 0; right = 0; bottom = 0; return false; }
+        left = r.Left; top = r.Top; right = r.Right; bottom = r.Bottom;
+        return true;
+    }
+}
+'@
+        $win32HelperLoaded = $true
+    } catch {
+        Write-Warning ("window placement disabled: cannot compile the Win32 helper ({0})" -f $_.Exception.Message)
+    }
+}
+if ($win32HelperLoaded) {
+    $null = [DshWindowPlacement]::TryGetStandardBorder([ref]$borderLeft, [ref]$borderTop, [ref]$borderRight, [ref]$borderBottom)
+}
+$NonClientWidth = $borderRight - $borderLeft   # 实测：1920 客户区 -> 1936 外框（16 px）
+$NonClientHeight = $borderBottom - $borderTop  # 实测：标题栏 + 上下边框（39 px）
 $MinWindowWidth = 640
 $MinWindowHeight = 480
 
@@ -355,16 +456,20 @@ function Get-ScreenShortName($ScreenInfo) {
 # disables placement with a warning instead of aborting the launch: the run
 # itself does not depend on it.
 $targetScreen = $null
-try {
-    $targetScreen = Get-TargetScreen -Name $Monitor
-} catch {
-    Write-Warning ("window placement disabled: cannot read the screen list ({0})" -f $_.Exception.Message)
+if ($win32HelperLoaded) {
+    try {
+        $targetScreen = Get-TargetScreen -Name $Monitor
+    } catch {
+        Write-Warning ("window placement disabled: cannot read the screen list ({0})" -f $_.Exception.Message)
+    }
 }
 
 $requestedResX = $ResX
 $requestedResY = $ResY
 $windowArea = $null
 $screenName = 'unknown'
+$winX = $null
+$winY = $null
 if ($targetScreen) {
     $screenName = Get-ScreenShortName $targetScreen
     $windowArea = $targetScreen.WorkingArea
@@ -376,11 +481,13 @@ if ($targetScreen) {
     $didClamp = $false
     if ($ResX -gt $maxResX) { $ResX = $maxResX; $didClamp = $true }
     if ($ResY -gt $maxResY) { $ResY = $maxResY; $didClamp = $true }
-    Write-Host ("target monitor: {0} ({1}) work area x={2}..{3} y={4}..{5} ({6}x{7})" -f `
+    $winX = $windowArea.Left - $borderLeft
+    $winY = $windowArea.Top - $borderTop
+    Write-Host ("target monitor: {0} ({1}) work area x={2}..{3} y={4}..{5} ({6}x{7}) winX={8} winY={9}" -f `
         $screenName, $(if ($targetScreen.Primary) { 'primary' } else { 'secondary' }),
         $windowArea.Left, ($windowArea.Left + $windowArea.Width),
         $windowArea.Top, ($windowArea.Top + $windowArea.Height),
-        $windowArea.Width, $windowArea.Height) -ForegroundColor DarkGray
+        $windowArea.Width, $windowArea.Height, $winX, $winY) -ForegroundColor DarkGray
     if ($didClamp) {
         Write-Host ("requested {0}x{1} -> clamped to {2}x{3} ({4} work {5}x{6})" -f `
             $requestedResX, $requestedResY, $ResX, $ResY, $screenName, $windowArea.Width, $windowArea.Height) `
@@ -388,82 +495,6 @@ if ($targetScreen) {
     } else {
         Write-Host ("requested {0}x{1} fits {2} work area, not clamped" -f `
             $ResX, $ResY, $screenName) -ForegroundColor DarkGray
-    }
-}
-
-# Win32 兜底定位用的薄封装。UE 不开在目标屏上，参数层面也没有可用开关。
-if (-not ('DshWindowPlacement' -as [type])) {
-    try {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-
-public static class DshWindowPlacement
-{
-    [StructLayout(LayoutKind.Sequential)]
-    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-
-    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
-    [DllImport("user32.dll")]
-    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-    [DllImport("user32.dll")]
-    public static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    public static extern int GetWindowTextLength(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-    [DllImport("user32.dll")]
-    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")]
-    public static extern bool IsZoomed(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    public const uint SWP_NOZORDER = 0x0004;
-    public const uint SWP_NOACTIVATE = 0x0010;
-    public const int SW_RESTORE = 9;
-
-    // The largest visible, titled top-level window of that process: the engine's
-    // splash screen belongs to the same process and is far smaller, so picking the
-    // biggest window skips it.
-    public static IntPtr FindLargestWindow(int processId, int minWidth, int minHeight)
-    {
-        IntPtr best = IntPtr.Zero;
-        long bestArea = 0;
-        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
-        {
-            uint pid;
-            GetWindowThreadProcessId(hWnd, out pid);
-            if ((int)pid != processId) return true;
-            if (!IsWindowVisible(hWnd)) return true;
-            if (GetWindowTextLength(hWnd) == 0) return true;
-            RECT r;
-            if (!GetWindowRect(hWnd, out r)) return true;
-            int w = r.Right - r.Left;
-            int h = r.Bottom - r.Top;
-            if (w < minWidth || h < minHeight) return true;
-            long area = (long)w * h;
-            if (area > bestArea) { bestArea = area; best = hWnd; }
-            return true;
-        }, IntPtr.Zero);
-        return best;
-    }
-
-    public static bool TryGetRect(IntPtr hWnd, out int left, out int top, out int right, out int bottom)
-    {
-        RECT r;
-        if (!GetWindowRect(hWnd, out r)) { left = 0; top = 0; right = 0; bottom = 0; return false; }
-        left = r.Left; top = r.Top; right = r.Right; bottom = r.Bottom;
-        return true;
-    }
-}
-'@
-    } catch {
-        Write-Warning ("window placement disabled: cannot compile the Win32 helper ({0})" -f $_.Exception.Message)
-        $targetScreen = $null
     }
 }
 
@@ -503,9 +534,10 @@ if ($ResolveOnly) {
     # the engine for without launching it.
     $clampedText = if ($ResX -ne $requestedResX -or $ResY -ne $requestedResY) { 'true' } else { 'false' }
     $areaText = if ($windowArea) { "{0}x{1}" -f $windowArea.Width, $windowArea.Height } else { 'unknown' }
-    Write-Host ("WINDOWRESOLVE requested='{0}x{1}' final='{2}x{3}' monitor='{4}' workArea='{5}' clamped={6} placement='{7}'" -f `
-        $requestedResX, $requestedResY, $ResX, $ResY, $screenName, $areaText, $clampedText,
-        $(if ($targetScreen) { 'setwindowpos' } else { 'disabled' }))
+    $winPosText = if ($targetScreen) { "winX=$winX winY=$winY" } else { 'winX=none winY=none' }
+    Write-Host ("WINDOWRESOLVE requested='{0}x{1}' final='{2}x{3}' monitor='{4}' workArea='{5}' clamped={6} {7} placement='{8}'" -f `
+        $requestedResX, $requestedResY, $ResX, $ResY, $screenName, $areaText, $clampedText, $winPosText,
+        $(if ($targetScreen) { 'winxy+setwindowpos' } else { 'disabled' }))
     Write-Host ("MODERESOLVE mode={0} mcpPort={1}" -f $(if ($EditorMode) { 'editor' } else { 'game' }), $McpPort) -ForegroundColor Cyan
     exit 0
 }
@@ -627,19 +659,23 @@ if ($EditorMode) {
         "`"$project`"", '-game', '-windowed', "-ResX=$ResX", "-ResY=$ResY", '-nosound', '-nologtimes',
         "-TestPlatformBackend=$backendUrl"
     )
+    if ($targetScreen -and $null -ne $winX -and $null -ne $winY) {
+        $arguments += @("-WinX=$winX", "-WinY=$winY")
+    }
     # Forward the resolved package path, not the raw -Map token: the engine resolves
     # /Game/... but not a short name, and used to discard the latter silently.
     if ($resolvedMap -ne '') { $arguments += $resolvedMap }
     if ($ForceUI) { $arguments += '-TestPlatformForceUI' }
     $arguments += $EngineArg
     $arguments += @("`"-ExecCmds=$($cvars -join ',')`"")
-    Write-Host "launching CARLA (editor/game path) ${ResX}x${ResY} screen=$Screen monitor=$screenName map=$mapText panel=$panelText" -ForegroundColor Cyan
+    $winPosLaunchText = if ($targetScreen -and $null -ne $winX -and $null -ne $winY) { "winX=$winX winY=$winY" } else { 'winX=default winY=default' }
+    Write-Host "launching CARLA (editor/game path) ${ResX}x${ResY} screen=$Screen monitor=$screenName $winPosLaunchText map=$mapText panel=$panelText" -ForegroundColor Cyan
 }
 $editor = Start-Process -FilePath $engine -ArgumentList $arguments -PassThru
 
-# 窗口一出现就把它按到目标屏：引擎自己套用的是 Saved/Config 里上一次会话的位置
-# （副屏原点），参数层面没有可靠的开关（-WinX/-WinY 实测无效）。定位后再用
-# GetWindowRect 自检，越界重试，三次仍越界才报警——不静默假装成功。
+# 已通过成对传入带边框补偿的 -WinX=/-WinY=（GameEngine.cpp:567 + WindowsWindow.cpp:168）
+# 让窗口在首帧即落入目标屏 work area。此处仅作兜底校验：先测初始位置是否已在目标区内，
+# 只有越界或最大化时才调用 SetWindowPos，并在 900 ms 后复检。
 if ($targetScreen) {
     $windowTimeout = if ($EditorMode) { 90 } else { 20 }
     $windowHandle = Get-UeWindowHandle -Process $editor -TimeoutSeconds $windowTimeout
@@ -650,7 +686,8 @@ if ($targetScreen) {
         $inside = $false
         for ($attempt = 1; $attempt -le 3; $attempt++) {
             if ($editor.HasExited) { break }
-            if ([DshWindowPlacement]::IsZoomed($windowHandle)) {
+            $wasZoomed = [DshWindowPlacement]::IsZoomed($windowHandle)
+            if ($wasZoomed) {
                 $null = [DshWindowPlacement]::ShowWindow($windowHandle, [DshWindowPlacement]::SW_RESTORE)
                 Start-Sleep -Milliseconds 300
             }
@@ -658,26 +695,33 @@ if ($targetScreen) {
                 Write-Warning "GetWindowRect failed; cannot verify the window position"
                 break
             }
-            # Never grow the window past the work area: the frame margins above are
-            # measured, not guaranteed, so an oversize window is shrunk here too.
-            $curW = $rectRight - $rectLeft
-            $curH = $rectBottom - $rectTop
-            if ($EditorMode -and ($curW -gt $windowArea.Width -or $curH -gt $windowArea.Height)) {
-                $curW = $ResX + $NonClientWidth
-                $curH = $ResY + $NonClientHeight
+            $inside = (-not $wasZoomed) -and (Test-WindowInsideArea -Left $rectLeft -Top $rectTop -Right $rectRight -Bottom $rectBottom -Area $windowArea)
+            if ($inside) {
+                Write-Host ("window placement attempt {0} (initial): {1} inside {2}? {3}" -f `
+                    $attempt, (Format-WindowRect $rectLeft $rectTop $rectRight $rectBottom), $screenName, $inside) `
+                    -ForegroundColor DarkGray
+            } else {
+                # Never grow the window past the work area: the frame margins above are
+                # measured, not guaranteed, so an oversize window is shrunk here too.
+                $curW = $rectRight - $rectLeft
+                $curH = $rectBottom - $rectTop
+                if ($EditorMode -and ($curW -gt $windowArea.Width -or $curH -gt $windowArea.Height)) {
+                    $curW = $ResX + $NonClientWidth
+                    $curH = $ResY + $NonClientHeight
+                }
+                $targetWidth = [Math]::Min($curW, $windowArea.Width)
+                $targetHeight = [Math]::Min($curH, $windowArea.Height)
+                $null = [DshWindowPlacement]::SetWindowPos($windowHandle, [IntPtr]::Zero,
+                    $windowArea.Left, $windowArea.Top, $targetWidth, $targetHeight,
+                    ([DshWindowPlacement]::SWP_NOZORDER -bor [DshWindowPlacement]::SWP_NOACTIVATE))
+                Start-Sleep -Milliseconds 700
+                if (-not [DshWindowPlacement]::TryGetRect($windowHandle, [ref]$rectLeft, [ref]$rectTop, [ref]$rectRight, [ref]$rectBottom)) { break }
+                $inside = Test-WindowInsideArea -Left $rectLeft -Top $rectTop -Right $rectRight -Bottom $rectBottom -Area $windowArea
+                Write-Host ("window placement attempt {0}: {1} inside {2}? {3}" -f `
+                    $attempt, (Format-WindowRect $rectLeft $rectTop $rectRight $rectBottom), $screenName, $inside) `
+                    -ForegroundColor DarkGray
+                if (-not $inside) { continue }
             }
-            $targetWidth = [Math]::Min($curW, $windowArea.Width)
-            $targetHeight = [Math]::Min($curH, $windowArea.Height)
-            $null = [DshWindowPlacement]::SetWindowPos($windowHandle, [IntPtr]::Zero,
-                $windowArea.Left, $windowArea.Top, $targetWidth, $targetHeight,
-                ([DshWindowPlacement]::SWP_NOZORDER -bor [DshWindowPlacement]::SWP_NOACTIVATE))
-            Start-Sleep -Milliseconds 700
-            if (-not [DshWindowPlacement]::TryGetRect($windowHandle, [ref]$rectLeft, [ref]$rectTop, [ref]$rectRight, [ref]$rectBottom)) { break }
-            $inside = Test-WindowInsideArea -Left $rectLeft -Top $rectTop -Right $rectRight -Bottom $rectBottom -Area $windowArea
-            Write-Host ("window placement attempt {0}: {1} inside {2}? {3}" -f `
-                $attempt, (Format-WindowRect $rectLeft $rectTop $rectRight $rectBottom), $screenName, $inside) `
-                -ForegroundColor DarkGray
-            if (-not $inside) { continue }
             # 引擎在启动收尾时还会再套用一次保存的位置/尺寸，所以确认一遍再走。
             Start-Sleep -Milliseconds 900
             if ($editor.HasExited) { break }

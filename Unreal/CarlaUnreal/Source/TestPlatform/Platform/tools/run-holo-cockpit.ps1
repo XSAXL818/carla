@@ -194,8 +194,94 @@ if ($ResX -lt 640 -or $ResY -lt 360) {
 }
 
 # --- target display --------------------------------------------------------
-$NonClientWidth = 16   # measured: a 1920 client is a 1936 outer frame
-$NonClientHeight = 39  # measured: title bar + borders
+$borderLeft = -8
+$borderTop = -31
+$borderRight = 8
+$borderBottom = 8
+
+$holoHelperLoaded = ('HoloPlacement' -as [type]) -ne $null
+if (-not $holoHelperLoaded) {
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class HoloPlacement
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")]
+    public static extern bool AdjustWindowRectEx(ref RECT lpRect, uint dwStyle, bool bMenu, uint dwExStyle);
+
+    public const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
+    public const uint WS_EX_APPWINDOW = 0x00040000;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+
+    public static bool TryGetStandardBorder(out int left, out int top, out int right, out int bottom)
+    {
+        RECT r = new RECT { Left = 0, Top = 0, Right = 0, Bottom = 0 };
+        if (!AdjustWindowRectEx(ref r, WS_OVERLAPPEDWINDOW, false, WS_EX_APPWINDOW))
+        {
+            left = -8; top = -31; right = 8; bottom = 8;
+            return false;
+        }
+        left = r.Left; top = r.Top; right = r.Right; bottom = r.Bottom;
+        return true;
+    }
+
+    // The largest visible, titled top-level window of that process: the
+    // engine's splash screen belongs to the same process and is far smaller,
+    // so picking the biggest window skips it.
+    public static IntPtr FindLargestWindow(int processId, int minWidth, int minHeight)
+    {
+        IntPtr best = IntPtr.Zero;
+        long bestArea = 0;
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            if ((int)pid != processId) return true;
+            if (!IsWindowVisible(hWnd)) return true;
+            if (GetWindowTextLength(hWnd) == 0) return true;
+            RECT r;
+            if (!GetWindowRect(hWnd, out r)) return true;
+            int w = r.Right - r.Left;
+            int h = r.Bottom - r.Top;
+            if (w < minWidth || h < minHeight) return true;
+            long area = (long)w * h;
+            if (area > bestArea) { bestArea = area; best = hWnd; }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+}
+'@
+        $holoHelperLoaded = $true
+    } catch {
+        Write-Warning ("window placement disabled: cannot compile Win32 helper ({0})" -f $_.Exception.Message)
+    }
+}
+if ($holoHelperLoaded) {
+    $null = [HoloPlacement]::TryGetStandardBorder([ref]$borderLeft, [ref]$borderTop, [ref]$borderRight, [ref]$borderBottom)
+}
+$NonClientWidth = $borderRight - $borderLeft   # measured: a 1920 client is a 1936 outer frame (16 px)
+$NonClientHeight = $borderBottom - $borderTop  # measured: title bar + borders (39 px)
 
 function Get-TargetScreen {
     param([string]$Name)
@@ -240,6 +326,8 @@ $requestedResX = $ResX
 $requestedResY = $ResY
 $screenName = 'unknown'
 $windowArea = $null
+$winX = $null
+$winY = $null
 if ($targetScreen) {
     $screenName = ($targetScreen.DeviceName -split '\\')[-1]
     $windowArea = $targetScreen.WorkingArea
@@ -250,14 +338,17 @@ if ($targetScreen) {
     $didClamp = $false
     if ($ResX -gt $maxResX) { $ResX = $maxResX; $didClamp = $true }
     if ($ResY -gt $maxResY) { $ResY = $maxResY; $didClamp = $true }
-    Write-Host ("target monitor: {0} work area {1}x{2} at ({3},{4})" -f $screenName, $windowArea.Width, $windowArea.Height, $windowArea.Left, $windowArea.Top) -ForegroundColor DarkGray
+    $winX = $windowArea.Left - $borderLeft
+    $winY = $windowArea.Top - $borderTop
+    Write-Host ("target monitor: {0} work area {1}x{2} at ({3},{4}) winX={5} winY={6}" -f $screenName, $windowArea.Width, $windowArea.Height, $windowArea.Left, $windowArea.Top, $winX, $winY) -ForegroundColor DarkGray
     if ($didClamp) {
         Write-Host ("requested {0}x{1} -> clamped to {2}x{3} (it must fit the work area)" -f $requestedResX, $requestedResY, $ResX, $ResY) -ForegroundColor Yellow
     }
 }
 
 if ($ResolveOnly) {
-    Write-Host ("HOLORESOLVE res={0}x{1} (requested {2}x{3}, aspect={4}, monitor={5}, workArea={6})" -f $ResX, $ResY, $requestedResX, $requestedResY, $(if ($FreeAspect) { 'free' } else { '16:9' }), $screenName, $(if ($windowArea) { "$($windowArea.Width)x$($windowArea.Height)" } else { 'unknown' })) -ForegroundColor Cyan
+    $winPosText = if ($targetScreen) { "winX=$winX winY=$winY" } else { 'winX=none winY=none' }
+    Write-Host ("HOLORESOLVE res={0}x{1} (requested {2}x{3}, aspect={4}, monitor={5}, workArea={6}, {7})" -f $ResX, $ResY, $requestedResX, $requestedResY, $(if ($FreeAspect) { 'free' } else { '16:9' }), $screenName, $(if ($windowArea) { "$($windowArea.Width)x$($windowArea.Height)" } else { 'unknown' }), $winPosText) -ForegroundColor Cyan
     Write-Host ("HOLORESOLVE map={0} backend={1} engine={2} carla-rpc-port={3}" -f $Map, $backendUrl, $engine, $CarlaPort) -ForegroundColor Cyan
     $qualityLabel = if ($LowQuality) { 'lowest' } else { 'default' }
     $screenLabel = if ($Screen -gt 0) { "$Screen" } elseif ($LowQuality) { '70' } else { 'default' }
@@ -334,75 +425,22 @@ $arguments = @(
     "-carla-rpc-port=$CarlaPort",
     "-TestPlatformBackend=$backendUrl", ("-ABSLOG=" + $log)
 )
+if ($targetScreen -and $null -ne $winX -and $null -ne $winY) {
+    $arguments += @("-WinX=$winX", "-WinY=$winY")
+}
 if ($cvars.Count -gt 0) {
     $arguments += ("-ExecCmds=" + ($cvars -join ','))
 }
 
-Write-Host ("launching the holographic cockpit {0}x{1} on {2} (map {3})" -f $ResX, $ResY, $screenName, $Map) -ForegroundColor Cyan
+$winPosLaunchText = if ($targetScreen -and $null -ne $winX -and $null -ne $winY) { "winX=$winX winY=$winY" } else { 'winX=default winY=default' }
+Write-Host ("launching the holographic cockpit {0}x{1} on {2} {3} (map {4})" -f $ResX, $ResY, $screenName, $winPosLaunchText, $Map) -ForegroundColor Cyan
 $editor = Start-Process -FilePath $engine -ArgumentList $arguments -PassThru
 
 # --- place the window ------------------------------------------------------
-# The engine restores the position and size it saved last time, so the window
-# has to be moved after it appears and then measured: the reported rectangle
-# is what the engine ended up with, not what was asked for.
-if ($targetScreen) {
-    if (-not ('HoloPlacement' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-
-public static class HoloPlacement
-{
-    [StructLayout(LayoutKind.Sequential)]
-    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-
-    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
-    [DllImport("user32.dll")]
-    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-    [DllImport("user32.dll")]
-    public static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    public static extern int GetWindowTextLength(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-    [DllImport("user32.dll")]
-    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
-
-    public const uint SWP_NOZORDER = 0x0004;
-    public const uint SWP_NOACTIVATE = 0x0010;
-
-    // The largest visible, titled top-level window of that process: the
-    // engine's splash screen belongs to the same process and is far smaller,
-    // so picking the biggest window skips it.
-    public static IntPtr FindLargestWindow(int processId, int minWidth, int minHeight)
-    {
-        IntPtr best = IntPtr.Zero;
-        long bestArea = 0;
-        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
-        {
-            uint pid;
-            GetWindowThreadProcessId(hWnd, out pid);
-            if ((int)pid != processId) return true;
-            if (!IsWindowVisible(hWnd)) return true;
-            if (GetWindowTextLength(hWnd) == 0) return true;
-            RECT r;
-            if (!GetWindowRect(hWnd, out r)) return true;
-            int w = r.Right - r.Left;
-            int h = r.Bottom - r.Top;
-            if (w < minWidth || h < minHeight) return true;
-            long area = (long)w * h;
-            if (area > bestArea) { bestArea = area; best = hWnd; }
-            return true;
-        }, IntPtr.Zero);
-        return best;
-    }
-}
-'@
-    }
-
+# Border-compensated -WinX=/-WinY= are passed at launch so the window opens
+# inside the target work area on Frame 0; this loop verifies and serves as
+# defense-in-depth if the engine overrides placement later in startup.
+if ($targetScreen -and $holoHelperLoaded) {
     $handle = [IntPtr]::Zero
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
@@ -419,15 +457,19 @@ public static class HoloPlacement
         for ($attempt = 1; $attempt -le 3; $attempt++) {
             if ($editor.HasExited) { break }
             [HoloPlacement]::GetWindowRect($handle, [ref]$rect) | Out-Null
-            $width = $rect.Right - $rect.Left
-            $height = $rect.Bottom - $rect.Top
-            # Move without resizing: the engine has already sized the window
-            # from -ResX/-ResY, and resizing here would fight the aspect the
-            # engine settled on.
-            $null = [HoloPlacement]::SetWindowPos($handle, [IntPtr]::Zero, $windowArea.Left, $windowArea.Top, $width, $height, ([HoloPlacement]::SWP_NOZORDER -bor [HoloPlacement]::SWP_NOACTIVATE))
+            $inside = ($rect.Left -ge $windowArea.Left) -and ($rect.Top -ge $windowArea.Top) -and ($rect.Right -le ($windowArea.Left + $windowArea.Width)) -and ($rect.Bottom -le ($windowArea.Top + $windowArea.Height))
+            if ($inside) {
+                Write-Host ("window placement attempt {0} (initial): L={1} T={2} R={3} B={4} ({5}x{6}) inside {7}? {8}" -f $attempt, $rect.Left, $rect.Top, $rect.Right, $rect.Bottom, ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top), $screenName, $inside) -ForegroundColor DarkGray
+            } else {
+                $width = $rect.Right - $rect.Left
+                $height = $rect.Bottom - $rect.Top
+                # Move without resizing: the engine has already sized the window
+                # from -ResX/-ResY, and resizing here would fight the aspect the
+                # engine settled on.
+                $null = [HoloPlacement]::SetWindowPos($handle, [IntPtr]::Zero, $windowArea.Left, $windowArea.Top, $width, $height, ([HoloPlacement]::SWP_NOZORDER -bor [HoloPlacement]::SWP_NOACTIVATE))
+            }
             Start-Sleep -Milliseconds 800
-            # The engine re-applies its saved position once more while it
-            # finishes starting up, so the move is repeated and then checked.
+            # Re-check after 800 ms in case the engine re-applies its saved position while finishing startup.
             [HoloPlacement]::GetWindowRect($handle, [ref]$rect) | Out-Null
             $inside = ($rect.Left -ge $windowArea.Left) -and ($rect.Top -ge $windowArea.Top) -and ($rect.Right -le ($windowArea.Left + $windowArea.Width)) -and ($rect.Bottom -le ($windowArea.Top + $windowArea.Height))
             Write-Host ("window placement attempt {0}: L={1} T={2} R={3} B={4} ({5}x{6}) inside {7}? {8}" -f $attempt, $rect.Left, $rect.Top, $rect.Right, $rect.Bottom, ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top), $screenName, $inside) -ForegroundColor DarkGray
