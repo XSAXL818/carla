@@ -180,42 +180,40 @@ namespace
 	 */
 	namespace MapList
 	{
-		/** The left region is 402x1004 at (14, 66); the list is its inner area. */
-		constexpr float ListX = 24.f;
+		/** The left region is 368x972 at (30, 86) without an outer panel frame;
+		 *  the floating map cards start under the title divider at y=134 and end
+		 *  at 1058, aligned with the bottom of the middle and right columns. */
+		constexpr float ListX = 30.f;
 		/**
-	 * The list starts below the section title: the 01 number and the Chinese
-	 * title occupy design y 76..100 (T009/T010), so the cards begin at 108.
-	 * The list keeps its old bottom edge (1060, ten pixels above the region's
-	 * bottom at 1070).
-	 */
-	constexpr float ListY = 108.f;
-		constexpr float ListW = 390.f;
-		constexpr float ListH = 952.f;
+		 * The list starts below the section title and divider: the 01 number,
+		 * Chinese title, and accent line sit in design y 90..128, so the cards
+		 * begin at 134 and end at 1058.
+		 */
+		constexpr float ListY = 134.f;
+		constexpr float ListW = 372.f;
+		constexpr float ListH = 924.f;
 
-		/** One card. The old "big" card was 382x400 and swallowed the panel;
-		 *  these rows are 255 tall, so the selected one is no longer twice the
-		 *  size of the others. Four of them are taller than the column, which
-		 *  is what makes the list actually scroll instead of just fitting. */
-		constexpr float CardW = 370.f;
-		constexpr float CardH = 255.f;
-		constexpr float CardGap = 14.f;
+		/** One floating map card (2x texture T_MapCard* is 708x488). */
+		constexpr float CardW = 354.f;
+		constexpr float CardH = 244.f;
+		constexpr float CardGap = 18.f;
 
 		/** The slot one card occupies in the list. The card sits in the slot's
 		 *  top-left corner; the room on the right and the bottom is what the
 		 *  selected card grows into, so no card below it has to move. */
-		constexpr float SlotW = 385.f;
-		constexpr float SlotH = 266.f;
+		constexpr float SlotW = 370.f;
+		constexpr float SlotH = 256.f;
 		/** How much the selected card grows, from its own top-left corner. */
 		constexpr float ActiveScale = 1.04f;
 
 		/** The screenshot inside a card, and the name under it. The shot keeps
 		 *  16:9, which is what a game window gives you, so a capture does not
 		 *  have to be cropped to look right. */
-		constexpr float ShotX = 10.f;
+		constexpr float ShotX = 9.f;
 		constexpr float ShotY = 8.f;
-		constexpr float ShotW = 350.f;
-		constexpr float ShotH = 197.f;
-		constexpr float NameX = 16.f;
+		constexpr float ShotW = 336.f;
+		constexpr float ShotH = 189.f;
+		constexpr float NameX = 14.f;
 
 		/** The teal the map names and the ACTIVE tag are drawn in (#22d3ee). */
 		const FLinearColor& MapTeal()
@@ -459,7 +457,7 @@ public:
 
 	virtual FVector2D ComputeDesiredSize(float) const override
 	{
-		return FVector2D(1039.f, 566.f);
+		return FVector2D(HoloGeo::FreeView.W, HoloGeo::FreeView.H);
 	}
 
 	virtual int32 OnPaint(const FPaintArgs&, const FGeometry&, const FSlateRect&,
