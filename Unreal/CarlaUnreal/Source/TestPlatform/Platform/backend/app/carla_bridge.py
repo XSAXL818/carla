@@ -31,6 +31,9 @@ _probe_lock = threading.Lock()
 # Set once the stderr filter is installed (see install_stderr_filter).
 _stderr_filter_installed = False
 _client = None
+_client_target: tuple[str, int] | None = None
+_client_created_count = 0
+_client_reused_count = 0
 _status: dict | None = None
 _status_at = 0.0
 _probe_started_at = 0.0
@@ -197,8 +200,52 @@ def make_client(host: str, port: int, timeout: float | None = None):
     return client
 
 
+def _query_probe_client(client, base_result: dict) -> dict:
+    """Query versions and world on a candidate CARLA client."""
+    result = dict(base_result)
+    try:
+        result["client_version"] = client.get_client_version()
+    except Exception:  # noqa: BLE001
+        pass
+    version = client.get_server_version()
+    result.update({
+        "connected": True,
+        "server_version": version,
+    })
+    result.update(version_check(result["client_version"], version,
+                                result["client_package_version"]))
+    # D3: a handshake is not a world. `get_server_version()` answers on a
+    # client whose world stream is stuck, which is how a backend reported
+    # "connected" while every load_world timed out (126 s / 30 s / 47 s) and
+    # a brand-new client in another process read the world in 0.0 s. So the
+    # probe asks the same question a session asks -- give me the world -- and
+    # only a world that answers keeps `connected` true.
+    world_started = time.monotonic()
+    try:
+        client.get_world()
+    except Exception as exc:  # noqa: BLE001
+        result.update({
+            "connected": False,
+            "rpc_handshake": "ok",
+            "world_query": "failed",
+            "world_query_ms": round(
+                (time.monotonic() - world_started) * 1000.0, 1),
+            "world_query_error": str(exc),
+            "error": (
+                "模拟器握手正常，但读不到世界（世界查询失败："
+                f"{exc}）；客户端已失效，需要重建"),
+        })
+        return result
+    result.update({
+        "rpc_handshake": "ok",
+        "world_query": "ok",
+        "world_query_ms": round((time.monotonic() - world_started) * 1000.0, 1),
+    })
+    return result
+
+
 def _probe() -> dict:
-    global _client
+    global _client, _client_target, _client_created_count, _client_reused_count
     # The client's own versions are readable without a server (the runtime
     # version comes from the linked library). Reporting them even on a failed
     # handshake is what lets the startup preflight say "client 0.10 vs server
@@ -221,58 +268,41 @@ def _probe() -> dict:
     # to spend seconds "starting". Ask the socket first; it is 0.3 s and it is
     # released while it waits.
     if not port_open():
+        _client = None
+        _client_target = None
         result["port_open"] = False
         result["error"] = (
             f"CARLA 未运行：{paths.CARLA_HOST}:{paths.CARLA_PORT} 上没有监听"
             "（先启动模拟器）")
         return result
     result["port_open"] = True
+    target = (paths.CARLA_HOST, paths.CARLA_PORT)
+    if _client is not None and _client_target == target:
+        try:
+            _client.set_timeout(WORLD_PROBE_TIMEOUT_S)
+            reused = _query_probe_client(_client, result)
+            if reused.get("connected"):
+                _client_reused_count += 1
+                return reused
+        except Exception:  # noqa: BLE001
+            pass
+        _client = None
+        _client_target = None
     try:
         client = make_client(paths.CARLA_HOST, paths.CARLA_PORT,
                                WORLD_PROBE_TIMEOUT_S)
-        try:
-            result["client_version"] = client.get_client_version()
-        except Exception:  # noqa: BLE001
-            pass
-        version = client.get_server_version()
-        result.update({
-            "connected": True,
-            "server_version": version,
-        })
-        result.update(version_check(result["client_version"], version,
-                                    result["client_package_version"]))
-        # D3: a handshake is not a world. `get_server_version()` answers on a
-        # client whose world stream is stuck, which is how a backend reported
-        # "connected" while every load_world timed out (126 s / 30 s / 47 s) and
-        # a brand-new client in another process read the world in 0.0 s. So the
-        # probe asks the same question a session asks -- give me the world -- and
-        # only a world that answers keeps `connected` true.
-        world_started = time.monotonic()
-        try:
-            client.get_world()
-        except Exception as exc:  # noqa: BLE001
-            result.update({
-                "connected": False,
-                "rpc_handshake": "ok",
-                "world_query": "failed",
-                "world_query_ms": round(
-                    (time.monotonic() - world_started) * 1000.0, 1),
-                "world_query_error": str(exc),
-                "error": (
-                    "模拟器握手正常，但读不到世界（世界查询失败："
-                    f"{exc}）；客户端已失效，需要重建"),
-            })
+        _client_created_count += 1
+        fresh = _query_probe_client(client, result)
+        if fresh.get("connected"):
+            _client = client
+            _client_target = target
+        else:
             _client = None
-            return result
-        result.update({
-            "rpc_handshake": "ok",
-            "world_query": "ok",
-            "world_query_ms": round((time.monotonic() - world_started) * 1000.0, 1),
-        })
-        _client = client
-        return result
+            _client_target = None
+        return fresh
     except Exception as exc:
         _client = None
+        _client_target = None
         result["error"] = str(exc)
         return result
 
@@ -530,11 +560,12 @@ def blueprint_ids(kind: str = "vehicle") -> list[str] | None:
 
 
 def reset() -> None:
-    global _status, _status_at, _client
+    global _status, _status_at, _client, _client_target
     with _lock:
         _status = None
         _status_at = 0.0
         _client = None
+        _client_target = None
     # "Probe now" must not inherit the watcher's throttle, or a caller that
     # resets right after a watcher probe would wait out the interval.
     _watch_state["last_probe_at"] = 0.0

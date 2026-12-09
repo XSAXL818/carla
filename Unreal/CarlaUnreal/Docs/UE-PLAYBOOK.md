@@ -417,3 +417,14 @@
   像素只用来确认「画面没坏」。
 - 别再试：不要再用整帧差分证明「某个控件在动」——尤其是屏幕里有实时渲染场景的时候。
 - 证据：`Saved/holo/holo_run.log` 的 `cockpit: anim` 行（静止 1 Hz、有东西在动 10 Hz）。
+
+
+## 仓库搬盘后 `Build.bat` 报 `fatal error C1083: util/ue-header-guard-begin.h`
+
+- 日期：2026-12-09
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`
+- 现象：仓库从 `C:\GameProject\CarlaUE5\carla` 移到 `G:\Epic\UEProject\CarlaUE5\carla` 后，执行 `Build.bat CarlaUnrealEditor Win64 Development` 时 `TestPlatform` 能过，但 `Carla` / `CarlaTools` / `CarlaUnreal` 编译全部报 `fatal error C1083: 无法打开包括文件: “util/ue-header-guard-begin.h”: No such file or directory`。
+- 根因：gitignored 的 CMake 生成产物 `Plugins\Carla\{Definitions,Includes,Libraries}.def` 与 `Plugins\CarlaTools\{Definitions,Includes,Libraries}.def` 里仍写死着旧路径 `C:/GameProject/CarlaUE5/carla/...`（该目录已被删）。
+- 做法：把上述 `.def` 文件里的旧仓库根路径替换为当前路径（或重新跑 CMake configure），并**刷新 `Plugins\Carla\Source\Carla\Carla.Build.cs` 与 `Plugins\CarlaTools\Source\CarlaTools\CarlaTools.Build.cs` 的 `LastWriteTime`**（否则 UBT 复用 `Intermediate\Build\...\Makefile.bin`，`*.Shared.rsp` 里仍保留旧 `/I` 路径），然后再 `Build.bat`。
+- 别再试：不要去改 `Carla.Build.cs` 或怀疑头文件丢失；先 `Select-String` 搜 `Plugins\**\*.def` 里的旧盘符。
+- 证据：`Plugins\Carla\Includes.def`、`Plugins\CarlaTools\Includes.def`、`Plugins\*\Libraries.def`、`Plugins\*\Definitions.def`。

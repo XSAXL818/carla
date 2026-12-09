@@ -1,4 +1,4 @@
-# Launch the CARLA test platform in the editor "uncooked" path, tuned for a
+﻿# Launch the CARLA test platform in the editor "uncooked" path, tuned for a
 # machine that cannot afford UE5's default renderer.
 #
 # The editor binary is the only way to run uncooked content, so it stays heavy;
@@ -27,13 +27,18 @@
 # design the panel never appears there, so waiting for its marker could only
 # time out.
 #
-#   pwsh -File run-editor-lowquality.ps1              # 1280x720, 70%, entry level
-#   pwsh -File run-editor-lowquality.ps1 -ResX 1600 -ResY 900 -Screen 50
-#   pwsh -File run-editor-lowquality.ps1 -Map /Game/Carla/Maps/Town05_Opt   # browse a town, no panel
-#   pwsh -File run-editor-lowquality.ps1 -Map /Game/Carla/Maps/Town05_Opt -ForceUI   # panel forced on
-#   pwsh -File run-editor-lowquality.ps1 -Backend 127.0.0.1:8791   # non-default backend endpoint
-#   pwsh -File run-editor-lowquality.ps1 -KillExisting  # kill an editor that is already open
-#   pwsh -File run-editor-lowquality.ps1 -Monitor secondary -ResX 1920 -ResY 1080   # clamp to the 2nd screen
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1              # 1280x720, 70%, entry level (-game mode, no MCP server)
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1 -EditorMode  # real editor with Unreal MCP server on port 6256
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1 -Cleanup     # stop UE + auto-started backend processes
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1 -ResX 1600 -ResY 900 -Screen 50
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1 -Map /Game/Carla/Maps/Town05_Opt   # browse a town, no panel
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1 -Map /Game/Carla/Maps/Town05_Opt -ForceUI   # panel forced on
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1 -Backend 127.0.0.1:8791   # non-default backend endpoint
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1 -KillExisting  # kill an editor that is already open
+#   pwsh -NoProfile -ExecutionPolicy Bypass -File run-editor-lowquality.ps1 -Monitor secondary -ResX 1920 -ResY 1080   # clamp to the 2nd screen
+#
+# Team convention: always invoke this script with PowerShell 7 (`pwsh -NoProfile -ExecutionPolicy Bypass -File ...`).
+# Saved as UTF-8 with BOM so Windows PowerShell 5.1 can also parse it cleanly without mangling Chinese comments.
 #
 # -Monitor picks the display the window is confined to (primary = default,
 # secondary, or a 1-based screen index). The requested -ResX/-ResY are clamped to
@@ -72,6 +77,13 @@ param(
     # before launching. Without it such a process is reported and the run is
     # refused (exit 3): an open editor may hold unsaved work.
     [switch]$KillExisting,
+    # launch the full Unreal Editor (without -game) so the Unreal MCP server starts
+    [Alias('RealEditor', 'NoGame')]
+    [switch]$EditorMode,
+    # expected Unreal MCP server port in -EditorMode (6256 per project config)
+    [int]$McpPort = 6256,
+    # stop running UE processes and any backend auto-started by this launcher, then exit
+    [switch]$Cleanup,
     # explicit overrides; normally enginePath/pythonExe in platform.config.json,
     # their environment variables, or discovery decide (see lib\resolve-config.ps1).
     [string]$EnginePath = '',
@@ -139,6 +151,50 @@ try {
 $project = Find-PlatformUproject -RepoRoot $repoRoot
 if ([string]::IsNullOrWhiteSpace($project)) {
     Stop-Clean "cannot find a .uproject under $(Join-Path $repoRoot 'Unreal')"
+}
+
+$backendPidFile = Join-Path (Split-Path $project) 'Saved\TestPlatform\launcher-backend.pid'
+
+if ($Cleanup) {
+    $stoppedUe = @()
+    foreach ($proc in @(Get-Process UnrealEditor, UnrealEditor-Cmd, LiveCodingConsole, CarlaUnreal -ErrorAction SilentlyContinue)) {
+        $stoppedUe += "$($proc.ProcessName):$($proc.Id)"
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    }
+    $stoppedBackend = @()
+    if (Test-Path -LiteralPath $backendPidFile) {
+        $rawPid = (Get-Content -LiteralPath $backendPidFile -Raw -ErrorAction SilentlyContinue).Trim()
+        $parsedPid = 0
+        if ([int]::TryParse($rawPid, [ref]$parsedPid) -and $parsedPid -gt 0) {
+            $bp = Get-Process -Id $parsedPid -ErrorAction SilentlyContinue
+            if ($bp) {
+                $stoppedBackend += "pid=$parsedPid (from pidfile)"
+                Stop-Process -Id $parsedPid -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Remove-Item -LiteralPath $backendPidFile -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($pyProc in @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue)) {
+        if ($pyProc.CommandLine -and $pyProc.CommandLine -match '\brun\.py\b') {
+            $stoppedBackend += "pid=$($pyProc.ProcessId) (run.py)"
+            Stop-Process -Id $pyProc.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Start-Sleep -Seconds 1
+    $remainingUe = @(Get-Process UnrealEditor, UnrealEditor-Cmd, LiveCodingConsole, CarlaUnreal -ErrorAction SilentlyContinue).Count
+    $remainingRunPy = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match '\brun\.py\b' }).Count
+    Write-Host ("CLEANUP ue_stopped=[{0}] backend_stopped=[{1}] remaining_ue={2} remaining_run_py={3}" -f `
+        ($stoppedUe -join ','), ($stoppedBackend -join ','), $remainingUe, $remainingRunPy) -ForegroundColor Cyan
+    foreach ($checkPort in @($McpPort, $backendPort, 2000)) {
+        $listeners = @(Get-NetTCPConnection -LocalPort $checkPort -State Listen -ErrorAction SilentlyContinue)
+        if ($listeners.Count -gt 0) {
+            $pids = ($listeners | ForEach-Object { $_.OwningProcess } | Sort-Object -Unique) -join ','
+            Write-Host ("PORTCHECK port={0} state=LISTENING pid={1}" -f $checkPort, $pids) -ForegroundColor Yellow
+        } else {
+            Write-Host ("PORTCHECK port={0} state=FREE" -f $checkPort) -ForegroundColor Green
+        }
+    }
+    exit 0
 }
 
 $engineResolved = Resolve-PlatformEngine -CliPath $EnginePath -RepoRoot $repoRoot -Uproject $project -Config $platformConfig
@@ -361,9 +417,14 @@ public static class DshWindowPlacement
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")]
+    public static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    public const int SW_RESTORE = 9;
 
     // The largest visible, titled top-level window of that process: the engine's
     // splash screen belongs to the same process and is far smaller, so picking the
@@ -445,6 +506,7 @@ if ($ResolveOnly) {
     Write-Host ("WINDOWRESOLVE requested='{0}x{1}' final='{2}x{3}' monitor='{4}' workArea='{5}' clamped={6} placement='{7}'" -f `
         $requestedResX, $requestedResY, $ResX, $ResY, $screenName, $areaText, $clampedText,
         $(if ($targetScreen) { 'setwindowpos' } else { 'disabled' }))
+    Write-Host ("MODERESOLVE mode={0} mcpPort={1}" -f $(if ($EditorMode) { 'editor' } else { 'game' }), $McpPort) -ForegroundColor Cyan
     exit 0
 }
 
@@ -485,38 +547,46 @@ if ($existingUe.Count -gt 0) {
     Write-Host "已结束 $($existingUe.Count) 个进程。" -ForegroundColor Yellow
 }
 
-# the FastAPI backend must be listening before the panel polls it
-$healthy = $false
-try {
-    $null = Invoke-WebRequest "$backendUrl/health" -TimeoutSec 3
-    $healthy = $true
-} catch { }
-if (-not $healthy) {
-    # run.py reads TESTPLATFORM_HOST/PORT at import time; the child inherits them
-    $previousHost = $env:TESTPLATFORM_HOST
-    $previousPort = $env:TESTPLATFORM_PORT
-    $env:TESTPLATFORM_HOST = $backendHost
-    $env:TESTPLATFORM_PORT = "$backendPort"
+if (-not $EditorMode) {
+    # the FastAPI backend must be listening before the panel polls it
+    $healthy = $false
     try {
-        Start-Process -FilePath $python -ArgumentList 'run.py' -WorkingDirectory $backendDir -WindowStyle Hidden
-    } finally {
-        $env:TESTPLATFORM_HOST = $previousHost
-        $env:TESTPLATFORM_PORT = $previousPort
+        $null = Invoke-WebRequest "$backendUrl/health" -TimeoutSec 3
+        $healthy = $true
+    } catch { }
+    if (-not $healthy) {
+        # run.py reads TESTPLATFORM_HOST/PORT at import time; the child inherits them
+        $previousHost = $env:TESTPLATFORM_HOST
+        $previousPort = $env:TESTPLATFORM_PORT
+        $env:TESTPLATFORM_HOST = $backendHost
+        $env:TESTPLATFORM_PORT = "$backendPort"
+        try {
+            $backendProc = Start-Process -FilePath $python -ArgumentList 'run.py' -WorkingDirectory $backendDir -WindowStyle Hidden -PassThru
+            $pidDir = Split-Path $backendPidFile
+            if (-not (Test-Path -LiteralPath $pidDir)) {
+                New-Item -ItemType Directory -Path $pidDir -Force | Out-Null
+            }
+            Set-Content -LiteralPath $backendPidFile -Value "$($backendProc.Id)" -Encoding ASCII -NoNewline
+            Write-Host ("auto-started backend pid=$($backendProc.Id) on $backendUrl") -ForegroundColor DarkGray
+        } finally {
+            $env:TESTPLATFORM_HOST = $previousHost
+            $env:TESTPLATFORM_PORT = $previousPort
+        }
+        Start-Sleep -Seconds 6
     }
-    Start-Sleep -Seconds 6
-}
 
-# a session left over from a killed server stays in "error" and greets the panel
-# with a dead card, so clear it before the UI loads
-try {
-    $current = (Invoke-WebRequest "$backendUrl/sessions/current" -TimeoutSec 5).Content |
-        ConvertFrom-Json
-    if ($current.state -eq 'error') {
-        $null = Invoke-WebRequest "$backendUrl/sessions/$($current.id)/destroy" `
-            -Method Post -TimeoutSec 20 -SkipHttpErrorCheck
-        Write-Host "cleared the stale error session $($current.id)" -ForegroundColor DarkYellow
-    }
-} catch { }
+    # a session left over from a killed server stays in "error" and greets the panel
+    # with a dead card, so clear it before the UI loads
+    try {
+        $current = (Invoke-WebRequest "$backendUrl/sessions/current" -TimeoutSec 5).Content |
+            ConvertFrom-Json
+        if ($current.state -eq 'error') {
+            $null = Invoke-WebRequest "$backendUrl/sessions/$($current.id)/destroy" `
+                -Method Post -TimeoutSec 20 -SkipHttpErrorCheck
+            Write-Host "cleared the stale error session $($current.id)" -ForegroundColor DarkYellow
+        }
+    } catch { }
+}
 
 # The shared list (tools/lib/quality.ps1), the same one the cockpit and the
 # platform launcher use. The frame-rate overlay is opt-in: it is drawn over
@@ -524,19 +594,12 @@ try {
 $cvars = Get-PlatformQualityCmds -Screen $Screen -CapFps -ShowFps:$ShowFps
 if ($HighQuality) { $cvars = @("r.ScreenPercentage $Screen") }
 
-$arguments = @(
-    $project, '-game', '-windowed', "-ResX=$ResX", "-ResY=$ResY", '-nosound', '-nologtimes',
-    "-TestPlatformBackend=$backendUrl"
-)
-# Forward the resolved package path, not the raw -Map token: the engine resolves
-# /Game/... but not a short name, and used to discard the latter silently.
-if ($resolvedMap -ne '') { $arguments += $resolvedMap }
-if ($ForceUI) { $arguments += '-TestPlatformForceUI' }
-$arguments += $EngineArg
-$arguments += @("-ExecCmds=$($cvars -join ',')")
+$logs = Join-Path (Split-Path $project) 'Saved\Logs'
+if (-not (Test-Path -LiteralPath $logs)) {
+    New-Item -ItemType Directory -Path $logs -Force | Out-Null
+}
+$editorLogFile = $null
 
-# The map column names what the engine will actually load; on an unresolvable
-# -Map that is the fallback map, so it is printed here rather than the token.
 $mapText = if ($Map -eq '') {
     'project default (entry level)'
 } elseif (-not $mapIsPackagePath) {
@@ -546,29 +609,65 @@ $mapText = if ($Map -eq '') {
 } else {
     $Map
 }
-Write-Host "launching CARLA (editor/game path) ${ResX}x${ResY} screen=$Screen monitor=$screenName map=$mapText panel=$panelText" -ForegroundColor Cyan
+
+if ($EditorMode) {
+    $editorLogFile = Join-Path $logs ("editor-launch-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + ".log")
+    $arguments = @(
+        "`"$project`"", '-windowed', "-ResX=$ResX", "-ResY=$ResY", '-nosound', '-nologtimes',
+        ("-ABSLOG=`"$editorLogFile`"")
+    )
+    if ($resolvedMap -ne '') { $arguments += $resolvedMap }
+    $arguments += $EngineArg
+    $arguments += @("`"-ExecCmds=$($cvars -join ',')`"")
+    Write-Host "launching CARLA (real editor mode, MCP expected on port $McpPort) ${ResX}x${ResY} screen=$Screen monitor=$screenName map=$mapText" -ForegroundColor Cyan
+} else {
+    # Note: -game mode does not start the Unreal MCP server (use -EditorMode for MCP on port $McpPort).
+    Write-Host "note: -game mode does not start the Unreal MCP server (use -EditorMode for MCP on port $McpPort)" -ForegroundColor DarkYellow
+    $arguments = @(
+        "`"$project`"", '-game', '-windowed', "-ResX=$ResX", "-ResY=$ResY", '-nosound', '-nologtimes',
+        "-TestPlatformBackend=$backendUrl"
+    )
+    # Forward the resolved package path, not the raw -Map token: the engine resolves
+    # /Game/... but not a short name, and used to discard the latter silently.
+    if ($resolvedMap -ne '') { $arguments += $resolvedMap }
+    if ($ForceUI) { $arguments += '-TestPlatformForceUI' }
+    $arguments += $EngineArg
+    $arguments += @("`"-ExecCmds=$($cvars -join ',')`"")
+    Write-Host "launching CARLA (editor/game path) ${ResX}x${ResY} screen=$Screen monitor=$screenName map=$mapText panel=$panelText" -ForegroundColor Cyan
+}
 $editor = Start-Process -FilePath $engine -ArgumentList $arguments -PassThru
 
 # 窗口一出现就把它按到目标屏：引擎自己套用的是 Saved/Config 里上一次会话的位置
 # （副屏原点），参数层面没有可靠的开关（-WinX/-WinY 实测无效）。定位后再用
 # GetWindowRect 自检，越界重试，三次仍越界才报警——不静默假装成功。
 if ($targetScreen) {
-    $windowHandle = Get-UeWindowHandle -Process $editor -TimeoutSeconds 20
+    $windowTimeout = if ($EditorMode) { 90 } else { 20 }
+    $windowHandle = Get-UeWindowHandle -Process $editor -TimeoutSeconds $windowTimeout
     if ($windowHandle -eq [IntPtr]::Zero) {
-        Write-Warning ("no editor window appeared within 20 s; cannot place it on {0}" -f $screenName)
+        Write-Warning ("no editor window appeared within {0} s; cannot place it on {1}" -f $windowTimeout, $screenName)
     } else {
         $rectLeft = 0; $rectTop = 0; $rectRight = 0; $rectBottom = 0
         $inside = $false
         for ($attempt = 1; $attempt -le 3; $attempt++) {
             if ($editor.HasExited) { break }
+            if ([DshWindowPlacement]::IsZoomed($windowHandle)) {
+                $null = [DshWindowPlacement]::ShowWindow($windowHandle, [DshWindowPlacement]::SW_RESTORE)
+                Start-Sleep -Milliseconds 300
+            }
             if (-not [DshWindowPlacement]::TryGetRect($windowHandle, [ref]$rectLeft, [ref]$rectTop, [ref]$rectRight, [ref]$rectBottom)) {
                 Write-Warning "GetWindowRect failed; cannot verify the window position"
                 break
             }
             # Never grow the window past the work area: the frame margins above are
             # measured, not guaranteed, so an oversize window is shrunk here too.
-            $targetWidth = [Math]::Min($rectRight - $rectLeft, $windowArea.Width)
-            $targetHeight = [Math]::Min($rectBottom - $rectTop, $windowArea.Height)
+            $curW = $rectRight - $rectLeft
+            $curH = $rectBottom - $rectTop
+            if ($EditorMode -and ($curW -gt $windowArea.Width -or $curH -gt $windowArea.Height)) {
+                $curW = $ResX + $NonClientWidth
+                $curH = $ResY + $NonClientHeight
+            }
+            $targetWidth = [Math]::Min($curW, $windowArea.Width)
+            $targetHeight = [Math]::Min($curH, $windowArea.Height)
             $null = [DshWindowPlacement]::SetWindowPos($windowHandle, [IntPtr]::Zero,
                 $windowArea.Left, $windowArea.Top, $targetWidth, $targetHeight,
                 ([DshWindowPlacement]::SWP_NOZORDER -bor [DshWindowPlacement]::SWP_NOACTIVATE))
@@ -601,36 +700,99 @@ if ($targetScreen) {
     }
 }
 
-$logs = Join-Path (Split-Path $project) 'Saved\Logs'
-$deadline = (Get-Date).AddMinutes(8)
-$ready = $false
-while ((Get-Date) -lt $deadline) {
-    Start-Sleep -Seconds 5
-    $log = Get-ChildItem $logs -Filter 'CarlaUnreal*.log' -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($log -and (Select-String -Path $log.FullName -Pattern $readyPattern -Quiet)) {
-        $ready = $true
-        break
+if ($EditorMode) {
+    $mcpDeadline = (Get-Date).AddSeconds(180)
+    $mcpOk = $false
+    $mcpErrorMsg = ''
+    while ((Get-Date) -lt $mcpDeadline) {
+        if ($editor.HasExited) {
+            $mcpErrorMsg = "editor process pid $($editor.Id) exited before MCP came up; check $editorLogFile"
+            break
+        }
+        $logText = ''
+        if ($editorLogFile -and (Test-Path -LiteralPath $editorLogFile)) {
+            $logText = Get-Content -LiteralPath $editorLogFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        }
+        $bindFailed = ($logText -match "LogHttpListener: Error: HttpListener unable to bind to [^`r`n]*:$McpPort")
+        $bindCreated = ($logText -match "LogHttpListener: Created new HttpListener on [^`r`n]*:$McpPort")
+        $listeners = @(Get-NetTCPConnection -LocalPort $McpPort -State Listen -ErrorAction SilentlyContinue)
+        $ownListener = @($listeners | Where-Object { $_.OwningProcess -eq $editor.Id })
+        if ($bindFailed) {
+            $holderDesc = 'no listener'
+            if ($listeners.Count -gt 0) {
+                $holderPid = $listeners[0].OwningProcess
+                $holderName = (Get-Process -Id $holderPid -ErrorAction SilentlyContinue).ProcessName
+                if (-not $holderName) { $holderName = 'unknown' }
+                $holderDesc = "pid=$holderPid ($holderName)"
+            }
+            $mcpErrorMsg = "MCPCHECK failed: port $McpPort bind failed in editor pid $($editor.Id); port $McpPort is occupied by $holderDesc"
+            break
+        }
+        if ($bindCreated -and $ownListener.Count -gt 0) {
+            $mcpOk = $true
+            break
+        }
+        if ($bindCreated -and $listeners.Count -gt 0 -and $ownListener.Count -eq 0) {
+            $holderPid = $listeners[0].OwningProcess
+            $holderName = (Get-Process -Id $holderPid -ErrorAction SilentlyContinue).ProcessName
+            if (-not $holderName) { $holderName = 'unknown' }
+            $mcpErrorMsg = "MCPCHECK failed: port $McpPort is owned by pid=$holderPid ($holderName), not editor pid $($editor.Id)"
+            break
+        }
+        Start-Sleep -Seconds 2
     }
-    if ($editor.HasExited) { break }
-}
-
-if ($ready) {
-    if ($panelExpected) {
-        $session = $null
-        try {
-            $session = (Invoke-WebRequest "$backendUrl/sessions/current" -TimeoutSec 10).Content |
-                ConvertFrom-Json
-        } catch { }
-        Write-Host "UI is up (pid $($editor.Id)); session state: $($session.state) map: $($session.map)" -ForegroundColor Green
-    } else {
-        Write-Host "map is up (pid $($editor.Id)); the config panel is off on this map (not an entry map)" -ForegroundColor Green
+    if (-not $mcpOk) {
+        if ([string]::IsNullOrWhiteSpace($mcpErrorMsg)) {
+            $listeners = @(Get-NetTCPConnection -LocalPort $McpPort -State Listen -ErrorAction SilentlyContinue)
+            if ($listeners.Count -gt 0) {
+                $holderPid = $listeners[0].OwningProcess
+                $holderName = (Get-Process -Id $holderPid -ErrorAction SilentlyContinue).ProcessName
+                if (-not $holderName) { $holderName = 'unknown' }
+                $mcpErrorMsg = "MCPCHECK failed: timed out waiting for editor pid $($editor.Id); port $McpPort is owned by pid=$holderPid ($holderName)"
+            } else {
+                $mcpErrorMsg = "MCPCHECK failed: timed out waiting for editor pid $($editor.Id); no listener on port $McpPort (check $editorLogFile)"
+            }
+        }
+        Write-Host $mcpErrorMsg -ForegroundColor Red
+        if (-not $editor.HasExited) {
+            Stop-Process -Id $editor.Id -Force -ErrorAction SilentlyContinue
+        }
+        exit 4
     }
-    Write-Host "press Ctrl+C in this window to leave it running, or close the game window to stop." -ForegroundColor DarkGray
-} elseif ($panelExpected) {
-    Write-Host "the UI marker never appeared - check $logs" -ForegroundColor Red
+    Write-Host ("MCPCHECK port={0} owner={1} process=UnrealEditor status=ok" -f $McpPort, $editor.Id) -ForegroundColor Green
+    Write-Host ("editor is up (pid {0}); mcp: http://127.0.0.1:{1}/mcp; log: {2}" -f $editor.Id, $McpPort, $editorLogFile) -ForegroundColor Green
+    Write-Host "press Ctrl+C in this window to leave it running, or close the editor window to stop." -ForegroundColor DarkGray
 } else {
-    Write-Host "the map never finished loading - check $logs" -ForegroundColor Red
+    $deadline = (Get-Date).AddMinutes(8)
+    $ready = $false
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 5
+        $log = Get-ChildItem $logs -Filter 'CarlaUnreal*.log' -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($log -and (Select-String -Path $log.FullName -Pattern $readyPattern -Quiet)) {
+            $ready = $true
+            break
+        }
+        if ($editor.HasExited) { break }
+    }
+
+    if ($ready) {
+        if ($panelExpected) {
+            $session = $null
+            try {
+                $session = (Invoke-WebRequest "$backendUrl/sessions/current" -TimeoutSec 10).Content |
+                    ConvertFrom-Json
+            } catch { }
+            Write-Host "UI is up (pid $($editor.Id)); session state: $($session.state) map: $($session.map)" -ForegroundColor Green
+        } else {
+            Write-Host "map is up (pid $($editor.Id)); the config panel is off on this map (not an entry map)" -ForegroundColor Green
+        }
+        Write-Host "press Ctrl+C in this window to leave it running, or close the game window to stop." -ForegroundColor DarkGray
+    } elseif ($panelExpected) {
+        Write-Host "the UI marker never appeared - check $logs" -ForegroundColor Red
+    } else {
+        Write-Host "the map never finished loading - check $logs" -ForegroundColor Red
+    }
 }
 
 

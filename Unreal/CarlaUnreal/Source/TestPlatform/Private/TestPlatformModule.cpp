@@ -685,6 +685,7 @@ void FTestPlatformModule::ShutdownModule()
 	}
 	CameraActor.Reset();
 	UI.Reset();
+	LastSessionPollAt = 0.0;
 	GModuleInstance = nullptr;
 }
 
@@ -2894,6 +2895,11 @@ void FTestPlatformModule::RequestSessionState()
 	{
 		return;
 	}
+	const double Now = FPlatformTime::Seconds();
+	if (LastSessionPollAt > 0.0 && (Now - LastSessionPollAt) < kSessionPollMinIntervalSeconds)
+	{
+		return;
+	}
 	bPollInFlight = true;
 	FHttpRequestRef Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(FTestPlatformModule::GetPanelUrl() + TEXT("/sessions/current"));
@@ -2903,7 +2909,8 @@ void FTestPlatformModule::RequestSessionState()
 	// so 2 s could never be met by a healthy but slow backend (that fixed value
 	// is what starved the poll). See SessionPollTimeoutSeconds.
 	Request->SetTimeout(SessionPollTimeoutSeconds);
-	PollStartedAt = FPlatformTime::Seconds();
+	LastSessionPollAt = Now;
+	PollStartedAt = Now;
 	Request->OnProcessRequestComplete().BindRaw(
 		this, &FTestPlatformModule::OnSessionStateResponse);
 	PollRequest = Request;

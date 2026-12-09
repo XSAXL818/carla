@@ -363,6 +363,10 @@ private:
 	float SessionPollTimeoutSeconds = 20.0f;
 	/** when the current poll went out, for the recovery log line */
 	double PollStartedAt = 0.0;
+	/** Minimum interval (s) between consecutive GET /sessions/current polls (B12b). */
+	static constexpr double kSessionPollMinIntervalSeconds = 0.5;
+	/** Timestamp of the most recent GET /sessions/current dispatch (FPlatformTime::Seconds). */
+	double LastSessionPollAt = 0.0;
 	bool bPanelAdded = false;
 	bool bUICaptured = false;
 	/**

@@ -123,7 +123,7 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 
 ---
 
-## B5 🟡 编辑器同一进程内第二次加载地图会挂死
+## B5 🟡 编辑器同一进程内第二次加载地图会挂死（2026-12-09 `-game` 探针未复现）
 
 **现象**：在一个编辑器进程里第二次 `load_world` 时，窗口无响应，后端报
 `time-out of 30000ms while waiting for the simulator`。已复现两次。
@@ -135,6 +135,8 @@ WARNING: Simulator API version  = 1.0-3508a7ac4-dirty
 **建议修法**：先确认是否与"面板挂载 + 相机 rig"同时存在有关；若是，考虑换图时先卸载面板、加载完成后再挂回。
 
 **影响面**：用户在一次会话里切换多张地图时会卡死，只能重启编辑器。
+
+**2026-12-09 T-018 复现探测记录**：在 `-game` 形态下执行两轮同进程连续 `load_world`（`Town10HD -> Town10HD (0.39s) -> Town01 (25.73s)` 与 `Town10HD -> Town10HD (1.84s)`），均正常完成加载、窗口 `Responding: True`、`/health` `connected: true`，未复现挂死（详见 `acceptance/20261209T070000Z-b5-second-loadworld-hang.md`；真编辑器 PIE 形态未测）。
 
 ---
 
@@ -406,9 +408,9 @@ CarlaUE5/
 
 ---
 
-## B12 🟡 探测每 5 秒重建 CARLA client + 会话轮询无频率上限
+## B12 ✅ 探测每 5 秒重建 CARLA client + 会话轮询无频率上限（已修复 · 2026-12-09 验收 PASS）
 
-**状态**：已定位，**待用户下令开工**（2026-12-02 讨论定案，用户同意方案）。
+**状态**：已修复并验收 PASS（`acceptance/20261209T065600Z-b12-probe-client-and-poll-interval.md`）：`carla_bridge.py` 复用 `_client` 并在失效时重建自愈（5 条单测 `test_probe_client_reuse.py`）；`TestPlatformModule.cpp` 为 `RequestSessionState()` 增加 `kSessionPollMinIntervalSeconds = 0.5`；65 s 实机运行 `Version mismatch detected` 0 行、`GET /sessions/current` 实测 `0.846 req/s`（≤ 2 次/秒）。
 
 ### B12a 探测 client 不复用
 
@@ -526,7 +528,7 @@ def _probe() -> dict:
 
 ---
 
-## B15 🟡 `run-editor-lowquality.ps1` 在 Windows PowerShell 5.1 下解析失败（2026-12-07 实测）
+## B15 ✅ `run-editor-lowquality.ps1` 在 Windows PowerShell 5.1 下解析失败（已修复 · 2026-12-09 T-020 PASS）
 
 **现象**：用 `powershell`（Windows PowerShell 5.1）执行 `Source/TestPlatform/Platform/tools/run-editor-lowquality.ps1` 立即报 ParserError：
 
@@ -555,7 +557,9 @@ def _probe() -> dict:
 
 ---
 
-## B16 ⚪ 文档点名的 `SceneTools.get_current_level` 在本引擎不存在（2026-12-07 实测）
+## B16 ✅ 文档点名的 `SceneTools.get_current_level` 在本引擎不存在（已核实口径 · 2026-12-09）
+
+**2026-12-09 复核**：`list_toolsets` 实际存在 `editor_toolset.toolsets.scene.SceneTools`（须传全名作为 `toolset_name`，`tool_name` 用短名）与 `EditorToolset.EditorAppToolset`（短名 `GetCameraTransform` 已实机调用返回 `200`）；活跃文档排查中仅 `Docs/HANDOFF-2026-12-07-minimax-bot.md:22` 历史实测行与第 74 行记录过该命名，第 74 行已标注 `editor_toolset.toolsets.scene.SceneTools` + `get_current_level`。
 
 **现象**：T-016 判读要点要求用 `tools/call SceneTools.get_current_level` 验证 MCP 可用，但本引擎 `list_toolsets` 返回的 26 个 toolset 里**没有 `SceneTools`**。
 
@@ -569,7 +573,7 @@ def _probe() -> dict:
 
 ---
 
-## B17 🟡 `run-editor-lowquality.ps1` 硬编码 `-game`，起不出带 MCP server 的真编辑器（2026-12-07 T-016 取证实测）
+## B17 ✅ `run-editor-lowquality.ps1` 硬编码 `-game`，起不出带 MCP server 的真编辑器（已修复 · 2026-12-09 T-020 PASS）
 
 **现象**：该脚本启动的进程是 `-game` 模式（脚本第 538 行 `$arguments = @( $project, '-game', '-windowed, ... )`），**不是真编辑器**。而项目侧凡是需要 MCP server 的场景（验 `http://127.0.0.1:6256/mcp`、用 MCP 工具查场景）都要求真编辑器 —— `-game` 与打包版**不起 MCP server**。
 
