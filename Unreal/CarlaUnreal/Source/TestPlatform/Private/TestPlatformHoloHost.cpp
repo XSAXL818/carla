@@ -189,7 +189,7 @@ namespace
 	 * bottom at 1070).
 	 */
 	constexpr float ListY = 108.f;
-		constexpr float ListW = 382.f;
+		constexpr float ListW = 390.f;
 		constexpr float ListH = 952.f;
 
 		/** One card. The old "big" card was 382x400 and swallowed the panel;
@@ -199,6 +199,14 @@ namespace
 		constexpr float CardW = 370.f;
 		constexpr float CardH = 255.f;
 		constexpr float CardGap = 14.f;
+
+		/** The slot one card occupies in the list. The card sits in the slot's
+		 *  top-left corner; the room on the right and the bottom is what the
+		 *  selected card grows into, so no card below it has to move. */
+		constexpr float SlotW = 385.f;
+		constexpr float SlotH = 266.f;
+		/** How much the selected card grows, from its own top-left corner. */
+		constexpr float ActiveScale = 1.04f;
 
 		/** The screenshot inside a card, and the name under it. The shot keeps
 		 *  16:9, which is what a game window gives you, so a capture does not
@@ -249,6 +257,41 @@ namespace
 			Style.SetPressedPadding(FMargin(0.f));
 		}
 		return Style;
+	}
+
+	/** Draws nothing in any state. A header tab uses this: its own box
+	 *  (SHoloTabArt) owns every pixel of the tab, so the shared hotspot wash
+	 *  must not paint over it -- and the wash would spill 2px outside the
+	 *  frame, because the click rect is larger than the frame. */
+	const FButtonStyle& HoloTabButtonStyle()
+	{
+		static FButtonStyle Style;
+		static bool bBuilt = false;
+		if (!bBuilt)
+		{
+			bBuilt = true;
+			FSlateBrush Clear;
+			Clear.DrawAs = ESlateBrushDrawType::NoDrawType;
+			Style.SetNormal(Clear);
+			Style.SetHovered(Clear);
+			Style.SetPressed(Clear);
+			Style.SetDisabled(Clear);
+			Style.SetNormalPadding(FMargin(0.f));
+			Style.SetPressedPadding(FMargin(0.f));
+		}
+		return Style;
+	}
+
+	/** The art spec gives its colours as sRGB hex, and Slate wants linear.
+	 *  Passing the sRGB floats straight into FLinearColor renders one gamma
+	 *  step brighter than the hex says, so the tab colours go through here. */
+	FLinearColor Srgb(float R, float G, float B)
+	{
+		auto ToLinear = [](float C)
+		{
+			return C <= 0.04045f ? C / 12.92f : FMath::Pow((C + 0.055f) / 1.055f, 2.4f);
+		};
+		return FLinearColor(ToLinear(R), ToLinear(G), ToLinear(B), 1.f);
 	}
 }
 
@@ -502,7 +545,48 @@ private:
 // vehicle in force wears a cyan frame plus the amber badge above it.
 // ---------------------------------------------------------------------- //
 
-class SHoloVehicleSlot : public SLeafWidget
+// ---------------------------------------------------------------------- //
+// IHoloAnimated
+//
+// An overlay widget that wants to be repainted every frame.
+//
+// The cockpit's animations are deliberately confined to the overlay layer and
+// to render transforms. A widget that changed its own size would move the
+// hotspot that sits on it and the click would land somewhere else; a widget
+// that changed its own position would do the same. So an animated widget may
+// only change what it draws.
+// ---------------------------------------------------------------------- //
+
+class IHoloAnimated
+{
+public:
+	virtual ~IHoloAnimated() = default;
+	/** Advances the widget's own animation and repaints it if it changed. */
+	virtual void AnimateHolo(float DeltaSeconds) = 0;
+};
+
+/** Moves a value towards its target at a fixed speed, and lands on it. */
+static float HoloFadeStep(float Current, float Target, float DeltaSeconds, float Speed)
+{
+	const float Next = FMath::FInterpTo(Current, Target, DeltaSeconds, Speed);
+	return FMath::IsNearlyEqual(Next, Target, 0.002f) ? Target : Next;
+}
+
+/** The animated face of an overlay widget, whatever its own type is. */
+template <typename WidgetType>
+static TSharedPtr<IHoloAnimated> AsAnimated(const TSharedPtr<WidgetType>& Widget)
+{
+	return StaticCastSharedPtr<IHoloAnimated>(Widget);
+}
+
+/** The same, for a widget that is only held by reference. */
+template <typename WidgetType>
+static TSharedPtr<IHoloAnimated> AsAnimated(const TSharedRef<WidgetType>& Widget)
+{
+	return AsAnimated(TSharedPtr<WidgetType>(Widget));
+}
+
+class SHoloVehicleSlot : public SLeafWidget, public IHoloAnimated
 {
 public:
 	SLATE_BEGIN_ARGS(SHoloVehicleSlot) {}
@@ -533,6 +617,31 @@ public:
 		return FVector2D(123.f, 58.f);
 	}
 
+	/**
+	 * The slot's own animation: the hover wash fades in and out, and the frame
+	 * of the vehicle in force breathes. Only the paint changes -- the slot
+	 * keeps its own size, so the hotspot on it stays where it is.
+	 */
+	virtual void AnimateHolo(float DeltaSeconds) override
+	{
+		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
+		const bool bHovered = Pinned.IsValid() && Pinned->IsVehicleHovered(Index);
+		const bool bSelected = Pinned.IsValid() && Pinned->IsVehicleSelected(Index);
+		const float TargetWash = bHovered ? 0.12f : 0.f;
+		const float NextWash = HoloFadeStep(WashAlpha, TargetWash, DeltaSeconds, 14.f);
+		const float TargetBright = bSelected
+			? 0.75f + 0.25f * (Pinned.IsValid() ? Pinned->HoloBreath(2.2f) : 0.5f)
+			: 0.75f;
+		const bool bChanged = !FMath::IsNearlyEqual(NextWash, WashAlpha, 0.002f)
+			|| !FMath::IsNearlyEqual(TargetBright, SelectBrightness, 0.002f);
+		WashAlpha = NextWash;
+		SelectBrightness = TargetBright;
+		if (bChanged || bSelected)
+		{
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+
 	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& AllottedGeometry,
 		const FSlateRect&, FSlateWindowElementList& OutDrawElements, int32 LayerId,
 		const FWidgetStyle&, bool) const override
@@ -541,7 +650,6 @@ public:
 		const FVector2f Size(AllottedGeometry.GetLocalSize());
 		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
 		const bool bSelected = Pinned.IsValid() && Pinned->IsVehicleSelected(Index);
-		const bool bHovered = Pinned.IsValid() && Pinned->IsVehicleHovered(Index);
 
 		if (Brush->GetResourceObject() != nullptr)
 		{
@@ -582,20 +690,24 @@ public:
 
 		// The pointer is on the slot: the same faint teal wash the invisible
 		// hotspots use, so the slot reads as a control and not as a picture.
-		if (bHovered)
+		// The wash fades in and out: the slot answers the pointer instead of
+		// blinking at it.
+		if (WashAlpha > 0.001f)
 		{
 			FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 1,
 				AllottedGeometry.ToPaintGeometry(FVector2f(Size.X, PictureHeight),
 					FSlateLayoutTransform(FVector2f::ZeroVector)),
 				White, ESlateDrawEffect::None,
-				FLinearColor(0.133f, 0.827f, 0.933f, 0.12f));
+				FLinearColor(0.133f, 0.827f, 0.933f, WashAlpha));
 		}
 
 		// The vehicle in force wears a cyan frame, like a chosen route chip:
 		// four thin edges, because a fill would cover the car.
 		if (bSelected)
 		{
-			const FLinearColor Cyan(0.133f, 0.827f, 0.933f, 1.f);
+			// The frame of the vehicle in force breathes: the mark stays on,
+			// but it stops being a static sticker.
+			FLinearColor Cyan(0.133f, 0.827f, 0.933f, SelectBrightness);
 			const float Thickness = 1.5f;
 			const float Bottom = PictureHeight;
 			auto Edge = [&](const FVector2f& Offset, const FVector2f& Dim)
@@ -659,6 +771,287 @@ private:
 	int32 Index = 0;
 	float PictureHeight = 39.f;
 	TSharedPtr<FSlateBrush> Brush;
+	/** The live opacity of the hover wash. */
+	float WashAlpha = 0.f;
+
+public:
+	/** The wash's live opacity: the log reads it to show the fade. */
+	float CurrentWash() const { return WashAlpha; }
+
+private:
+	/** The live brightness of the frame of the vehicle in force. */
+	float SelectBrightness = 0.75f;
+};
+
+// ---------------------------------------------------------------------- //
+// SHoloTabArt
+//
+// One header tab's own box: a wash plus four 1px edges. The artwork cannot
+// know which tab is in force or under the pointer, and the colours change
+// with both, so the box lives in the overlay. It is inset 2px inside the
+// click rect by the layout, so two neighbours never share an edge and each
+// one reads as a button with four sides of its own.
+// ---------------------------------------------------------------------- //
+
+class SHoloTabArt : public SLeafWidget, public IHoloAnimated
+{
+public:
+	SLATE_BEGIN_ARGS(SHoloTabArt) {}
+		SLATE_ARGUMENT(TWeakPtr<FTestPlatformHoloHost>, Host)
+		SLATE_ARGUMENT(int32, Index)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs)
+	{
+		Host = InArgs._Host;
+		Index = InArgs._Index;
+		Brush = MakeShared<FSlateBrush>(*FCoreStyle::Get().GetBrush("WhiteBrush"));
+		Brush->DrawAs = ESlateBrushDrawType::Box;
+	}
+
+	virtual FVector2D ComputeDesiredSize(float) const override
+	{
+		return FVector2D(1.f, 1.f);
+	}
+
+	/**
+	 * The tab's own animation: the wash and the edges fade in and out, so a
+	 * tab that comes under the pointer, or takes over, answers the change
+	 * instead of switching.
+	 */
+	virtual void AnimateHolo(float DeltaSeconds) override
+	{
+		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
+		const bool bActive = Pinned.IsValid() && Pinned->IsTabActive(Index);
+		const bool bHovered = Pinned.IsValid() && Pinned->IsTabHovered(Index);
+		float TargetWash = 0.f;
+		if (bActive && bHovered) { TargetWash = 0.20f; }
+		else if (bHovered) { TargetWash = 0.14f; }
+		else if (bActive) { TargetWash = 0.12f; }
+		const float TargetEdge = (bActive || bHovered) ? 1.f : 0.f;
+		const float NextWash = HoloFadeStep(WashAlpha, TargetWash, DeltaSeconds, 14.f);
+		const float NextEdge = HoloFadeStep(EdgeBlend, TargetEdge, DeltaSeconds, 14.f);
+		if (!FMath::IsNearlyEqual(NextWash, WashAlpha, 0.002f)
+			|| !FMath::IsNearlyEqual(NextEdge, EdgeBlend, 0.002f))
+		{
+			WashAlpha = NextWash;
+			EdgeBlend = NextEdge;
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+
+	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& AllottedGeometry,
+		const FSlateRect&, FSlateWindowElementList& OutDrawElements, int32 LayerId,
+		const FWidgetStyle&, bool) const override
+	{
+		const FVector2f Size(AllottedGeometry.GetLocalSize());
+
+		// The wash: cyan at 0.14 under the pointer, 0.12 on the tab in force,
+		// 0.20 when it is both. The value is the animated one, so the wash
+		// arrives and leaves instead of switching.
+		const float Alpha = WashAlpha;
+		if (Alpha > 0.001f)
+		{
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(Size, FSlateLayoutTransform(FVector2f::ZeroVector)),
+				Brush.Get(), ESlateDrawEffect::None,
+				FLinearColor(0.133f, 0.827f, 0.933f, Alpha));
+		}
+
+		// Four 1px edges: dim normally, one step brighter when hovered or in force.
+		const FLinearColor IdleEdge = Srgb(0.114f, 0.227f, 0.322f);    // #1D3A52
+		const FLinearColor BrightEdge = Srgb(0.180f, 0.498f, 0.549f);  // #2E7F8C
+		const FLinearColor Edge(
+			FMath::Lerp(IdleEdge.R, BrightEdge.R, EdgeBlend),
+			FMath::Lerp(IdleEdge.G, BrightEdge.G, EdgeBlend),
+			FMath::Lerp(IdleEdge.B, BrightEdge.B, EdgeBlend),
+			1.f);
+		// One closed polyline rather than four boxes: a 1px-wide box whose origin
+		// lands on a half pixel rounds to zero width and is not drawn at all, which
+		// is how the second and third tabs lost their left edge at 1600x900.
+		TArray<FVector2f> Outline;
+		Outline.Add(FVector2f(0.f, 0.f));
+		Outline.Add(FVector2f(Size.X, 0.f));
+		Outline.Add(FVector2f(Size.X, Size.Y));
+		Outline.Add(FVector2f(0.f, Size.Y));
+		Outline.Add(FVector2f(0.f, 0.f));
+		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1,
+			AllottedGeometry.ToPaintGeometry(), MoveTemp(Outline),
+			ESlateDrawEffect::None, Edge, true, 1.f);
+		return LayerId + 2;
+	}
+
+private:
+	TWeakPtr<FTestPlatformHoloHost> Host;
+	int32 Index = 0;
+	TSharedPtr<FSlateBrush> Brush;
+	/** The live opacity of the wash. */
+	float WashAlpha = 0.f;
+	/** How far the edges have moved from idle to the brighter tone. */
+	float EdgeBlend = 0.f;
+};
+
+// ---------------------------------------------------------------------- //
+// SHoloCardGlow
+//
+// The soft light just inside a selected card's border. It is drawn by the
+// overlay rather than baked into the frame texture: the screenshot sits on
+// top of the frame, so a baked glow would be hidden under it.
+// ---------------------------------------------------------------------- //
+
+class SHoloCardGlow : public SLeafWidget, public IHoloAnimated
+{
+public:
+	SLATE_BEGIN_ARGS(SHoloCardGlow) {}
+		SLATE_ARGUMENT(TWeakPtr<FTestPlatformHoloHost>, Host)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs)
+	{
+		Host = InArgs._Host;
+	}
+
+	virtual FVector2D ComputeDesiredSize(float) const override
+	{
+		return FVector2D(1.f, 1.f);
+	}
+
+	/**
+	 * The glow breathes: its brightness rises and falls on a slow sine, so the
+	 * selected card reads as "in force" without a single pixel moving.
+	 */
+	virtual void AnimateHolo(float DeltaSeconds) override
+	{
+		if (GetVisibility() == EVisibility::Collapsed)
+		{
+			return;
+		}
+		Invalidate(EInvalidateWidgetReason::Paint);
+	}
+
+	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& AllottedGeometry,
+		const FSlateRect&, FSlateWindowElementList& OutDrawElements, int32 LayerId,
+		const FWidgetStyle&, bool) const override
+	{
+		const FVector2f Size(AllottedGeometry.GetLocalSize());
+		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
+		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
+		// 0.70 .. 1.00 over 1.8 s: alive, but slow enough not to look like a
+		// blinking warning light.
+		const float Breath = Pinned.IsValid() ? Pinned->HoloBreath(BreathPeriod) : 0.5f;
+		const float Brightness = 0.70f + 0.30f * Breath;
+		// Six rings, each 1.5px further in and fainter: a soft falloff that needs
+		// no texture and never leaves the card.
+		for (int32 Ring = 0; Ring < 6; ++Ring)
+		{
+			const float Inset = 1.5f + Ring * 1.5f;
+			FLinearColor Color = Srgb(0.133f, 0.827f, 0.933f);   // #22D3EE
+			Color.A = 0.20f * (1.f - float(Ring) / 6.f) * Brightness;
+			auto Band = [&](const FVector2f& Offset, const FVector2f& Dim)
+			{
+				FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+					AllottedGeometry.ToPaintGeometry(Dim, FSlateLayoutTransform(Offset)),
+					White, ESlateDrawEffect::None, Color);
+			};
+			Band(FVector2f(Inset, Inset), FVector2f(Size.X - 2.f * Inset, 1.5f));
+			Band(FVector2f(Inset, Size.Y - Inset - 1.5f), FVector2f(Size.X - 2.f * Inset, 1.5f));
+			Band(FVector2f(Inset, Inset), FVector2f(1.5f, Size.Y - 2.f * Inset));
+			Band(FVector2f(Size.X - Inset - 1.5f, Inset), FVector2f(1.5f, Size.Y - 2.f * Inset));
+		}
+		return LayerId + 1;
+	}
+
+private:
+	/** Seconds of one breath of the glow. */
+	static constexpr float BreathPeriod = 1.8f;
+	TWeakPtr<FTestPlatformHoloHost> Host;
+};
+
+// ---------------------------------------------------------------------- //
+// SHoloSelectionFrame
+//
+// The cyan frame that marks the chosen item of a group: four thin edges
+// rather than a filled box, because a fill would cover the label underneath
+// it.
+//
+// It is drawn by the overlay, because the artwork cannot know which item is
+// chosen. And it fades in and out, so a choice reads as a change rather than
+// a jump cut. Its size is the slot's size, so the click underneath it lands
+// exactly where it did before.
+// ---------------------------------------------------------------------- //
+
+class SHoloSelectionFrame : public SLeafWidget, public IHoloAnimated
+{
+public:
+	SLATE_BEGIN_ARGS(SHoloSelectionFrame) {}
+		/** The frame starts lit or dark. */
+		SLATE_ARGUMENT(bool, Chosen)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs)
+	{
+		bChosen = InArgs._Chosen;
+		Alpha = bChosen ? 1.f : 0.f;
+		// HitTestInvisible: the frame marks the item, it must never eat the
+		// click that selects it.
+		SetVisibility(EVisibility::HitTestInvisible);
+	}
+
+	/** Lights the frame, or puts it out. */
+	void SetChosen(bool bInChosen)
+	{
+		if (bChosen != bInChosen)
+		{
+			bChosen = bInChosen;
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+
+	virtual FVector2D ComputeDesiredSize(float) const override
+	{
+		return FVector2D(1.f, 1.f);
+	}
+
+	/** The frame fades in and out instead of blinking. */
+	virtual void AnimateHolo(float DeltaSeconds) override
+	{
+		const float Target = bChosen ? 1.f : 0.f;
+		const float Next = HoloFadeStep(Alpha, Target, DeltaSeconds, 14.f);
+		if (!FMath::IsNearlyEqual(Next, Alpha, 0.002f))
+		{
+			Alpha = Next;
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+
+	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& AllottedGeometry,
+		const FSlateRect&, FSlateWindowElementList& OutDrawElements, int32 LayerId,
+		const FWidgetStyle&, bool) const override
+	{
+		if (Alpha <= 0.001f)
+		{
+			return LayerId;
+		}
+		const FVector2f Size(AllottedGeometry.GetLocalSize());
+		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
+		FLinearColor Cyan(0.133f, 0.827f, 0.933f, Alpha);
+		const float Thickness = 1.5f;
+		auto Edge = [&](const FVector2f& Offset, const FVector2f& Dim)
+		{
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(Dim, FSlateLayoutTransform(Offset)),
+				White, ESlateDrawEffect::None, Cyan);
+		};
+		Edge(FVector2f(0.f, 0.f), FVector2f(Size.X, Thickness));
+		Edge(FVector2f(0.f, Size.Y - Thickness), FVector2f(Size.X, Thickness));
+		Edge(FVector2f(0.f, 0.f), FVector2f(Thickness, Size.Y));
+		Edge(FVector2f(Size.X - Thickness, 0.f), FVector2f(Thickness, Size.Y));
+		return LayerId + 1;
+	}
+
+private:
+	bool bChosen = false;
+	float Alpha = 0.f;
 };
 
 // ---------------------------------------------------------------------- //
@@ -747,40 +1140,6 @@ private:
 			Brush->TintColor = FSlateColor(FLinearColor(0.133f, 0.827f, 0.933f, 1.f));
 			return Brush;
 		}();
-		auto MakeEdge = []()
-		{
-			return SNew(SBorder)
-				.BorderImage(&CyanBrush.Get())
-				.Padding(0.f);
-		};
-		auto MakeFrame = [MakeEdge]()
-		{
-			return SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth()
-			[
-				SNew(SBox).WidthOverride(1.5f)[MakeEdge()]
-			]
-			+ SHorizontalBox::Slot().FillWidth(1.f)
-			[
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(SBox).HeightOverride(1.5f)[MakeEdge()]
-				]
-				+ SVerticalBox::Slot().FillHeight(1.f)
-				[
-					SNullWidget::NullWidget
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(SBox).HeightOverride(1.5f)[MakeEdge()]
-				]
-			]
-			+ SHorizontalBox::Slot().AutoWidth()
-			[
-				SNew(SBox).WidthOverride(1.5f)[MakeEdge()]
-			];
-		};
 
 		auto AddHotspot = [&Canvas, HostWeak](const FHoloRect& Rect,
 			TFunction<void(FTestPlatformHoloHost&)> Action)
@@ -824,7 +1183,23 @@ private:
 				for (int32 i = 0; i < 3; ++i)
 				{
 					const FHoloRect Rect = HoloGeo::HoloTab[i];
+					const FHoloRect Box = HoloGeo::HoloTabFrame[i];
 					const FHoloRect Under = HoloGeo::HoloTabUnderline[i];
+
+					// The tab's own box: a wash and four 1px edges, inset 2px inside the
+					// click rect so two neighbours leave a 4px gap and each one keeps four
+					// sides of its own.
+					TSharedRef<SHoloTabArt> Art = SNew(SHoloTabArt)
+						.Host(HostWeak)
+						.Index(i);
+					Canvas->AddSlot()
+						.Position(FVector2D(Box.X, Box.Y))
+						.Size(FVector2D(Box.W, Box.H))
+						[
+							Art
+						];
+					Pinned->SetTabArt(i, Art);
+
 					TSharedRef<SWidget> Underline = SNew(SBorder)
 						.BorderImage(&CyanBrush.Get())
 						.Padding(0.f);
@@ -836,8 +1211,44 @@ private:
 							Underline
 						];
 					Pinned->SetTabUnderline(i, Underline);
-					AddHotspot(Rect,
-						[i](FTestPlatformHoloHost& H) { H.OnSelectTab(i); });
+
+					// The click rect keeps its geometry; the button is built here instead
+					// of through AddHotspot because a tab also has to tell the host when
+					// the pointer comes and goes.
+					Canvas->AddSlot()
+						.Position(FVector2D(Rect.X, Rect.Y))
+						.Size(FVector2D(Rect.W, Rect.H))
+						[
+							SNew(SButton)
+								.ButtonStyle(&HoloTabButtonStyle())
+								.ContentPadding(FMargin(0.f))
+								.Cursor(EMouseCursor::Hand)
+								.OnClicked_Lambda([HostWeak, i]()
+								{
+									if (TSharedPtr<FTestPlatformHoloHost> Host = HostWeak.Pin())
+									{
+										Host->OnSelectTab(i);
+									}
+									return FReply::Handled();
+								})
+								.OnHovered_Lambda([HostWeak, i]()
+								{
+									if (TSharedPtr<FTestPlatformHoloHost> Host = HostWeak.Pin())
+									{
+										Host->OnHoverTab(i);
+									}
+								})
+								.OnUnhovered_Lambda([HostWeak, i]()
+								{
+									if (TSharedPtr<FTestPlatformHoloHost> Host = HostWeak.Pin())
+									{
+										Host->OnUnhoverTab(i);
+									}
+								})
+								[
+									SNullWidget::NullWidget
+								]
+						];
 				}
 			}
 		}
@@ -864,7 +1275,7 @@ private:
 				for (int32 i = 0; i < 4; ++i)
 				{
 					const FHoloRect Rect = HoloGeo::RouteChips[i];
-					TSharedRef<SWidget> FrameWidget = MakeFrame();
+					TSharedRef<SHoloSelectionFrame> FrameWidget = SNew(SHoloSelectionFrame);
 					Canvas->AddSlot()
 						.Position(FVector2D(Rect.X, Rect.Y))
 						.Size(FVector2D(Rect.W, Rect.H))
@@ -891,7 +1302,7 @@ private:
 				.Position(FVector2D(Rect.X, Rect.Y))
 				.Size(FVector2D(Rect.W, Rect.H))
 				[
-					MakeFrame()
+					SNew(SHoloSelectionFrame).Chosen(true)
 				];
 		}
 
@@ -972,7 +1383,7 @@ private:
 				for (int32 i = 0; i < 5; ++i)
 				{
 					const FHoloRect Rect = HoloGeo::WeatherPresets[i];
-					TSharedRef<SWidget> FrameWidget = MakeFrame();
+					TSharedRef<SHoloSelectionFrame> FrameWidget = SNew(SHoloSelectionFrame);
 					Canvas->AddSlot()
 						.Position(FVector2D(Rect.X, Rect.Y))
 						.Size(FVector2D(Rect.W, Rect.H))
@@ -1106,6 +1517,9 @@ TSharedRef<SWidget> FTestPlatformHoloHost::EnsureShell()
 
 void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 {
+	// The cockpit's animation clock. It advances even when the panel is gone,
+	// so a cockpit that comes back does not restart every breath at zero.
+	HoloClockSeconds += DeltaSeconds;
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
 	if (!P.IsValid())
 	{
@@ -1192,6 +1606,45 @@ void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 		}
 	}
 	RefreshTexts();
+	// The animations run after the refresh: the refresh says what is selected,
+	// the animations move the marks towards it. Everything here paints and
+	// transforms -- nothing here changes a layout, so no hotspot can drift
+	// away from the control it belongs to.
+	AnimateMapCardScales(DeltaSeconds);
+	AnimateOverlays(DeltaSeconds);
+	// What the marks are actually doing. The cockpit is pictures, so the log
+	// is the only way to tell that a mark moves instead of being painted once
+	// and left there. While something is still moving the line is written ten
+	// times a second, so a fade is visible step by step; otherwise it is a
+	// once-a-second heartbeat.
+	{
+		const int32 Flight = AnimationInFlight();
+		const double Interval = Flight != 0 ? 0.1 : 1.0;
+		if (Now - LastAnimationLogAt >= Interval)
+		{
+			LastAnimationLogAt = Now;
+			float Badge = 0.f;
+			for (int32 i = 0; i < UE_ARRAY_COUNT(VehicleBadges); ++i)
+			{
+				if (IsVehicleSelected(i))
+				{
+					Badge = VehicleBadgeOpacity[i];
+					break;
+				}
+			}
+			float Wash = 0.f;
+			if (HoveredVehicleSlot != INDEX_NONE
+				&& VehicleSlots[HoveredVehicleSlot].IsValid())
+			{
+				Wash = VehicleSlots[HoveredVehicleSlot]->CurrentWash();
+			}
+			UE_LOG(LogTestPlatformHolo, Log,
+				TEXT("cockpit: anim t=%.2f breath=%.3f scale=%.3f/%.3f/%.3f/%.3f target=%.2f underline=%.2f badge=%.2f wash=%.3f flight=%d"),
+				HoloClockSeconds, HoloBreath(1.8f),
+				MapCardScale[0], MapCardScale[1], MapCardScale[2], MapCardScale[3],
+				MapCardScaleTarget[0], TabUnderlineOpacity[ActiveTab], Badge, Wash, Flight);
+		}
+	}
 }
 
 TSharedPtr<SWidget> FTestPlatformHoloHost::BuiltShell() const
@@ -1209,6 +1662,9 @@ void FTestPlatformHoloHost::Detach()
 	VisibilityCache.Reset();
 	HoloWidget.Reset();
 	Shell.Reset();
+	// The overlay widgets die with the shell, so they must not stay in the
+	// animation list: the next shell registers its own.
+	AnimatedOverlays.Reset();
 }
 
 FVector4 FTestPlatformHoloHost::FreeViewRect()
@@ -1400,6 +1856,16 @@ void FTestPlatformHoloHost::SetEmphasis(int32 Index, EEmphasis Emphasis)
 		// Amber: the state an operator must not scroll past.
 		Font.TypefaceFontName = FName("Regular");
 		Color = FLinearColor(0.961f, 0.620f, 0.043f, 1.f);
+		break;
+	case EEmphasis::TabIdle:
+		// A header tab that is neither in force nor hovered.
+		Font.TypefaceFontName = FName("Regular");
+		Color = Srgb(0.561f, 0.639f, 0.722f);   // #8FA3B8
+		break;
+	case EEmphasis::TabHover:
+		// A header tab under the pointer.
+		Font.TypefaceFontName = FName("Regular");
+		Color = Srgb(0.839f, 0.894f, 0.941f);   // #D6E4F0
 		break;
 	case EEmphasis::Idle:
 	default:
@@ -1629,12 +2095,18 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 		MapCardBadges[i] = Badge;
 		Badge->SetVisibility(EVisibility::Collapsed);
 
-		List->AddSlot()
-			.HAlign(HAlign_Center)
-			.Padding(FMargin(0.f,
-				i == 0 ? 0.f : MapList::CardGap * 0.5f,
-				0.f,
-				i == UE_ARRAY_COUNT(MapCardIds) - 1 ? 0.f : MapList::CardGap * 0.5f))
+		TSharedRef<SHoloCardGlow> Glow = SNew(SHoloCardGlow)
+			.Host(SharedThis(this));
+		Glow->SetVisibility(EVisibility::Collapsed);
+		MapCardGlows[i] = Glow;
+		RegisterAnimated(AsAnimated(Glow));
+
+		// The card body is 370x255 and sits in the top-left corner of a slot that
+		// keeps room on the right and the bottom: the selected card grows into that
+		// room from its own top-left corner, so no card below it has to move.
+		TSharedRef<SBox> Slot = SNew(SBox)
+			.WidthOverride(MapList::SlotW)
+			.HeightOverride(MapList::SlotH)
 			[
 				SNew(SBox)
 				.WidthOverride(MapList::CardW)
@@ -1684,8 +2156,23 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 						[
 							Badge
 						]
+						+ SOverlay::Slot()
+						[
+							Glow
+						]
 					]
 				]
+			];
+		MapCardBodies[i] = Slot;
+
+		List->AddSlot()
+			.HAlign(HAlign_Left)
+			.Padding(FMargin(0.f,
+				i == 0 ? 0.f : MapList::CardGap * 0.5f,
+				0.f,
+				i == UE_ARRAY_COUNT(MapCardIds) - 1 ? 0.f : MapList::CardGap * 0.5f))
+			[
+				Slot
 			];
 	}
 
@@ -1707,11 +2194,15 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 		];
 }
 
-void FTestPlatformHoloHost::SetRouteChipFrame(int32 Index, TSharedPtr<SWidget> Frame)
+void FTestPlatformHoloHost::SetRouteChipFrame(int32 Index, TSharedPtr<SHoloSelectionFrame> Frame)
 {
 	if (Index >= 0 && Index < UE_ARRAY_COUNT(RouteChipFrames))
 	{
 		RouteChipFrames[Index] = Frame;
+	}
+	if (Frame.IsValid())
+	{
+		RegisterAnimated(AsAnimated(Frame));
 	}
 }
 
@@ -1723,23 +2214,22 @@ void FTestPlatformHoloHost::UpdateRouteChipFrames(int32 ChosenIndex)
 		{
 			continue;
 		}
-		// HitTestInvisible: the frame marks the chip, it must never eat the
-		// click that selects it.
-		RouteChipFrames[i]->SetVisibility(i == ChosenIndex
-			? EVisibility::HitTestInvisible
-			: EVisibility::Collapsed);
+		// The frame fades in and out. It is never hit-testable: it marks the
+		// chip and must not eat the click that selects it.
+		RouteChipFrames[i]->SetChosen(i == ChosenIndex);
 	}
 }
 
-int32 FTestPlatformHoloHost::AddSelectionFrame(int32 Group, int32 Index, TSharedRef<SWidget> Widget)
+int32 FTestPlatformHoloHost::AddSelectionFrame(int32 Group, int32 Index, TSharedRef<SHoloSelectionFrame> Widget)
 {
 	FSelectionFrame Frame;
 	Frame.Group = Group;
 	Frame.Index = Index;
 	Frame.Widget = Widget;
-	// A frame starts hidden: the group shows one of them at a time, and
-	// until the first refresh says which one, none of them may be visible.
-	Widget->SetVisibility(EVisibility::Collapsed);
+	// A frame starts dark: the group shows one of them at a time, and until
+	// the first refresh says which one, none of them may be lit.
+	Widget->SetChosen(false);
+	RegisterAnimated(AsAnimated(Widget));
 	SelectionFrames.Add(Frame);
 	return SelectionFrames.Num() - 1;
 }
@@ -1754,11 +2244,9 @@ void FTestPlatformHoloHost::UpdateSelectionFrame(int32 Group, int32 Index)
 		{
 			continue;
 		}
-		// HitTestInvisible: the frame marks the item, it must never eat the
-		// click that selects it.
-		Frame.Widget->SetVisibility(Frame.Group == Group && Frame.Index == Index
-			? EVisibility::HitTestInvisible
-			: EVisibility::Collapsed);
+		// The frame fades in and out. It is never hit-testable: it marks the
+		// item and must not eat the click that selects it.
+		Frame.Widget->SetChosen(Frame.Group == Group && Frame.Index == Index);
 	}
 }
 
@@ -1802,6 +2290,7 @@ void FTestPlatformHoloHost::SetVehicleSlot(int32 Index, TSharedRef<SHoloVehicleS
 	{
 		VehicleSlots[Index] = Slot;
 	}
+	RegisterAnimated(AsAnimated(Slot));
 }
 
 void FTestPlatformHoloHost::SetVehicleBadge(int32 Index, TSharedPtr<SWidget> Badge)
@@ -1810,6 +2299,14 @@ void FTestPlatformHoloHost::SetVehicleBadge(int32 Index, TSharedPtr<SWidget> Bad
 	{
 		VehicleBadges[Index] = Badge;
 	}
+	if (Badge.IsValid())
+	{
+		// The badge's opacity carries its state, so the widget has to start at
+		// the value the animation thinks it has. Without this every badge would
+		// sit at the default opacity of one and all eight would read "Selected".
+		Badge->SetRenderOpacity(VehicleBadgeOpacity[Index]);
+		Badge->SetVisibility(EVisibility::HitTestInvisible);
+	}
 }
 
 void FTestPlatformHoloHost::SetTabUnderline(int32 Index, TSharedPtr<SWidget> Underline)
@@ -1817,6 +2314,70 @@ void FTestPlatformHoloHost::SetTabUnderline(int32 Index, TSharedPtr<SWidget> Und
 	if (Index >= 0 && Index < UE_ARRAY_COUNT(TabUnderlines))
 	{
 		TabUnderlines[Index] = Underline;
+	}
+	if (Underline.IsValid())
+	{
+		// Same as the badge: the widget starts at the opacity the animation
+		// thinks it has, so a bar that is not in force is not painted at all.
+		Underline->SetRenderOpacity(TabUnderlineOpacity[Index]);
+	}
+}
+
+void FTestPlatformHoloHost::SetTabArt(int32 Index, TSharedRef<SHoloTabArt> Art)
+{
+	if (Index >= 0 && Index < UE_ARRAY_COUNT(TabArts))
+	{
+		TabArts[Index] = Art;
+	}
+	RegisterAnimated(AsAnimated(Art));
+}
+
+bool FTestPlatformHoloHost::IsTabActive(int32 Index) const
+{
+	return Index == ActiveTab;
+}
+
+bool FTestPlatformHoloHost::IsTabHovered(int32 Index) const
+{
+	return Index == HoveredTab;
+}
+
+void FTestPlatformHoloHost::OnHoverTab(int32 Index)
+{
+	if (HoveredTab != Index)
+	{
+		HoveredTab = Index;
+		UpdateTabs();
+	}
+}
+
+void FTestPlatformHoloHost::OnUnhoverTab(int32 Index)
+{
+	if (HoveredTab == Index)
+	{
+		HoveredTab = INDEX_NONE;
+		UpdateTabs();
+	}
+}
+
+void FTestPlatformHoloHost::UpdateTabs()
+{
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const bool bActive = (i == ActiveTab);
+		const bool bHovered = (i == HoveredTab);
+		SetEmphasis(Text::Tab0 + i,
+			bActive ? EEmphasis::Active : (bHovered ? EEmphasis::TabHover : EEmphasis::TabIdle));
+		if (TabUnderlines[i].IsValid())
+		{
+			// The underline stays in the tree and fades in and out: the bar under
+			// the tab in force should arrive, not blink.
+			TabUnderlines[i]->SetVisibility(EVisibility::HitTestInvisible);
+		}
+		if (TabArts[i].IsValid())
+		{
+			TabArts[i]->Invalidate(EInvalidateWidgetReason::Paint);
+		}
 	}
 }
 
@@ -1891,7 +2452,139 @@ void FTestPlatformHoloHost::UpdateMapCards()
 			MapCardNames[i]->SetColorAndOpacity(
 				bActive ? FSlateColor(FLinearColor::White) : FSlateColor(MapList::MapTeal()));
 		}
+		if (MapCardBodies[i].IsValid())
+		{
+			// The selected card grows from its own top-left corner, into the room its
+			// slot keeps on the right and the bottom. The layout size does not change,
+			// so the card below it does not move at all. The scale itself is
+			// animated: this is only the target, and Tick() moves the card towards
+			// it.
+			MapCardScaleTarget[i] = bActive ? MapList::ActiveScale : 1.f;
+		}
+		if (MapCardGlows[i].IsValid())
+		{
+			MapCardGlows[i]->SetVisibility(
+				bActive ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
+		}
 	}
+}
+
+void FTestPlatformHoloHost::ApplyMapCardScale(int32 Index)
+{
+	if (Index < 0 || Index >= UE_ARRAY_COUNT(MapCardBodies) || !MapCardBodies[Index].IsValid())
+	{
+		return;
+	}
+	// The scale is a render transform, not a layout change: the card grows out
+	// of its slot and the card below it stays exactly where it is.
+	TOptional<FSlateRenderTransform> Transform;
+	if (!FMath::IsNearlyEqual(MapCardScale[Index], 1.f, 0.0001f))
+	{
+		Transform = FSlateRenderTransform(FScale2D(MapCardScale[Index]), FVector2D::ZeroVector);
+	}
+	MapCardBodies[Index]->SetRenderTransform(TAttribute<TOptional<FSlateRenderTransform>>(Transform));
+	MapCardBodies[Index]->SetRenderTransformPivot(TAttribute<FVector2D>(FVector2D::ZeroVector));
+}
+
+void FTestPlatformHoloHost::AnimateMapCardScales(float DeltaSeconds)
+{
+	for (int32 i = 0; i < UE_ARRAY_COUNT(MapCardScale); ++i)
+	{
+		const float Target = MapCardScaleTarget[i];
+		if (FMath::IsNearlyEqual(MapCardScale[i], Target, 0.0005f))
+		{
+			continue;
+		}
+		// Speed 12: the card is there in about a quarter of a second, which
+		// reads as a movement rather than as a cut.
+		MapCardScale[i] = HoloFadeStep(MapCardScale[i], Target, DeltaSeconds, 12.f);
+		ApplyMapCardScale(i);
+	}
+}
+
+void FTestPlatformHoloHost::RegisterAnimated(const TSharedPtr<IHoloAnimated>& Widget)
+{
+	if (Widget.IsValid())
+	{
+		AnimatedOverlays.AddUnique(Widget);
+	}
+}
+
+void FTestPlatformHoloHost::AnimateOverlays(float DeltaSeconds)
+{
+	for (const TSharedPtr<IHoloAnimated>& Widget : AnimatedOverlays)
+	{
+		if (Widget.IsValid())
+		{
+			Widget->AnimateHolo(DeltaSeconds);
+		}
+	}
+	// The underline under the tab in force, and the badge over the vehicle in
+	// force: both fade in and out instead of blinking.
+	for (int32 i = 0; i < UE_ARRAY_COUNT(TabUnderlines); ++i)
+	{
+		const float Target = (i == ActiveTab) ? 1.f : 0.f;
+		const float Next = HoloFadeStep(TabUnderlineOpacity[i], Target, DeltaSeconds, 14.f);
+		if (!FMath::IsNearlyEqual(Next, TabUnderlineOpacity[i], 0.002f))
+		{
+			TabUnderlineOpacity[i] = Next;
+			if (TabUnderlines[i].IsValid())
+			{
+				TabUnderlines[i]->SetRenderOpacity(Next);
+			}
+		}
+	}
+	for (int32 i = 0; i < UE_ARRAY_COUNT(VehicleBadges); ++i)
+	{
+		const float Target = IsVehicleSelected(i) ? 1.f : 0.f;
+		const float Next = HoloFadeStep(VehicleBadgeOpacity[i], Target, DeltaSeconds, 14.f);
+		if (!FMath::IsNearlyEqual(Next, VehicleBadgeOpacity[i], 0.002f))
+		{
+			VehicleBadgeOpacity[i] = Next;
+			if (VehicleBadges[i].IsValid())
+			{
+				VehicleBadges[i]->SetRenderOpacity(Next);
+			}
+		}
+	}
+}
+
+int32 FTestPlatformHoloHost::AnimationInFlight() const
+{
+	for (int32 i = 0; i < UE_ARRAY_COUNT(MapCardScale); ++i)
+	{
+		if (!FMath::IsNearlyEqual(MapCardScale[i], MapCardScaleTarget[i], 0.001f))
+		{
+			return 1;
+		}
+	}
+	for (int32 i = 0; i < UE_ARRAY_COUNT(TabUnderlines); ++i)
+	{
+		const float Target = (i == ActiveTab) ? 1.f : 0.f;
+		if (!FMath::IsNearlyEqual(TabUnderlineOpacity[i], Target, 0.002f))
+		{
+			return 2;
+		}
+	}
+	for (int32 i = 0; i < UE_ARRAY_COUNT(VehicleBadges); ++i)
+	{
+		const float Target = IsVehicleSelected(i) ? 1.f : 0.f;
+		if (!FMath::IsNearlyEqual(VehicleBadgeOpacity[i], Target, 0.002f))
+		{
+			return 3;
+		}
+	}
+	return 0;
+}
+
+float FTestPlatformHoloHost::HoloBreath(float PeriodSeconds) const
+{
+	if (PeriodSeconds <= 0.f)
+	{
+		return 0.5f;
+	}
+	const double Phase = (HoloClockSeconds / double(PeriodSeconds)) * 2.0 * PI;
+	return 0.5f + 0.5f * float(FMath::Sin(Phase));
 }
 
 void FTestPlatformHoloHost::RefreshTexts()
@@ -1988,14 +2681,11 @@ void FTestPlatformHoloHost::RefreshTexts()
 	for (int32 i = 0; i < 3; ++i)
 	{
 		SetText(Text::Tab0 + i, TabNames[i]);
-		SetEmphasis(Text::Tab0 + i, i == ActiveTab ? EEmphasis::Active : EEmphasis::Muted);
-		if (TabUnderlines[i].IsValid())
-		{
-			TabUnderlines[i]->SetVisibility(i == ActiveTab
-				? EVisibility::HitTestInvisible
-				: EVisibility::Collapsed);
-		}
 	}
+	// Label tone, wash, edges and the 2px bar all come from the same two
+	// comparisons, so a tab can never show one state in its box and another
+	// in its label.
+	UpdateTabs();
 
 	// ---- map cards --------------------------------------------------------
 	// The cards are live widgets, so the selection is painted on them: the
@@ -2053,9 +2743,9 @@ void FTestPlatformHoloHost::RefreshTexts()
 		SetEmphasis(Index, bChosen ? EEmphasis::Active : EEmphasis::Idle);
 		if (VehicleBadges[i].IsValid())
 		{
-			VehicleBadges[i]->SetVisibility(bChosen
-				? EVisibility::HitTestInvisible
-				: EVisibility::Collapsed);
+			// The badge fades in and out instead of blinking: it stays in the tree
+			// and its opacity carries the state.
+			VehicleBadges[i]->SetVisibility(EVisibility::HitTestInvisible);
 		}
 	}
 

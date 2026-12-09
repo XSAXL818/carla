@@ -32,7 +32,7 @@
 param(
     # Directory that holds CarlaUnreal.uproject. A .uproject file path is
     # accepted too; the directory is then taken from it.
-    [string]$ProjectPath = 'C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal',
+    [string]$ProjectPath = '',
     # How long to wait for Rider to come up and serve the handshake.
     [int]$TimeoutSec = 180,
     # Rider binary used when the endpoint is not listening yet. When this
@@ -48,6 +48,14 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+
+# The project path is *derived* from where this script lives instead of being
+# written as a machine-literal path, so a copy of the tree on another drive
+# resolves to itself. tools/ -> Platform/ -> TestPlatform/ -> Source/ ->
+# CarlaUnreal/ is four levels up from this file.
+if ([string]::IsNullOrWhiteSpace($ProjectPath)) {
+    $ProjectPath = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
+}
 
 function Write-Note {
     param([string]$Message)

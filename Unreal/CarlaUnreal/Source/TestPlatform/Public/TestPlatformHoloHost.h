@@ -11,7 +11,12 @@
 #include "Widgets/SWidget.h"
 
 class SCanvas;
+class SHoloCardGlow;
+class SHoloSelectionFrame;
+class SHoloTabArt;
 class SHoloVehicleSlot;
+/** An overlay widget that repaints itself every frame. */
+class IHoloAnimated;
 class SImage;
 class STestPlatformUI;
 class STestPlatformHoloShell;
@@ -82,7 +87,7 @@ public:
 	 * frames (the artwork cannot: which chip is chosen changes at runtime)
 	 * and hands them over here.
 	 */
-	void SetRouteChipFrame(int32 Index, TSharedPtr<SWidget> Frame);
+	void SetRouteChipFrame(int32 Index, TSharedPtr<SHoloSelectionFrame> Frame);
 
 	/** Per-frame work: the panel's refresh, then the live text. */
 	void Tick(float DeltaSeconds);
@@ -127,10 +132,19 @@ public:
 	void SetVehicleBadge(int32 Index, TSharedPtr<SWidget> Badge);
 	/** Stores the underline widget of one header tab (the shell builds it). */
 	void SetTabUnderline(int32 Index, TSharedPtr<SWidget> Underline);
+	/** Stores the box widget of one header tab (the shell builds it): the wash
+	 *  and the four 1px edges that make a tab read as a button of its own. */
+	void SetTabArt(int32 Index, TSharedRef<SHoloTabArt> Art);
+	/** True while this tab is the page in force. */
+	bool IsTabActive(int32 Index) const;
+	/** True while the pointer rests on this tab. */
+	bool IsTabHovered(int32 Index) const;
+	void OnHoverTab(int32 Index);
+	void OnUnhoverTab(int32 Index);
 	/** Registers a selection frame drawn by the overlay, not by the artwork.
 	 *  The artwork cannot know which item of a group is chosen, so the frame
 	 *  lives in the overlay and only the chosen item's frame is visible. */
-	int32 AddSelectionFrame(int32 Group, int32 Index, TSharedRef<SWidget> Widget);
+	int32 AddSelectionFrame(int32 Group, int32 Index, TSharedRef<SHoloSelectionFrame> Widget);
 	/** Loads the eight turntable sheets, one texture per vehicle. */
 	void LoadVehicleAssets();
 	/** True while the pointer rests on this slot. */
@@ -142,6 +156,15 @@ public:
 	bool IsVehicleSelected(int32 Slot) const;
 	/** Which frame of the vehicle's turntable is on screen, 0..1. */
 	float VehicleFrame() const;
+
+	/** Seconds of cockpit animation time: the clock every overlay animation
+	 *  runs on. It only moves while the cockpit is up. */
+	double HoloClock() const { return HoloClockSeconds; }
+	/** A 0..1 breathing curve on the cockpit's clock: 0 at the start of a
+	 *  period, 1 in its middle, 0 again at its end. */
+	float HoloBreath(float PeriodSeconds) const;
+	/** Registers an overlay widget that wants a repaint every frame. */
+	void RegisterAnimated(const TSharedPtr<IHoloAnimated>& Widget);
 
 	// ---- the free 3D area (drag pans, wheel zooms, double click resets) -----
 	void OnViewportPan(const FVector2D& CursorDelta);
@@ -177,6 +200,8 @@ private:
 		ActiveRegular, // white, regular
 		Chosen,        // cyan, bold -- the route chip that is currently selected
 		Warn,          // amber -- a state an operator must not miss
+		TabIdle,       // #8FA3B8 -- a header tab that is neither in force nor hovered
+		TabHover,      // #D6E4F0 -- a header tab under the pointer
 	};
 
 	void BuildWidget();
@@ -185,9 +210,23 @@ private:
 	/** Shows the cyan frame on the chosen route chip and hides it on the rest.
 	 *  INDEX_NONE means no route is chosen, so no frame is shown at all. */
 	void UpdateRouteChipFrames(int32 ChosenIndex);
+	/** Repaints the three header tabs: label tone, wash, edges and the 2px bar
+	 *  under the tab in force, all from the same two comparisons. */
+	void UpdateTabs();
 	/** Repaints the map cards: the selected one gets the bright frame and the
 	 *  ACTIVE tag, the others the dim frame. */
 	void UpdateMapCards();
+	/** Moves the map cards' scale towards the one their selection asks for. */
+	void AnimateMapCardScales(float DeltaSeconds);
+	/** Writes one card's live scale onto its widget. The scale is a render
+	 *  transform, so the card grows into the room its slot keeps and the
+	 *  card below it does not move. */
+	void ApplyMapCardScale(int32 Index);
+	/** Repaints every registered overlay widget that wants a per-frame update. */
+	void AnimateOverlays(float DeltaSeconds);
+	/** Which group of marks is still moving: 0 none, 1 the map cards,
+	 *  2 the tab underlines, 3 the vehicle badges. */
+	int32 AnimationInFlight() const;
 	void SetText(int32 Index, const FString& Text);
 	void SetEmphasis(int32 Index, EEmphasis Emphasis);
 	void SetVisible(int32 Index, bool bVisible);
@@ -221,7 +260,7 @@ private:
 	{
 		int32 Group = INDEX_NONE;
 		int32 Index = INDEX_NONE;
-		TSharedPtr<SWidget> Widget;
+		TSharedPtr<SHoloSelectionFrame> Widget;
 	};
 	TArray<FSelectionFrame> SelectionFrames;
 	/** The vehicle slot the pointer is over, and the frame of its turntable. */
@@ -238,8 +277,22 @@ private:
 	TStrongObjectPtr<UTexture2D> VehicleTextures[8];
 	/** The teal underline under the header tab that is in force. */
 	TSharedPtr<SWidget> TabUnderlines[3];
+	/** One box per header tab: the wash and the four edges, drawn by the overlay. */
+	TSharedPtr<SHoloTabArt> TabArts[3];
+	/** The overlay widgets that repaint themselves every frame. */
+	TArray<TSharedPtr<IHoloAnimated>> AnimatedOverlays;
+	/** The cockpit's animation clock, in seconds. */
+	double HoloClockSeconds = 0.0;
+	/** When the animation state was last written to the log. */
+	double LastAnimationLogAt = 0.0;
+	/** The live opacity of the three tab underlines and the eight vehicle
+	 *  badges: both fade in and out instead of blinking. */
+	float TabUnderlineOpacity[3] = { 0.f, 0.f, 0.f };
+	float VehicleBadgeOpacity[8] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
 	/** The header tab that is in force. */
 	int32 ActiveTab = 0;
+	/** The header tab the pointer is over, or INDEX_NONE. */
+	int32 HoveredTab = INDEX_NONE;
 	/** A transient line for the status bar, and the time it expires. */
 	FString StatusMessage;
 	double StatusMessageUntil = 0.0;
@@ -281,6 +334,15 @@ private:
 	TSharedPtr<SImage> MapCardShots[4];
 	TSharedPtr<STextBlock> MapCardNames[4];
 	TSharedPtr<SWidget> MapCardBadges[4];
+	/** The slot each card sits in: the selected one is scaled from its own
+	 *  top-left corner into the room the slot keeps on the right and bottom. */
+	TSharedPtr<SWidget> MapCardBodies[4];
+	/** The soft light just inside the selected card's border. */
+	TSharedPtr<SHoloCardGlow> MapCardGlows[4];
+	/** The card's live scale and the scale its selection asks for. The two
+	 *  differ while the card is growing or shrinking back. */
+	float MapCardScale[4] = { 1.f, 1.f, 1.f, 1.f };
+	float MapCardScaleTarget[4] = { 1.f, 1.f, 1.f, 1.f };
 
 	/**
 	 * The cyan frame that marks the selected route chip. The four chips share
@@ -288,7 +350,7 @@ private:
 	 * more: it is a frame drawn over the chosen chip, and only one frame is
 	 * ever visible.
 	 */
-	TSharedPtr<SWidget> RouteChipFrames[4];
+	TSharedPtr<SHoloSelectionFrame> RouteChipFrames[4];
 
 	/**
 	 * The last viewport size the cockpit's free 3D band was reported in. The

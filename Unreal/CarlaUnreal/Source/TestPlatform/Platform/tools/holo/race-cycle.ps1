@@ -1,6 +1,10 @@
 param([int]$Attempts = 1, [switch]$SkipClick)
 $ErrorActionPreference = "Stop"
-$root = "C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\"
+# The project root is derived from this script's own location (holo/ -> tools/
+# -> Platform/ -> TestPlatform/ -> Source/ -> CarlaUnreal/) instead of being
+# written as a machine-literal path, so the script survives a move to another
+# drive. The trailing separator is kept because the calls below join onto it.
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..\..')).Path + '\'
 $log = Join-Path $root "Saved\holo\holo_run.log"
 $python = "C:\SoftWare\MiniConda\envs\chat_carla\python.exe"
 
@@ -21,7 +25,8 @@ for ($i = 1; $i -le $Attempts; $i++) {
     $s = (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8765/sessions/current" -TimeoutSec 25).Content | ConvertFrom-Json
     Write-Host ("leftover session: id=" + $s.id + " state=" + $s.state + " map=" + $s.map)
 
-    Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile","-File","C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Source\TestPlatform\Platform\tools\run-holo-cockpit.ps1","-Backend","http://127.0.0.1:8766") -NoNewWindow
+    $cockpitScript = Join-Path $root "Source\TestPlatform\Platform\tools\run-holo-cockpit.ps1"
+    Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile","-File",$cockpitScript,"-Backend","http://127.0.0.1:8766") -NoNewWindow
     $pid_cockpit = 0
     $deadline = (Get-Date).AddSeconds(180)
     while ((Get-Date) -lt $deadline) {

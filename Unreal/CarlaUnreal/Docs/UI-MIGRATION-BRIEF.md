@@ -1,7 +1,7 @@
 # 配置界面迁移需求（C++ 基座 + UMG）
 
 > 这份文档自包含：接手的 agent 不需要读本会话历史，只需按这里的信息核对代码、实现、验收。
-> 项目：`C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal`（引擎 `G:\Epic\EpicApps\UE_5.8_Carla`，UE 5.8 CARLA fork）
+> 项目：`G:\Epic\UEProject\CarlaUE5\carla\Unreal\CarlaUnreal`（引擎 `G:\Epic\EpicApps\UE_5.8_Carla`，UE 5.8 CARLA fork）
 > 日期：2026-12-05
 
 ---

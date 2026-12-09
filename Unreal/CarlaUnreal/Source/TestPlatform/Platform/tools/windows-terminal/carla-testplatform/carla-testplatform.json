@@ -13,8 +13,8 @@
         },
         {
             "guid": "{cff32378-82ee-4434-b31e-f2ebfdec4f03}",
-            "name": "CARLA 测试平台（编辑器·低画质）",
-            "commandline": "pwsh.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File \"__CARLA_ROOT__\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\tools\\run-platform.ps1\" -Client editor -ResX 1600 -ResY 900 -Screen 50",
+            "name": "CARLA 测试平台（编辑器）",
+            "commandline": "pwsh.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File \"__CARLA_ROOT__\\Unreal\\CarlaUnreal\\Source\\TestPlatform\\Platform\\tools\\run-platform.ps1\" -Client editor -ResX 1600 -ResY 900",
             "startingDirectory": "__CARLA_ROOT__",
             "icon": "ms-appx:///ProfileIcons/pwsh.png",
             "colorScheme": "Campbell",

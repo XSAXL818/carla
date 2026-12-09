@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     One-shot entry point for the CARLA test platform: backend + UE client.
@@ -21,12 +21,15 @@
 
 .PARAMETER Client
     package = the shipping build under Build/Package (default, fast)
-    editor  = UnrealEditor.exe -game with the low-quality cvars from
-              Docs/LOW-QUALITY-LAUNCH.md
+    editor  = UnrealEditor.exe -game (engine default quality unless -LowQuality)
 
 .PARAMETER Screen
-    r.ScreenPercentage for -Client editor only. The shipping build gets no
-    -ExecCmds (whether shipping processes them is not verified).
+    r.ScreenPercentage override for -Client editor only (0 = keep engine default,
+    or 70 when -LowQuality is set without -Screen).
+
+.PARAMETER LowQuality
+    For -Client editor: apply the lowest-quality cvars from
+    Docs/LOW-QUALITY-LAUNCH.md instead of the engine's default quality.
 
 .PARAMETER NoClient
     Backend only. Useful when the client is already running or being debugged.
@@ -75,8 +78,11 @@ param(
     [int]$ResX = 1280,
     [int]$ResY = 720,
 
-    # editor only: r.ScreenPercentage, the same knob as run-editor-lowquality.ps1
-    [int]$Screen = 70,
+    # editor only: r.ScreenPercentage override (0 = engine default, or 70 with -LowQuality)
+    [int]$Screen = 0,
+
+    # editor only: opt in to the lowest-quality cvars from Docs/LOW-QUALITY-LAUNCH.md
+    [switch]$LowQuality,
 
     [string]$Backend = 'http://127.0.0.1:8765',
 
@@ -120,6 +126,7 @@ $ErrorActionPreference = 'Continue'
 # Shared config/env/discovery resolver, also used by setup.ps1, launch.ps1 and
 # run-editor-lowquality.ps1. Paths are never machine literals.
 . (Join-Path $PSScriptRoot 'lib\resolve-config.ps1')
+. (Join-Path $PSScriptRoot 'lib\quality.ps1')
 
 # --------------------------------------------------------------------------- #
 # output helpers
@@ -782,19 +789,14 @@ $watchNames = if ($Client -eq 'editor') { @('UnrealEditor') } else { @('CarlaUnr
 $arguments = @()
 $logFile = $null
 if ($Client -eq 'editor') {
-    # cvars copied from Docs/LOW-QUALITY-LAUNCH.md (the single source of truth)
-    $cvars = @(
-        'sg.ViewDistanceQuality 0', 'sg.ShadowQuality 0', 'sg.PostProcessQuality 0',
-        'sg.TextureQuality 0', 'sg.EffectsQuality 0', 'sg.FoliageQuality 0',
-        'sg.ShadingQuality 0', 'sg.AntiAliasingQuality 0',
-        'r.DynamicGlobalIlluminationMethod 0',
-        'r.ReflectionMethod 0',
-        'r.Shadow.Virtual.Enable 0',
-        'r.AntiAliasingMethod 0',
-        'r.SSR.Quality 0', 'r.AmbientOcclusionLevels 0',
-        'r.BloomQuality 0', 'r.MotionBlurQuality 0', 'r.DepthOfFieldQuality 0',
-        "r.ScreenPercentage $Screen"
-    )
+    # Use engine default quality unless -LowQuality or -Screen is specified.
+    $cvars = @()
+    if ($LowQuality) {
+        $effectiveScreen = if ($Screen -gt 0) { $Screen } else { 70 }
+        $cvars = @(Get-PlatformQualityCmds -Screen $effectiveScreen)
+    } elseif ($Screen -gt 0) {
+        $cvars = @("r.ScreenPercentage $Screen")
+    }
     $editorLogDir = Join-Path $ueRoot 'Saved\Logs'
     New-Item -ItemType Directory -Force -Path $editorLogDir | Out-Null
     $logFile = Join-Path $editorLogDir ("platform-launch-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + ".log")
@@ -808,7 +810,7 @@ if ($Client -eq 'editor') {
     )
     if ($resolvedMap -ne '') { $arguments += $resolvedMap }
     if ($ForceUI) { $arguments += '-TestPlatformForceUI' }
-    $arguments += "-ExecCmds=$($cvars -join ',')"
+    if ($cvars.Count -gt 0) { $arguments += "-ExecCmds=$($cvars -join ',')" }
 } else {
     # Shipping build: no -ExecCmds (unverified there) and no cvars to set.
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null

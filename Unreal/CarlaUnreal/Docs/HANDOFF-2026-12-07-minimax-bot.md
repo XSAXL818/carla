@@ -33,7 +33,7 @@
 
 | 项 | 值 |
 |---|---|
-| 仓库根 | `C:\GameProject\CarlaUE5\carla` |
+| 仓库根 | `G:\Epic\UEProject\CarlaUE5\carla` |
 | UE 工程 | `Unreal/CarlaUnreal/CarlaUnreal.uproject` |
 | 引擎 | `G:\Epic\EpicApps\UE_5.8_Carla`（UE 5.8 CARLA fork；**不是 git 仓库**，查不到引擎侧改动） |
 | 分支 / HEAD | `dev` / `6b05e7678 feat(testplatform): 全息座舱新界面，并修复闸门竞态与窗口尺寸钉死`（61 files changed, +13543 / −308） |
@@ -58,7 +58,7 @@
 - **禁止对 `Content/Carla/**` 做 `save_current_level`**；证据产物一律放 gitignored 的 `Saved/`。
 - **删文件**：`Remove-Item` 被安全策略拦 → `& 'C:\Users\LoongTory\.minimax\bin\mavis-trash-8a807ea6268a.cmd' <绝对路径>`（已确认存在）；递归 `Copy-Item` 也被拦，单文件可以。
 - **编译前**关掉本项目的 `UnrealEditor*` / `LiveCodingConsole`，别动别的项目的编辑器。命令：
-  `& 'G:\Epic\EpicApps\UE_5.8_Carla\Engine\Build\BatchFiles\Build.bat' CarlaUnrealEditor Win64 Development '-Project=C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject' -WaitMutex`
+  `& 'G:\Epic\EpicApps\UE_5.8_Carla\Engine\Build\BatchFiles\Build.bat' CarlaUnrealEditor Win64 Development '-Project=G:\Epic\UEProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject' -WaitMutex`
 - **PowerShell 编码**：Windows PowerShell 5.1 按 ANSI 读 `.ps1`，含中文注释的脚本必须用 `pwsh`；`winshot.ps1`（System.Drawing）必须用 `powershell`；`holo-click.ps1` 必须用 `pwsh`。
 - **本机 Python 的 `http.client` 发出的请求行缺 CRLF**（服务端回 400）→ 代理/回环服务器脚本用 .NET 或 curl 写。
 - **后端 `CARLA_PORT` 必须等于座舱进程的 `-carla-rpc-port`**（默认 2020），否则 `load_world` 报「CARLA 未运行：127.0.0.1:<port> 上没有监听」。

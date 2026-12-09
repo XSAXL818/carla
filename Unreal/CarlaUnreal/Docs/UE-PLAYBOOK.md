@@ -4,9 +4,9 @@
 
 - 日期：2026-11-26
 - 引擎 / 项目：UE 5.8 CARLA fork（`G:/Epic/EpicApps/UE_5.8_Carla`）/ `CarlaUnreal`
-- 现象：`& "C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\Binaries\Win64\CarlaUnreal.exe" -carla-rpc-port=2000 -windowed -ResX=1280 -ResY=720` 运行后始终没有窗口，日志里只有这一组致命错误：`LogShaders: Error: The global shader cache file 'G:/Epic/EpicApps/UE_5.8_Carla/Engine/GlobalShaderCache-PCD3D_SM6.bin' is missing.` 与 `Your application is built to load COOKED content. No COOKED content was found; This usually means you did not cook content for this build.` 与 `Alternatively build and run the UNCOOKED version instead.`；紧接着 `LogWindows: FPlatformMisc::RequestExit(0, CompileGlobalShaderMap)`。日志从 `Log file open`（21:12:28）到 `Log file closed`（21:12:30）共约 2 秒，引擎时间戳只从 21:12:29.124 走到 21:12:30.061（约 0.94 秒），以 `LogExit: Exiting.` 收尾。
+- 现象：`& "G:\Epic\UEProject\CarlaUE5\carla\Unreal\CarlaUnreal\Binaries\Win64\CarlaUnreal.exe" -carla-rpc-port=2000 -windowed -ResX=1280 -ResY=720` 运行后始终没有窗口，日志里只有这一组致命错误：`LogShaders: Error: The global shader cache file 'G:/Epic/EpicApps/UE_5.8_Carla/Engine/GlobalShaderCache-PCD3D_SM6.bin' is missing.` 与 `Your application is built to load COOKED content. No COOKED content was found; This usually means you did not cook content for this build.` 与 `Alternatively build and run the UNCOOKED version instead.`；紧接着 `LogWindows: FPlatformMisc::RequestExit(0, CompileGlobalShaderMap)`。日志从 `Log file open`（21:12:28）到 `Log file closed`（21:12:30）共约 2 秒，引擎时间戳只从 21:12:29.124 走到 21:12:30.061（约 0.94 秒），以 `LogExit: Exiting.` 收尾。
 - 根因：`CarlaUnreal` 是 `TargetType.Game`（cooked-only）：Game 二进制不含 shader 编译器，源码版引擎目录也没有 `Engine/GlobalShaderCache-PCD3D_SM6.bin`，两者缺一都无法启动未 cook 的内容。编辑器二进制能跑是因为它走未 cook 路径。
-- 做法：不 cook 时用编辑器二进制以游戏模式启动：`G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject -game -windowed`（走 `UGameEngine`）。**本机本项目未验证**，先验证再当结论用。
+- 做法：不 cook 时用编辑器二进制以游戏模式启动：`G:\Epic\EpicApps\UE_5.8_Carla\Engine\Binaries\Win64\UnrealEditor.exe G:\Epic\UEProject\CarlaUE5\carla\Unreal\CarlaUnreal\CarlaUnreal.uproject -game -windowed`（走 `UGameEngine`）。**本机本项目未验证**，先验证再当结论用。
 - 别再试：不要为了让它跑起来去做 cook/打包——用户在 2026-11-26 明确决定砍掉打包这条线；也不要因为 exe 秒退就判断引擎没装或构建失败（构建产物是好的）。
 - 证据：`Saved/Logs/CarlaUnreal-backup-2026.11.26-13.12.30.log`（2026-11-26 21:12:30 收尾的那次 `CarlaUnreal.log`，之后被新的启动轮转成这个名字；同内容另有一份 `CarlaUnreal-backup-2026.11.26-13.11.50.log`）；同类通用条目已存在于 `~/.dsh/ue-playbook/GENERAL.md` 第 39–41 行，本条只记项目侧的增量（本项目哪个 exe、哪条命令、怎么绕）。
 
@@ -376,3 +376,44 @@
 - 做法：先 `Stop-Process UnrealEditor, LiveCodingConsole`，再跑 `Build.bat`，一次通过（约 12-16 s 增量）。要么就在编辑器里用 Ctrl+Alt+F11。
 - 别再试：不要因为脚本「退出码 1」就去翻 C++ 错误——这一条不是编译错误。
 - 证据：`Result: Failed (OtherCompilationError) Total execution time: 2.54 seconds` → 停进程后 `Result: Succeeded ... 12.71 seconds`。
+
+## `StaticCastSharedPtr` 只吃 `TSharedPtr`；`TSharedRef` 上没有 `AsShared()`
+
+- 日期：2026-12-08
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`（座舱 overlay 自绘控件）
+- 现象：把自绘控件登记进宿主的 `TArray<TSharedPtr<IHoloAnimated>>` 时，编译报三条错：
+  `"AsShared": 不是 "TSharedRef<SHoloVehicleSlot,ESPMode::ThreadSafe>" 的成员`，
+  以及两条 `“StaticCastSharedPtr”: 未找到匹配的重载函数`。
+- 根因：`TSharedRef` 没有 `AsShared()`；而 `StaticCastSharedPtr` 的入参**只有 `TSharedPtr` 重载**，
+  `TSharedRef → TSharedPtr` 是需要显式目标类型的模板转换，模板推导不吃它。
+- 做法：先转成同类型的 `TSharedPtr` 再上转：
+  `StaticCastSharedPtr<IHoloAnimated>(TSharedPtr<SHoloTabArt>(Art))`；
+  调用点多就写一个小模板 `AsAnimated()` 包一层，别每处手写。
+- 别再试：不要指望 `StaticCastSharedPtr<Base>(SomeSharedRef)` 能过编译；更不要用 `reinterpret_cast` 绕过去。
+- 证据：Rider `build_solution_state` 的 problems（2026-12-08 那次构建，7 条错误全部指向这三处）。
+
+## Slate 控件的 render opacity 默认是 1：把「状态」搬进动画数组必须同时初始化控件
+
+- 日期：2026-12-08
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`（座舱 overlay 自绘控件）
+- 现象：把八台车的「Selected」徽章从「显示/隐藏」改成「常驻 + 不透明度」，
+  动画数组里每个徽章的初值是 0，实机上**八张徽章同时亮着**。
+- 根因：`SWidget` 的 render opacity 默认是 1。动画数组说 0（暗），控件仍是 1（亮）——
+  而代码只在「值发生变化」时才 `SetRenderOpacity`，初值 0→0 永远不变，控件就停在默认的 1 上。
+- 做法：控件登记进宿主时立刻把当前动画值写进控件（`SetRenderOpacity(Current)`），此后才由动画接管。
+- 别再试：不要只在「值变了」的分支里写控件；也不要以为数组里的 0 会自动作用到控件。
+- 证据：`Saved/holo/anim4-hover-lincoln.png`（修前：八张徽章全亮）vs `Saved/holo/anim5-badges-fixed.png`
+  （修后：只有 Tesla Model 3 一张亮）。
+
+## 动效的判据用数值，不用整帧像素差分
+
+- 日期：2026-12-08
+- 引擎 / 项目：UE 5.8 CARLA fork / `CarlaUnreal`（座舱 3D 视口 + overlay）
+- 现象：用「连续两帧的像素差分」验证选中卡内发光的呼吸，选中卡区域的平均帧间差是 0.074，
+  反而**比同屏 supposedly 静止的区域还小**（0.33）—— 结论完全反了。
+- 根因：座舱的 3D 视口里是真实场景（云在飘），整帧到处都有差；而呼吸本身只是 1.5 px 宽、
+  α 在 0.14..0.20 之间动的几道细线，量级远小于背景变化。
+- 做法：让组件自己把动画状态写进日志（呼吸值、缩放值、不透明度），再拿数字判；
+  像素只用来确认「画面没坏」。
+- 别再试：不要再用整帧差分证明「某个控件在动」——尤其是屏幕里有实时渲染场景的时候。
+- 证据：`Saved/holo/holo_run.log` 的 `cockpit: anim` 行（静止 1 Hz、有东西在动 10 Hz）。

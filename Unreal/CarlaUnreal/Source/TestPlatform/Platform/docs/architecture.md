@@ -364,7 +364,7 @@ Source/TestPlatform/
 
 ## 12. 环境与安装（干净检出）
 
-本节命令的工作目录是仓库根 `C:\GameProject\CarlaUE5\carla`（即 `CARLA_ROOT`），文中路径都相对它。
+本节命令的工作目录是仓库根 `G:\Epic\UEProject\CarlaUE5\carla`（即 `CARLA_ROOT`），文中路径都相对它。
 
 后端跑在一个独立的 conda 环境里（仓库 `environment.yml` 的默认环境名是 `carla-testplatform`，Python 3.10；具体解释器由 `platform.config.json`/环境变量/发现决定，见根 `README.md`）。干净检出后按四步装：
 
@@ -380,8 +380,10 @@ Source/TestPlatform/
    `cmake --preset Release`（`CMakePresets.json`，构建目录 `Build/Release`）生成 `PythonAPI/carla/pyproject.toml`，
    再 `cmake --build Build/Release --target carla-python-api-install` 构建并装进 PATH 上的 `python`（激活的
    激活的 `carla-testplatform`；主 Python 版本走 editable 安装，其它已配置版本装对应 wheel，见 `PythonAPI/CMakeLists.txt:175-251`）。
-   装好后是 site-packages 里的 `carla.cp310-win_amd64.pyd`；本机这份的 `direct_url.json` 指向
-   `C:\GameProject\CarlaUE5\CarlaUE5\PythonAPI\carla`，与本仓库的 `CARLA_ROOT` 不保证是同一棵树。
+   装好后是 site-packages 里的 `carla.cp310-win_amd64.pyd`；本机这份的 `direct_url.json` 仍指向搬盘前的
+   `C:\GameProject\CarlaUE5\CarlaUE5\PythonAPI\carla`（该目录已不存在）。
+   **这不影响运行**：`carla` 本体是 site-packages 里那个编译好的 `.pyd`，而 `BehaviorAgent` / `BasicAgent`
+   由后端从 `CARLA_ROOT/PythonAPI/carla` 的源码树导入（见下一条），两者互不依赖。
 3. **导航算法**：`BehaviorAgent` / `BasicAgent` 不在 wheel/pyd 里，后端把 `CARLA_ROOT/PythonAPI/carla` 直接插进
    `sys.path`（`paths.PYTHON_API_CARLA`；`CARLA_ROOT` 默认由仓库布局派生（向上找到含 `PythonAPI/carla` 的
    目录），可用同名环境变量覆盖）。所以 `CARLA_ROOT` 必须指向含 `PythonAPI/carla/agents` 的源码树，否则 `POST /sessions/{id}/start`

@@ -77,7 +77,7 @@ def save(name, im):
 def hs(name, rx, ry, x, y, w, h):
     HS[name] = [round(rx + x, 2), round(ry + y, 2), round(w, 2), round(h, 2)]
 
-def section_title2(L, x, y, num, cn, region, en=None):
+def section_title2(L, x, y, num, cn, region, en=None, center_x=None):
     """编号 + 中文标题（+ 可选的英文副标题）。
 
     **所有带编号的卡片标题都走这一个入口** —— 样式只有这一份：编号是 H2
@@ -93,8 +93,14 @@ def section_title2(L, x, y, num, cn, region, en=None):
     文本与槽内占位文本），只够放编号与中文两行；英文行本来就不可见，少
     一条不影响界面。
     """
+    num_w = measure(num, H2, True, True)
+    cn_w = measure(cn, H2, True)
+    if center_x is not None:
+        # 「编号 + 间隔 + 中文」这一组以 center_x 为中心水平居中（02 标题骑在
+        # 视口底部那个向下凸的梯形里，梯形左右对称，标题也得居中）。
+        x = center_x - (num_w + 8 + cn_w) / 2.0
     add_text(region, num, x, y + 12, H2, H3C, bold=True, mono=True)
-    nx = x + measure(num, H2, True, True) + 8
+    nx = x + num_w + 8
     add_text(region, cn, nx, y + 12, H2, H2C, bold=True)
     if en is not None:
         add_text(region, en, nx, y + 29, C, B2C, mono=True, hidden=True)
@@ -134,6 +140,33 @@ def minimap(L, x, y, w, h, variant):
         pts = quad((sx(22), sy(26)), (sx(38), sy(14)), (sx(55), sy(24))) + quad((sx(55), sy(24)), (sx(65), sy(18)), (sx(74), sy(18)))
         L.line(pts, col(CYAN), 1.3)
 
+# ---------------- 视口轮廓（gen_bg 的开洞与 gen_viewport 的边框同源） ----------------
+# 视口不是画出来的：底图在这里开一个洞，实时 3D 画面从洞里透出来。所以开洞的
+# 多边形和边框的多边形必须同一份 —— 两处一旦不同源，3D 画面就会从框线外面漏
+# 出来（上一轮就是矩形开洞 730 高、贴图 692 高，底下漏了 38px）。
+VIEW_W, VIEW_H = 1039, 686
+VIEW_RX, VIEW_RY = 426, 66
+# 主体从 692 压到 642：省下的 50px 给 03 气象卡（气象控件的内容原来顶到
+# 148/150，只剩 2px 底边距）。3D 画面因此矮 50px，FreeView 热带区也跟着
+# 收窄（FreeView 的高度由 view_body_polys 的映射推出来，不是写死的）。
+VIEW_BODY_H = 642          # 主体按 1000x440 的设计坐标映射到这个高度
+# 底部那个向下凸的梯形：骑在主体下沿的外面，02 标题住在里面。
+TRAP_TOP_Y = 638.7
+TRAP_BOTTOM_Y = 684.0
+TRAP_TOP_X = (340.0, 699.0)
+TRAP_BOTTOM_X = (385.0, 654.0)
+
+def view_body_polys():
+    sx = lambda v: v / 1000.0 * VIEW_W
+    sy = lambda v: v / 440.0 * VIEW_BODY_H
+    outer = [(18, 2), (982, 2), (998, 18), (998, 422), (982, 438), (18, 438), (2, 422), (2, 18)]
+    inner = [(24, 8), (976, 8), (992, 24), (992, 416), (976, 432), (24, 432), (8, 416), (8, 24)]
+    return ([(sx(a), sy(b)) for a, b in outer], [(sx(a), sy(b)) for a, b in inner])
+
+def view_trap_poly():
+    return [(TRAP_TOP_X[0], TRAP_TOP_Y), (TRAP_TOP_X[1], TRAP_TOP_Y),
+            (TRAP_BOTTOM_X[1], TRAP_BOTTOM_Y), (TRAP_BOTTOM_X[0], TRAP_BOTTOM_Y)]
+
 # =============== 0. background ===============
 def gen_bg():
     w, h = 1920, 1080
@@ -155,7 +188,12 @@ def gen_bg():
         if a > 0: d.line([(0, y), (w, y)], fill=col(CYAN, a), width=1)
     im.alpha_composite(ov)
     arr = np.asarray(im).copy()
-    arr[66:66 + 730, 426:426 + 1039, 3] = 0
+    # 开洞 = 视口内框的多边形（不是矩形）：和 gen_viewport 画边框用的是同一份
+    # 坐标，所以 3D 画面只会出现在框线里面，不会从外面漏出来。
+    _, inner = view_body_polys()
+    hole = Image.new('L', (w, h), 0)
+    ImageDraw.Draw(hole).polygon([(VIEW_RX + x, VIEW_RY + y) for x, y in inner], fill=255)
+    arr[np.asarray(hole) > 0, 3] = 0
     im = Image.fromarray(arr, 'RGBA')
     save('T_HoloBg', im)
     add_region('Bg', 0, 0, w, h, 'T_HoloBg')
@@ -173,14 +211,18 @@ def gen_header():
     tab_layout = []
     for i, name in enumerate(TAB_NAMES):
         tw2 = measure(name, H2, True)
-        if i:
-            # 页签之间的细竖分隔线
-            L.line([(tab_x - 9, 15), (tab_x - 9, 39)], Q('#3a56738c'), 1)
         TABS.append((name, tab_x, tw2))
         tab_layout.append((name, tab_x, tw2))
+        # 页签矩形（点击热区）不变；边框改由座舱运行时画 —— 运营方要的是每个
+        # 页签各自有完整的四周边框，而且颜色要随状态变（常态暗青灰、悬停/选中
+        # 提亮），烤进贴图就换不了。所以贴图里那条竖分隔线去掉了。
         hs('HoloTab%d' % i, RX, RY, tab_x - 9, 8, tw2 + 18, 40)
-        # 激活页签下面那条青绿色下划线：由座舱运行时画在真正激活的那一枚下面。
-        hs('HoloTabUnderline%d' % i, RX, RY, tab_x, 40, tw2, 2)
+        # 运行时画的边框在矩形里内缩 2px：相邻两个框之间因此留 4px 缝，否则
+        # 右边界和左边界会贴成一条线，看不出「各自有四边」。
+        hs('HoloTabFrame%d' % i, RX, RY, tab_x - 7, 10, tw2 + 14, 36)
+        # 激活页签底部那条 2px 强调条：由座舱运行时画在真正激活的那一枚下面，
+        # 现在贴在边框的底边上，宽度和边框一致。
+        hs('HoloTabUnderline%d' % i, RX, RY, tab_x - 7, 44, tw2 + 14, 2)
         tab_x += tw2 + 18
     # ---- 顶栏左上角：整块清空（运营方的要求） ----------------------------
     # 六边形标志、三行 CARLA 字、「场景配置器 · 运行中」药丸（含圆点和左边
@@ -315,18 +357,23 @@ def gen_cards():
 def gen_viewport():
     # 视口比原来矮 38px：地图预览让出空间，车辆卡才有地方挂一整档标题带
     # （运营方的要求：车辆卡的标题要和其它卡片标题同样大小）。
-    w, h = 1039, 692
-    RX, RY = 426, 66
+    w, h = VIEW_W, VIEW_H
+    RX, RY = VIEW_RX, VIEW_RY
     base = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     L = Layer(w, h)
     sx = lambda v: v / 1000.0 * w
-    sy = lambda v: v / 440.0 * h
+    sy = lambda v: v / 440.0 * VIEW_BODY_H
     # 视口边框的上沿原本在中间往下沉一格：那个缺口就是英文横幅的槽位。
     # 横幅去掉之后，缺口没有用处了，上沿拉直——没有标题的框就是直的。
-    outer = [(18, 2), (982, 2), (998, 18), (998, 422), (982, 438), (18, 438), (2, 422), (2, 18)]
-    inner = [(24, 8), (976, 8), (992, 24), (992, 416), (976, 432), (24, 432), (8, 416), (8, 24)]
-    L.poly([(sx(a), sy(b)) for a, b in outer], outline=Q('#8c22d3ee'), width=1.5)
-    L.poly([(sx(a), sy(b)) for a, b in inner], outline=Q('#382dd4bf'), width=1.0)
+    outer, inner = view_body_polys()
+    L.poly(outer, outline=Q('#8c22d3ee'), width=1.5)
+    L.poly(inner, outline=Q('#382dd4bf'), width=1.0)
+    # ---- 底部向下凸的梯形：02 标题的底板 --------------------------------
+    # 梯形骑在主体下沿的外面（区域因此比主体高 44px）。它的上沿就是主体下沿，
+    # 已经画过一遍了，所以这里只画左斜边、底边、右斜边，否则会叠成双线。
+    trap = view_trap_poly()
+    L.poly(trap, fill=Q('#e6081424'))
+    L.line([trap[0], trap[3], trap[2], trap[1]], Q('#8c22d3ee'), 1.5)
     for path in [[(2, 58), (2, 18), (18, 2), (64, 2)], [(936, 2), (982, 2), (998, 18), (998, 58)],
                  [(998, 382), (998, 422), (982, 438), (936, 438)], [(64, 438), (18, 438), (2, 422), (2, 382)]]:
         L.line([(sx(a), sy(b)) for a, b in path], col(CYAN), 2.6)
@@ -383,12 +430,14 @@ def gen_viewport():
     # 视口底部那组图例（可行驶道路 / 规划路线 / 主车 / 水域）和右下角的
     # 「视角：俯视 / 跟随 / 驾驶员」芯片都去掉了（运营方的要求）：它们压在
     # 3D 画面上，并不说明任何操作状态。登记保留（索引契约），只打 hidden。
-    row(686, [('可行驶道路', {}, 'hidden'), ('规划路线', {}, 'hidden'),
+    row(636, [('可行驶道路', {}, 'hidden'), ('规划路线', {}, 'hidden'),
               ('主车', {}, 'hidden'), ('水域', {}, 'hidden')])
     vt = '视角：俯视 / 跟随 / 驾驶员'
     vw = measure(vt, B1) + 20
-    add_text('Viewport', vt, w - 16 - vw, 699, B1, H2C, align='C', w=vw, hidden=True)
-    hs('FreeView', 0, 0, 426, 214, 1039, 501)
+    add_text('Viewport', vt, w - 16 - vw, 649, B1, H2C, align='C', w=vw, hidden=True)
+    # FreeView = 芯片行下面、视口内框以内的那条自由 3D 热带区。主体矮了
+    # 50px，内框下沿也跟着上移，热区必须跟着收，否则它会压到梯形上。
+    hs('FreeView', 0, 0, 426, 214, 1039, 476)
     hs('StatusLine', 0, 0, 442, 192, 700, 18)
     base.alpha_composite(L.finish())
     save('T_HoloViewport', base)
@@ -399,28 +448,31 @@ def gen_pedestal():
     # 车辆卡从 112 加高到 150：多出的 38px 是一条标题带（和 03/04/05/06
     # 一样的编号 + 中文标题），展台本身往下挪，形状不变。
     w, h = 1039, 150
-    RX, RY = 426, 764
+    RX, RY = 426, 714
     L = Layer(w, h)
-    sx = lambda v: v / 1000.0 * w
-    # 展台原来占满 112px 的整块区域；现在上面留出标题带，形状整体下移并
-    # 压扁一点（94px 高），底边仍然落在名字那行之后。
-    sy = lambda v: 52 + (v - 8) * 0.93
-    top = quad((sx(16), sy(42)), (sx(500), sy(8)), (sx(984), sy(42)))
-    bot = quad((sx(998), sy(76)), (sx(500), sy(108)), (sx(2), sy(76)))
-    L.grad_poly(top + bot, [(0.0, Q('#b80b243c')), (1.0, Q('#f204101e'))], yr=(sy(8), h))
-    L.poly(top + bot, outline=Q('#4722d3ee'), width=1.0)
-    L.line(quad((sx(4), sy(76)), (sx(500), sy(108)), (sx(996), sy(76))), col(CYAN), 3)
-    L.line(quad((sx(28), sy(82)), (sx(500), sy(110)), (sx(972), sy(82))), Q('#4d22d3ee'), 1)
     names = ['Tesla Model 3', 'Lincoln MKZ', 'Audi TT', 'Mercedes Coupé', 'Nissan Patrol', 'Dodge Charger', 'MINI Cooper', 'Kia Niro']
-    lifts = [9, 7, 4, 1, 1, 4, 7, 9]
     slotW = (w - 24 - 28) / 8.0
+    # 一个槽位 = 车图 39 + 平台 9 + 车名 19。
+    SLOT_H = 67.0
+    PIC_H = 39.0
+    # 弧形：两端 bottom=118（徽章顶落在视口梯形底边之下 4px），中间 144。
+    # 原来只有 8px 落差，看着像一条直线；现在 26px，是一条看得出来的弧。
+    def bottom_of(i):
+        t = (i - 3.5) / 3.5
+        return 118.0 + 26.0 * (1.0 - t * t)
     for i, nm in enumerate(names):
         x0 = 12 + i * (slotW + 4)
         sel = (i == 0)
-        bottom = 142 - lifts[i]; top2 = bottom - 58
+        bottom = bottom_of(i); top2 = bottom - SLOT_H
         bw2 = measure('Selected', C, True, True) + 12
         pw2 = slotW * 0.72
         px = x0 + (slotW - pw2) / 2
+        cx = x0 + slotW / 2.0
+        # 每辆车脚下的平台：一个椭圆，压在车图下沿上。车图是运行时贴上去的，
+        # 会盖住椭圆的上半截，看上去就是车站在平台上。
+        L.ellipse(cx, top2 + PIC_H + 2.0, slotW * 0.44, 5.0,
+                  fill=Q('#b80b243c'), outline=Q('#4722d3ee'), width=1.0)
+        L.ellipse(cx, top2 + PIC_H + 2.0, slotW * 0.30, 2.6, fill=Q('#3822d3ee'))
         if sel:
             # 第 0 格这两条登记就地改成车辆台的编号与标题：「02 车辆模型选中」。
             # 它们原本是烤死的「Selected」徽章文本和槽里的「3D SLOT」占位
@@ -431,7 +483,11 @@ def gen_pedestal():
             # 标题走 section_title2 —— 和 01/03/04/05/06 同一个入口、同一
             # 套样式（编号 H2 青绿等宽粗体，中文 H2 近白粗体），不再自己
             # 另立一档字号。
-            section_title2(L, 10, 10, '02', '车辆模型选中', 'Pedestal')
+            # 区域是 Viewport：标题现在骑在视口底部那个向下凸的梯形里，坐标是
+            # 视口局部坐标，水平居中。登记顺序不能动（140 条索引契约），所以这条
+            # 调用仍然在第 0 格里发出来。
+            section_title2(L, 0, 649.35, '02', '主车模型配置', 'Viewport',
+                           center_x=(TRAP_TOP_X[0] + TRAP_TOP_X[1]) / 2.0)
         else:
             # 槽里那块「3D SLOT」占位药丸去掉了（运营方的要求）：真车的渲染图
             # 由座舱运行时画在槽里（flipbook）。登记保留（索引契约），只打
@@ -439,9 +495,9 @@ def gen_pedestal():
             add_text('Pedestal', '3D SLOT', px, top2 + 22, C, CC, mono=True, align='C', w=pw2, hidden=True)
         # 车名的颜色由运行时按当前主车刷（SetEmphasis），贴图里不再烤死。
         add_text('Pedestal', nm, x0, bottom - 9, B1, B2C, align='C', w=slotW)
-        hs('VehicleSlot%d' % i, RX, RY, x0, top2, slotW, 58)
-        # 真车图片画在名字上方这一块（名字在下面约 18px）。
-        hs('HoloVehicleImage%d' % i, RX, RY, x0, top2, slotW, 39)
+        hs('VehicleSlot%d' % i, RX, RY, x0, top2, slotW, SLOT_H)
+        # 真车图片画在平台上方这一块（平台和名字在它下面）。
+        hs('HoloVehicleImage%d' % i, RX, RY, x0, top2, slotW, PIC_H)
         # 「Selected」徽章在槽的上沿（运行时的 Slate 徽章画在这里）。
         hs('HoloVehicleBadge%d' % i, RX, RY, x0 + slotW - bw2, top2 - 11, bw2, 15)
     save('T_HoloPedestal', L.finish())
@@ -449,8 +505,11 @@ def gen_pedestal():
 
 # =============== 5. weather ===============
 def gen_weather():
-    w, h = 1039, 150
-    RX, RY = 426, 920
+    # 气象卡从 150 加高到 200：原来九个控件的内容顶到 148/150，只剩 2px
+    # 底边距，滑块几乎贴着卡片下沿。加高的 50px 来自视口主体（692→642），
+    # 中栏的总高不变。
+    w, h = 1039, 200
+    RX, RY = 426, 870
     L = Layer(w, h)
     holo_panel(L, w, h)
     section_title2(L, 9, 9, '03', '环境与气象控制仓', 'Weather', 'ENVIRONMENT & WEATHER CONTROL')
@@ -459,7 +518,9 @@ def gen_weather():
     add_text('Weather', '恢复默认', 1030 - rw, 22, B1, H2C, align='C', w=rw)
     hs('WeatherReset', RX, RY, 1030 - rw, 10, rw, 24)
     add_text('Weather', '9 项参数 · 松开鼠标后下发', 500, 22, C, CC, align='R', w=(1030 - rw - 8) - 500)
-    rx0, ry0, rw2, rh2 = 9, 52, 128, 82
+    # 加高的 50px 分给了两处：罗盘放大 20px（82→102），控件行距拉开
+    # （预设芯片 20→26 一档，滑块两列的行距 26→32）。
+    rx0, ry0, rw2, rh2 = 9, 52, 128, 102
     kx, ky = rw2 / 130.0, rh2 / 78.0
     cx = rx0 + 65 * kx; cy = ry0 + 68 * ky
     deg = 45; rad = math.radians(180 - deg)
@@ -477,7 +538,7 @@ def gen_weather():
     L.circle(cx, cy, 2.6, fill=col(TEAL))
     presets = ['晴 · 正午', '多云 · 正午', '暴雨 · 正午', '晴 · 黄昏', '自定义']
     for i, p in enumerate(presets):
-        y = 46 + i * 20
+        y = 46 + i * 26
         # 五枚芯片的底框统一画成 idle 深底：选中态不能烤进贴图（选中项
         # 要能换），由座舱运行时画选中框 —— 和路线芯片同一套做法。
         L.rrect(143, y, 92, 20, 3, fill=Q('#d9040d19'), outline=Q('#4022d3ee'), width=1)
@@ -490,7 +551,7 @@ def gen_weather():
     cw = (gw - 14) / 2.0
     for i in range(8):
         r, c = i // 2, i % 2
-        x = gx0 + c * (cw + 14); y = 46 + r * 26
+        x = gx0 + c * (cw + 14); y = 46 + r * 32
         add_text('Weather', labels[i], x, y + 6, B2, B2C)
         vs = (str(vals[i]) + '°') if i == 0 else (str(vals[i]) + '%')
         add_text('Weather', vs, x + cw - 64, y + 6, B1, AMBER_L if i == 0 else H3C, mono=True, align='R', w=64)
@@ -504,7 +565,10 @@ def gen_weather():
 
 # =============== 6. right 04 ===============
 def gen_r4():
-    w, h = 431, 377
+    # 右栏重排：04/05 原来各有 90px 和 158px 的下半张空白。收高之后
+    # 整栏仍要填到 1070，所以三卡按内容量重新分配高度（411/236/345 的
+    # 比例大致是 324/186/272），卡内行距再拉开，把余量用掉。
+    w, h = 431, 380
     RX, RY = 1475, 66
     L = Layer(w, h)
     holo_panel(L, w, h)
@@ -514,78 +578,84 @@ def gen_r4():
     aw = measure('ACTIVE', B2) + 20
     pill(L, 421 - 6 - aw, 55, aw, 20, active=True)
     add_text('Right04', 'ACTIVE', 421 - 6 - aw, 65, B2, H1C, align='C', w=aw)
-    L.rrect(10, 84, 411, 30, 3, fill=Q('#e0040d19'), outline=Q('#3d22d3ee'), width=1)
-    add_text('Right04', '▼ BasicAgent (CARLA 内置)', 18, 99, B1, B2C)
+    L.rrect(10, 92, 411, 30, 3, fill=Q('#e0040d19'), outline=Q('#3d22d3ee'), width=1)
+    add_text('Right04', '▼ BasicAgent (CARLA 内置)', 18, 107, B1, B2C)
     hs('AlgoRow0', RX, RY, 10, 50, 411, 30)
-    hs('AlgoRow1', RX, RY, 10, 84, 411, 30)
+    hs('AlgoRow1', RX, RY, 10, 92, 411, 30)
+    # 段宽 411 时这段话会排成三行，末行只剩一个孤零零的句号。放宽到
+    # 421（卡内宽 431，留 10px 边距）就正好排满两行。
     add_para('Right04', '参数由算法自描述：/algorithms 返回每个参数的 schema（类型/可选/单位/默认值/分组），面板按 schema 渲染控件，新增算法无需改面板。',
-             10, 120, 411, 34, C, CC)
-    add_text('Right04', '驾驶风格', 10, 166, B2, B2C)
-    iw = seg_ctrl2(L, 289, 156, 132, 22, ['稳健', '标准', '激进'], 1, 'Right04')
+             10, 130, 421, 34, C, CC)
+    # 行距拉开：卡片从 377 收到 380 后按内容重排，控件在卡里分布开
+    add_text('Right04', '驾驶风格', 10, 196, B2, B2C)
+    iw = seg_ctrl2(L, 289, 186, 132, 22, ['稳健', '标准', '激进'], 1, 'Right04')
     for i in range(3):
-        hs('BehaviorSeg%d' % i, RX, RY, 290 + i * iw, 156, iw, 22)
-    add_text('Right04', '目标速度：', 10, 194, B2, B2C)
-    add_text('Right04', '50 km/h', 200, 194, B1, H2C, mono=True, align='R', w=221)
-    hs('NumberTargetSpeed', RX, RY, 200, 186, 221, 18)
-    add_text('Right04', '规划采样间隔：', 10, 220, B2, B2C)
-    add_text('Right04', '2.0 m', 200, 220, B1, H2C, mono=True, align='R', w=221)
-    hs('NumberSampling', RX, RY, 200, 212, 221, 18)
-    w1 = checkbox2(L, 10, 250, '忽略红绿灯', False, 'Right04')
+        hs('BehaviorSeg%d' % i, RX, RY, 290 + i * iw, 186, iw, 22)
+    add_text('Right04', '目标速度：', 10, 238, B2, B2C)
+    add_text('Right04', '50 km/h', 200, 238, B1, H2C, mono=True, align='R', w=221)
+    hs('NumberTargetSpeed', RX, RY, 200, 230, 221, 18)
+    add_text('Right04', '规划采样间隔：', 10, 276, B2, B2C)
+    add_text('Right04', '2.0 m', 200, 276, B1, H2C, mono=True, align='R', w=221)
+    hs('NumberSampling', RX, RY, 200, 268, 221, 18)
+    w1 = checkbox2(L, 10, 322, '忽略红绿灯', False, 'Right04')
     x2 = 10 + w1 + 12
-    w2 = checkbox2(L, x2, 250, '忽略停车标志', False, 'Right04')
-    w3 = checkbox2(L, 10, 278, '忽略其他车辆', False, 'Right04')
-    hs('BoolTrafficLights', RX, RY, 10, 241, w1 + 6, 18)
-    hs('BoolStopSigns', RX, RY, x2, 241, w2 + 6, 18)
-    hs('BoolVehicles', RX, RY, 10, 269, w3 + 6, 18)
+    w2 = checkbox2(L, x2, 322, '忽略停车标志', False, 'Right04')
+    w3 = checkbox2(L, 10, 356, '忽略其他车辆', False, 'Right04')
+    hs('BoolTrafficLights', RX, RY, 10, 313, w1 + 6, 18)
+    hs('BoolStopSigns', RX, RY, x2, 313, w2 + 6, 18)
+    hs('BoolVehicles', RX, RY, 10, 347, w3 + 6, 18)
     save('T_HoloRight04', L.finish())
     add_region('Right04', RX, RY, w, h, 'T_HoloRight04')
 
 # =============== 7. right 05 ===============
 def gen_r5():
-    w, h = 431, 307
-    RX, RY = 1475, 449
+    # 05 原来 307 高，内容只到 148 —— 下半张整张是空的。收到 250，行距
+    # 拉开，让四组设置在卡里分布开。
+    w, h = 431, 250
+    RX, RY = 1475, 452
     L = Layer(w, h)
     holo_panel(L, w, h)
     section_title2(L, 10, 10, '05', '运行设置', 'Right05', 'SIMULATION RUN SETTINGS')
     pw2 = measure('世界设置', B2) + 20
     pill(L, 421 - pw2, 14, pw2, 22, muted=True)
     add_text('Right05', '世界设置', 421 - pw2, 25, B2, B2C, align='C', w=pw2)
-    add_text('Right05', '时间步长：', 10, 58, B2, B2C)
-    add_text('Right05', '0.03 s · 30 Hz', 200, 58, B1, H3C, mono=True, align='R', w=221)
-    add_text('Right05', '背景车：', 10, 84, B2, B2C)
+    # 行距拉开（卡片从 307 收到 250，四组设置在卡里分布开）
+    add_text('Right05', '时间步长：', 10, 66, B2, B2C)
+    add_text('Right05', '0.03 s · 30 Hz', 200, 66, B1, H3C, mono=True, align='R', w=221)
+    add_text('Right05', '背景车：', 10, 118, B2, B2C)
     sgx = 10 + measure('背景车：', B2) + 6
-    iw = seg_ctrl2(L, sgx, 74, 421 - sgx, 22, ['无', '轻度 4', '标准 10', '拥堵 20'], 1, 'Right05')
+    iw = seg_ctrl2(L, sgx, 108, 421 - sgx, 22, ['无', '轻度 4', '标准 10', '拥堵 20'], 1, 'Right05')
     for i in range(4):
-        hs('TrafficSeg%d' % i, RX, RY, sgx + 1 + i * iw, 74, iw, 22)
-    add_text('Right05', '录制：', 10, 110, B2, B2C)
+        hs('TrafficSeg%d' % i, RX, RY, sgx + 1 + i * iw, 108, iw, 22)
+    add_text('Right05', '录制：', 10, 170, B2, B2C)
     sgx2 = 10 + measure('录制：', B2) + 6
-    seg_ctrl2(L, sgx2, 100, 150, 22, ['recorder', '关闭'], 0, 'Right05', px=C, mono=True)
-    add_text('Right05', '导出设置', 10, 140, B2, B2C)
+    seg_ctrl2(L, sgx2, 160, 150, 22, ['recorder', '关闭'], 0, 'Right05', px=C, mono=True)
+    add_text('Right05', '导出设置', 10, 224, B2, B2C)
     x = 10 + measure('导出设置', B2) + 10
     for lab, ck in [('metrics.csv', True), ('events.json', True), ('config.json', False)]:
-        x += checkbox2(L, x, 140, lab, ck, 'Right05', px=C, mono=True) + 8
+        x += checkbox2(L, x, 224, lab, ck, 'Right05', px=C, mono=True) + 8
     save('T_HoloRight05', L.finish())
     add_region('Right05', RX, RY, w, h, 'T_HoloRight05')
 
 # =============== 8. right 06 ===============
 def gen_r6():
-    w, h = 431, 307
-    RX, RY = 1475, 763
+    w, h = 431, 362
+    RX, RY = 1475, 708
     L = Layer(w, h)
     holo_panel(L, w, h)
     section_title2(L, 10, 10, '06', '配置摘要', 'Right06', 'SIMULATION SUMMARY')
     pw2 = measure('待确认', B2) + 20
     c = pill(L, 421 - pw2, 14, pw2, 22, active=True, amber=True)
     add_text('Right06', '待确认', 421 - pw2, 25, B2, c, align='C', w=pw2)
-    L.rrect(10, 50, 411, 176, 3, fill=Q('#db040b16'), outline=Q('#3d22d3ee'), width=1)
+    L.rrect(10, 50, 411, 210, 3, fill=Q('#db040b16'), outline=Q('#3d22d3ee'), width=1)
     rows = [('地图：', 'Town10HD', H1C), ('主车：', 'Tesla Model 3', TEAL),
             ('路线：', '城市环线 0.40 km', AMBER_L), ('天气：', '自定义', H1C),
             ('算法：', 'carla.behavior', H3C)]
     for i, (k, v, cc) in enumerate(rows):
-        y = 58 + i * 32
+        y = 60 + i * 39
         add_text('Right06', k, 17, y + 8, B2, B2C)
         add_text('Right06', v, 120, y + 8, B1, cc, mono=True, align='R', w=294)
-    add_para('Right06', '路线按 xodr 生成（road_id / lane_id / s），坐标用到时才解析。', 10, 236, 411, 32, C, CC, mono=True)
+    add_para('Right06', '路线按 xodr 生成（road_id / lane_id / s），坐标用到时才解析。', 10, 282, 411, 32, C, CC, mono=True)
     save('T_HoloRight06', L.finish())
     add_region('Right06', RX, RY, w, h, 'T_HoloRight06')
 
@@ -639,6 +709,10 @@ def main(argv=None):
         ('Header', '● SERVER — · 未连接'): ('Header', '● 后端 — · 会话 — · 同步模式 —'),
         ('Header', '60 FPS | LATENCY 0.5ms | SIMULATOR CORES: 128 | 性能就绪'): ('Header', '● 后端目录实时同步'),
         ('Viewport', '渲染：几何'): ('Viewport', '渲染：赛车线'),
+        # 02 标题：文案改成「主车模型配置」，并搬进视口底部的梯形（区域从
+        # Pedestal 换成 Viewport）—— 登记本身没增没删，顺序也没动。
+        ('Pedestal', '02'): ('Viewport', '02'),
+        ('Pedestal', '车辆模型选中'): ('Viewport', '主车模型配置'),
     }
     assert len(new_seq) == len(old_seq), ('text count changed', len(new_seq), len(old_seq))
     assert len(new_seq) == EXPECTED_TEXT_COUNT, ('unexpected text count', len(new_seq), EXPECTED_TEXT_COUNT)
@@ -685,6 +759,7 @@ def main(argv=None):
     hdr.append('\tconstexpr FHoloRect HeaderReload = %s;' % r('HeaderReload'))
     hdr.append('\tconstexpr FHoloRect HeaderEnterWorld = %s;' % r('HeaderEnterWorld'))
     hdr.append('\tconstexpr FHoloRect HoloTab[3] = { %s };' % arr('HoloTab', 3))
+    hdr.append('\tconstexpr FHoloRect HoloTabFrame[3] = { %s };' % arr('HoloTabFrame', 3))
     hdr.append('\tconstexpr FHoloRect HoloTabUnderline[3] = { %s };' % arr('HoloTabUnderline', 3))
     hdr.append('\tconstexpr FHoloRect RouteChips[4] = { %s };' % arr('RouteChip', 4))
     hdr.append('\tconstexpr FHoloRect RouteHint = %s;' % r('RouteHint'))

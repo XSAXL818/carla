@@ -76,7 +76,7 @@ Get-Process -Name UnrealEditor,UnrealEditor-Cmd,python -EA SilentlyContinue
 $bat = @"
 @echo off
 call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
-cmake --build "C:\GameProject\CarlaUE5\carla\Build" --target carla-unreal-package-shipping
+cmake --build "G:\Epic\UEProject\CarlaUE5\carla\Build" --target carla-unreal-package-shipping
 "@
 $bat | Set-Content "$env:TEMP\pkg.bat" -Encoding ASCII
 cmd /c "$env:TEMP\pkg.bat"

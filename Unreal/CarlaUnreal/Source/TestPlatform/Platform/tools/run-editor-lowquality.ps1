@@ -122,6 +122,7 @@ function Stop-Clean([string]$Message) {
 }
 
 . (Join-Path $PSScriptRoot 'lib\resolve-config.ps1')
+. (Join-Path $PSScriptRoot 'lib\quality.ps1')
 
 $repoRoot = Get-PlatformRepoRoot -StartDir $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($repoRoot)) {
@@ -517,21 +518,10 @@ try {
     }
 } catch { }
 
-$cvars = @(
-    'sg.ViewDistanceQuality 0', 'sg.ShadowQuality 0', 'sg.PostProcessQuality 0',
-    'sg.TextureQuality 0', 'sg.EffectsQuality 0', 'sg.FoliageQuality 0',
-    'sg.ShadingQuality 0', 'sg.AntiAliasingQuality 0',
-    'r.DynamicGlobalIlluminationMethod 0',   # no Lumen GI
-    'r.ReflectionMethod 0',                  # no Lumen reflections
-    'r.Shadow.Virtual.Enable 0',             # no virtual shadow maps
-    'r.AntiAliasingMethod 0',
-    'r.SSR.Quality 0', 'r.AmbientOcclusionLevels 0',
-    'r.BloomQuality 0', 'r.MotionBlurQuality 0', 'r.DepthOfFieldQuality 0',
-    't.MaxFPS 30',
-    'stat fps',
-    'stat unit'
-    "r.ScreenPercentage $Screen"
-)
+# The shared list (tools/lib/quality.ps1), the same one the cockpit and the
+# platform launcher use. The frame-rate overlay is opt-in: it is drawn over
+# the image and contaminates screenshots (see Docs/LOW-QUALITY-LAUNCH.md).
+$cvars = Get-PlatformQualityCmds -Screen $Screen -CapFps -ShowFps:$ShowFps
 if ($HighQuality) { $cvars = @("r.ScreenPercentage $Screen") }
 
 $arguments = @(

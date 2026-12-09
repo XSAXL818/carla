@@ -1,4 +1,4 @@
-# Launch the holographic cockpit (the new front end) in its own window.
+﻿# Launch the holographic cockpit (the new front end) in its own window.
 #
 # The cockpit is not a plugin window and not the native Slate panel: it is a
 # UMG shell (WBP_CarlaHoloCockpit) added to the game viewport of a run that
@@ -41,7 +41,10 @@
 #
 #   POST http://127.0.0.1:8765/sessions/preview_map  {"map":"Town10HD"}
 #
-#   pwsh -File run-holo-cockpit.ps1                     # 1600x900 on the primary display
+#   pwsh -File run-holo-cockpit.ps1                     # 1600x900 on the primary display (engine default quality)
+#   pwsh -File run-holo-cockpit.ps1 -LowQuality         # project lowest quality list (Docs/LOW-QUALITY-LAUNCH.md)
+#   pwsh -File run-holo-cockpit.ps1 -Screen 100         # override r.ScreenPercentage
+#   pwsh -File run-holo-cockpit.ps1 -ShowFps             # with the frame-rate overlay
 #   pwsh -File run-holo-cockpit.ps1 -ResX 1280          # 1280x720 (aspect follows)
 #   pwsh -File run-holo-cockpit.ps1 -Monitor secondary   # the other display
 #   pwsh -File run-holo-cockpit.ps1 -Backend 127.0.0.1:8791
@@ -63,6 +66,18 @@ param(
 
     # Keep the requested height instead of deriving it from -ResX.
     [switch]$FreeAspect,
+
+    # Optional render resolution percentage override (0 = keep engine default,
+    # or 70 when -LowQuality is set without -Screen).
+    [int]$Screen = 0,
+
+    # Opt in to the project's lowest quality settings (Docs/LOW-QUALITY-LAUNCH.md).
+    # Off by default so the cockpit uses the engine's default quality.
+    [switch]$LowQuality,
+
+    # Draw the frame-rate overlay. It is drawn over the image, so it
+    # contaminates screenshots -- opt-in, never the default.
+    [switch]$ShowFps,
 
     # The display the window must stay inside: primary (default), secondary,
     # or a 1-based index into [System.Windows.Forms.Screen]::AllScreens.
@@ -99,6 +114,18 @@ function Stop-Clean([string]$Message) {
 }
 
 . (Join-Path $PSScriptRoot 'lib/resolve-config.ps1')
+. (Join-Path $PSScriptRoot 'lib/quality.ps1')
+
+# Use engine default quality unless -LowQuality, -Screen, or -ShowFps is explicitly
+# requested.
+$cvars = @()
+if ($LowQuality) {
+    $effectiveScreen = if ($Screen -gt 0) { $Screen } else { 70 }
+    $cvars = @(Get-PlatformQualityCmds -Screen $effectiveScreen -ShowFps:$ShowFps)
+} else {
+    if ($Screen -gt 0) { $cvars += "r.ScreenPercentage $Screen" }
+    if ($ShowFps) { $cvars += 'stat fps'; $cvars += 'stat unit' }
+}
 
 $repoRoot = Get-PlatformRepoRoot -StartDir $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($repoRoot)) {
@@ -232,6 +259,10 @@ if ($targetScreen) {
 if ($ResolveOnly) {
     Write-Host ("HOLORESOLVE res={0}x{1} (requested {2}x{3}, aspect={4}, monitor={5}, workArea={6})" -f $ResX, $ResY, $requestedResX, $requestedResY, $(if ($FreeAspect) { 'free' } else { '16:9' }), $screenName, $(if ($windowArea) { "$($windowArea.Width)x$($windowArea.Height)" } else { 'unknown' })) -ForegroundColor Cyan
     Write-Host ("HOLORESOLVE map={0} backend={1} engine={2} carla-rpc-port={3}" -f $Map, $backendUrl, $engine, $CarlaPort) -ForegroundColor Cyan
+    $qualityLabel = if ($LowQuality) { 'lowest' } else { 'default' }
+    $screenLabel = if ($Screen -gt 0) { "$Screen" } elseif ($LowQuality) { '70' } else { 'default' }
+    $cmdsLabel = if ($cvars.Count -gt 0) { $cvars -join ' ' } else { 'none' }
+    Write-Host ("HOLORESOLVE quality={0} screen={1} fps={2} cmds={3}" -f $qualityLabel, $screenLabel, $(if ($ShowFps) { 'on' } else { 'off' }), $cmdsLabel) -ForegroundColor Cyan
     exit 0
 }
 
@@ -303,6 +334,9 @@ $arguments = @(
     "-carla-rpc-port=$CarlaPort",
     "-TestPlatformBackend=$backendUrl", ("-ABSLOG=" + $log)
 )
+if ($cvars.Count -gt 0) {
+    $arguments += ("-ExecCmds=" + ($cvars -join ','))
+}
 
 Write-Host ("launching the holographic cockpit {0}x{1} on {2} (map {3})" -f $ResX, $ResY, $screenName, $Map) -ForegroundColor Cyan
 $editor = Start-Process -FilePath $engine -ArgumentList $arguments -PassThru

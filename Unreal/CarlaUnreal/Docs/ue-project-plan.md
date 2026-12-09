@@ -4,8 +4,8 @@
 - interaction mode: execute
 - 建立：2026-12-03 by ue-plan（本文件整体重写：上一个目标「彩蛋立方体」已 dropped，编号 T-001~T-006 不复用）
 - 最近对账：2026-12-07 by carla-plan（补 12-06~12-07 全息座舱工作线；按验收报告回写 T-008 / T-009 / T-011 / T-012 / T-013 / T-015；**T-014 不标 done**（见任务清单里的差在哪）；登记端口待验证项并开 T-016；B12 / B5 排为 T-017 / T-018）
-- 项目根：`C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal`
-- git 仓库根：`C:\GameProject\CarlaUE5\carla`，分支 `dev`
+- 项目根：`G:\Epic\UEProject\CarlaUE5\carla\Unreal\CarlaUnreal`
+- git 仓库根：`G:\Epic\UEProject\CarlaUE5\carla`，分支 `dev`
 - 引擎：UE 5.8 CARLA fork（`G:\Epic\EpicApps\UE_5.8_Carla`）
 - 基线：HEAD = `6b05e7678`（2026-12-07 10:20，"全息座舱新界面，并修复闸门竞态与窗口尺寸钉死"），与 `origin/dev` 一致
 
@@ -103,7 +103,7 @@
 
 ## 端口待验证项（登记，2026-12-07）
 
-来源：端口裁决（用户 2026-12-07 拍板，Chief 同步）——CARLA 组 UE 编辑器 MCP = `http://127.0.0.1:6256/mcp`；8000 归 CARLA TrafficManager（后端 `CARLA_TM_PORT` 默认值，被占则 preflight 改绑 8001），也是 SaaS 官方 UE 组 MCP 的位置，不往 8000 挪。生效配置是项目已入库的 `Config/DefaultEditorPerProjectUserSettings.ini` 的 `ServerPortNumber=6256`（11:04 实测生效）。文档口径与现实一致、不需改动：`Docs/ref_ports.md` 与 `Docs/agent_skills.md`（**在仓库根 `C:\GameProject\CarlaUE5\carla\Docs\`，不在 `Unreal\CarlaUnreal\Docs\` 下**）、群公告「CARLA 组 6256 / 官方 UE 组 8000」。交接文档：`Unreal/CarlaUnreal/Docs/HANDOFF-2026-12-07-minimax-bot.md`。
+来源：端口裁决（用户 2026-12-07 拍板，Chief 同步）——CARLA 组 UE 编辑器 MCP = `http://127.0.0.1:6256/mcp`；8000 归 CARLA TrafficManager（后端 `CARLA_TM_PORT` 默认值，被占则 preflight 改绑 8001），也是 SaaS 官方 UE 组 MCP 的位置，不往 8000 挪。生效配置是项目已入库的 `Config/DefaultEditorPerProjectUserSettings.ini` 的 `ServerPortNumber=6256`（11:04 实测生效）。文档口径与现实一致、不需改动：`Docs/ref_ports.md` 与 `Docs/agent_skills.md`（**在仓库根 `G:\Epic\UEProject\CarlaUE5\carla\Docs\`，不在 `Unreal\CarlaUnreal\Docs\` 下**）、群公告「CARLA 组 6256 / 官方 UE 组 8000」。交接文档：`Unreal/CarlaUnreal/Docs/HANDOFF-2026-12-07-minimax-bot.md`。
 
 两项**读代码推断、尚未端到端实测**的项（承载于 T-016）：
 
@@ -135,7 +135,7 @@ T-014 独立验收（`acceptance/2026-12-07T055218Z-t014-window-clamp.md`，verd
 
 用户原话（逐字）：「以后要构建项目用rider编辑器，上面是rider的mcp」。
 
-- 本机 Rider MCP = JetBrains Rider MCP Server 2026.3.0.2，端点 `http://127.0.0.1:64705/stream`，请求头 `IJ_MCP_SERVER_PROJECT_PATH` 把会话绑定到 CarlaUnreal 工程路径（`C:\GameProject\CarlaUE5\carla\Unreal\CarlaUnreal`），配置名 `rider`，已写入本机 `mcp.json` 的 configured 段（新会话或重启后加载）。
+- 本机 Rider MCP = JetBrains Rider MCP Server 2026.3.0.2，端点 `http://127.0.0.1:64705/stream`，请求头 `IJ_MCP_SERVER_PROJECT_PATH` 把会话绑定到 CarlaUnreal 工程路径（`G:\Epic\UEProject\CarlaUE5\carla\Unreal\CarlaUnreal`），配置名 `rider`，已写入本机 `mcp.json` 的 configured 段（新会话或重启后加载）。
 - CARLA 项目的构建**优先用 Rider**。**「Rider 没打开」不算不可用** —— 用前先跑 `Source\TestPlatform\Platform\tools\ensure-rider.ps1`（carla-dev 已落地并复测通过，2026-12-07 13:37 新建，当前未跟踪）：它拉起 Rider + 打开 CarlaUnreal + 轮询到握手通且 `get_run_configurations` 出现 CarlaUnreal 配置才返回 `RIDER_READY`；输出契约 `RIDER_READY endpoint=... config=... elapsed=...s owner=... launched=...`（exit 0）／ `RIDER_UNAVAILABLE reason=...`（`mcp_config_missing`→2、`mcp_config_has_no_rider_entry`→2、`port_not_listening`→4、`no_carlaunreal_configuration`→5）；幂等（已就绪时 `launched=False`、pid 不变），冷启动实测 22 s 自拉起。证据在 `C:\Temp\carla-evidence\ensure-rider\`。
 - **本机 Rider 真实安装路径带空格**：`C:\SoftWare\JetBrains Rider\bin\rider64.exe`（不存在 `C:\SoftWare\JetBrains\Rider\`）。
 - 只有三种情况算「Rider 不可用」才允许退回命令行 `Build.bat`，且回报里必须逐字写明「Rider 不可用，已退回命令行」并附失败原因行：① ensure-rider 超时拉不起来／64705 无监听；② 端点活着但 run configurations 里没有 CarlaUnreal（绑错工程）；③ `build_solution_start` 报错且重试一次仍失败。「Rider 没打开」「端口没监听」「第一次 initialize 失败」都不构成理由。
