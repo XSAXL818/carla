@@ -685,11 +685,11 @@ def gen_pedestal():
 
 # =============== 5. weather ===============
 def gen_weather():
-    # 气象控制仓压扁为 h=156（RX=484, RY=902，底边与左右栏对齐 1058），
-    # 顶栏放「预设下拉按钮（左） + 自定义名称输入 & 确认按钮（右上）」，
-    # 8 项滑条展开铺满下方两列空间。
-    w, h = 900, 156
-    RX, RY = 484, 902
+    # 气象控制仓拉宽至 1012（RX=428..1440，与上方 02 展台及主视口同宽对齐），
+    # 高度保持 156 使底边仍与左右栏齐平 1058。
+    # 左侧为 184x100 全息地平线太阳穹顶；右侧为单行紧凑双列 8 条滑条（标签|轨道|数值）。
+    w, h = 1012, 156
+    RX, RY = 428, 902
     L = Layer(w, h)
     holo_panel(L, w, h)
     section_title2(L, 12, 7, '03', '环境与气象控制仓', 'Weather', 'ENVIRONMENT & WEATHER CONTROL')
@@ -697,34 +697,109 @@ def gen_weather():
 
     # 保持 140 条文本索引契约（T066..T072 全部保留并打 hidden 标记，改由 Slate 实时渲染）
     rw = measure('恢复默认', B1) + 20
-    add_text('Weather', '恢复默认', 888 - rw, 19, B1, H2C, align='C', w=rw, hidden=True)
+    add_text('Weather', '恢复默认', 1000 - rw, 19, B1, H2C, align='C', w=rw, hidden=True)
     add_text('Weather', '9 项参数 · 松开鼠标后下发', 440, 19, C, CC, align='R', w=160, hidden=True)
-    hs('WeatherPresetDropdown', RX, RY, 250, 7, 156, 24)
-    hs('WeatherCustomName', RX, RY, 610, 7, 202, 24)
-    hs('WeatherCustomConfirm', RX, RY, 820, 7, 68, 24)
+    # 标题行右侧三控件：下拉 168×24 / 输入框 216×24 / 确认 72×24，间距 8，右内边距 16
+    hs('WeatherPresetDropdown', RX, RY, 524, 7, 168, 24)
+    hs('WeatherCustomName', RX, RY, 700, 7, 216, 24)
+    hs('WeatherCustomConfirm', RX, RY, 924, 7, 72, 24)
 
-    rx0, ry0, rw2, rh2 = 14, 44, 108, 96
-    kx, ky = rw2 / 130.0, rh2 / 78.0
-    cx = rx0 + 65 * kx; cy = ry0 + 68 * ky
-    deg = 45; rad = math.radians(180 - deg)
-    px = cx + 44 * kx * math.cos(rad); py = cy - 44 * ky * math.sin(rad)
-    arcpts = [(cx + 54 * kx * math.cos(math.radians(a)), cy + 54 * ky * math.sin(math.radians(a))) for a in range(180, 361, 2)]
-    L.dash(arcpts, Q('#5822d3ee'), 5 * min(kx, ky), 2.5, 4.5)
-    L.arc_e(cx, cy, 34 * kx, 34 * ky, 180, 360, Q('#3022d3ee'), 1.2)
-    L.arc_e(cx, cy, 44 * kx, 44 * ky, 180, 360, Q('#6822d3ee'), 2.0)
-    amber_pts = [(cx + 44 * kx * math.cos(math.radians(a)), cy - 44 * ky * math.sin(math.radians(a))) for a in range(180 - deg, 181, 3)]
-    L.glow_line(amber_pts, Q('#90f59e0b'), width=4.2, blur=3.2)
-    L.arc_e(cx, cy, 44 * kx, 44 * ky, 180, 180 + deg, col(AMBER_L), 3.2)
-    L.circle(cx + 44 * kx * math.cos(math.pi), cy, 1.8, fill=col(AMBER_L))
-    L.circle(px, py, 1.8, fill=col(AMBER_L))
-    L.glow_line([(cx, cy), (px, py)], Q('#90fbbf24'), width=2.8, blur=2.5)
-    L.line([(cx, cy), (px, py)], col(AMBER_L), 1.8)
-    L.radial(px, py, 9.0, 9.0, Q('#80fbbf24'), (251, 191, 36, 0))
-    L.circle(px, py, 4.4, fill=col(AMBER_L))
-    L.circle(px, py, 1.8, fill=col(T_WHITE))
-    L.radial(cx, cy, 15 * kx, 15 * ky, Q('#b822d3ee'), (34, 211, 238, 0))
-    L.ellipse(cx, cy, 6.0 * kx, 6.0 * ky, fill=_Ccol('#04101e'), outline=col(CYAN), width=1.8)
-    L.circle(cx, cy, 2.6, fill=col(TEAL))
+    # ---- 左侧：全息地平线太阳穹顶（184×100，位于 x0=16, y0=40） -----------------
+    x0, y0, iw2, ih2 = 16.0, 40.0, 184.0, 100.0
+    cx = x0 + 92.0
+    cy = y0 + 76.0          # 地平线基准 y=116
+    R_dome = 56.0
+    deg = 45
+    rad_sun = math.radians(180.0 + deg)
+    px = cx + R_dome * math.cos(rad_sun)
+    py = cy + R_dome * math.sin(rad_sun)
+
+    # 1) 地面透视罗盘环（建立天空穹顶 + 地面方位立体感）
+    L.ellipse(cx, cy, 64.0, 9.0, outline=Q('#3322d3ee'), width=1.0)
+    # 2) 地平线基准线（中点最亮，向两端透明渐隐）
+    hx0, hx1 = x0 + 12.0, x0 + 172.0
+    n_seg = 32
+    for k in range(n_seg):
+        t0, t1 = k / n_seg, (k + 1) / n_seg
+        a0 = 0.55 * math.sin(math.pi * t0)
+        a1 = 0.55 * math.sin(math.pi * t1)
+        px0, px1 = hx0 + (hx1 - hx0) * t0, hx0 + (hx1 - hx0) * t1
+        L.line([(px0, cy), (px1, cy)], col(CYAN, 0.5 * (a0 + a1)), 1.0)
+
+    # 3) 主穹顶轨道（上半圆虚线）
+    dome_pts = [(cx + R_dome * math.cos(math.radians(180.0 + 180.0 * k / 64.0)),
+                 cy + R_dome * math.sin(math.radians(180.0 + 180.0 * k / 64.0))) for k in range(65)]
+    L.dash(dome_pts, Q('#3d22d3ee'), 1.2, 3.5, 3.5)
+
+    # 4) 外圈微刻度（每 15° 一根短刻度，主方位 45° 步长略长）
+    for dt in range(0, 181, 15):
+        a = math.radians(180.0 + dt)
+        r0 = 60.0
+        r1 = 64.0 if dt % 45 == 0 else 62.0
+        col_t = Q('#7a8fb2cc') if dt % 45 == 0 else Q('#598fb2cc')
+        L.line([(cx + r0 * math.cos(a), cy + r0 * math.sin(a)),
+                (cx + r1 * math.cos(a), cy + r1 * math.sin(a))], col_t, 1.0)
+
+    # 5) 已走过轨迹弧（左端地平线 -> 当前太阳位置，青 -> 琥珀渐变）
+    prog_pts = [(cx + R_dome * math.cos(math.radians(180.0 + deg * k / 28.0)),
+                 cy + R_dome * math.sin(math.radians(180.0 + deg * k / 28.0))) for k in range(29)]
+    L.glow_line(prog_pts, Q('#55f59e0b'), width=3.0, blur=2.6)
+    for k in range(len(prog_pts) - 1):
+        t = k / 27.0
+        c_col = (int(34 + (245 - 34) * t), int(211 + (158 - 211) * t),
+                 int(238 + (11 - 238) * t), int(255 * (0.15 + 0.70 * t)))
+        L.line([prog_pts[k], prog_pts[k + 1]], c_col, 2.0)
+
+    # 6) 体积光锥（从太阳向地面中心投射柔和扇形光束，替代生硬黄棍）
+    cone_pts = [
+        (px, py),
+        (cx - 15.0, cy + 2.0),
+        (cx + 15.0, cy + 2.0),
+    ]
+    L.grad_poly(cone_pts, [
+        (0.0, Q('#48fbbf24')),
+        (0.42, Q('#1022d3ee')),
+        (1.0, Q('#0022d3ee')),
+    ], yr=(py, cy + 2.0))
+    # 光锥轴心极细虚线 + 地面落点光斑
+    L.dash([(px, py), (cx, cy)], Q('#66fbbf24'), 0.8, 2.5, 2.5)
+    L.radial(cx, cy + 1.0, 18.0, 5.0, Q('#30fbbf24'), (251, 191, 36, 0))
+
+    # 7) 太阳发光节点（三层：大气辉光 + 日冕 + 核心亮斑）
+    L.radial(px, py, 14.0, 14.0, (245, 158, 11, 92), (245, 158, 11, 0))
+    L.circle(px, py, 5.5, fill=Q('#d9fbbf24'))
+    L.circle(px, py, 2.5, fill=Q('#fffffbeb'))
+
+    # 8) 底部标注 E / 45° / W（直接烤进贴图，不占用 140 文本契约）
+    def _bake_txt(txt, x_anchor, y_anchor, px_sz, rgba, anchor='mm', bold=False, mono=True):
+        fp = font_paths()
+        prim = fp['mono'] if mono else (fp['sans_bold'] if bold else fp['sans'])
+        cjk = fp['cjk']
+        cp = cov(prim)
+        fo_px = px_sz * SS
+        tmp_im = Image.new('RGBA', L.im.size, (0, 0, 0, 0))
+        td = ImageDraw.Draw(tmp_im)
+        # 预计算宽度用于非居中锚点
+        total_w = sum(fnt(prim if ord(ch) in cp else cjk, fo_px).getlength(ch) for ch in txt)
+        xx = x_anchor * SS - (total_w * 0.5 if anchor == 'mm' else 0.0)
+        for ch in txt:
+            f = fnt(prim if ord(ch) in cp else cjk, fo_px)
+            td.text((xx, y_anchor * SS), ch, font=f, fill=rgba, anchor='ls')
+            xx += f.getlength(ch)
+        L.im.alpha_composite(tmp_im)
+
+    _bake_txt('E', x0 + 18.0, y0 + 93.0, 8, col(T_MUTED, 0.95), anchor='mm', mono=True)
+    _bake_txt('W', x0 + 166.0, y0 + 93.0, 8, col(T_MUTED, 0.95), anchor='mm', mono=True)
+    _bake_txt(str(deg) + '°', cx, y0 + 92.5, 11, col(AMBER_L, 1.0), anchor='mm', bold=True, mono=True)
+
+    # ---- 中间竖向分隔线（透明 -> 青色 18% -> 透明） ----------------------------
+    vx = 216.0
+    for k in range(28):
+        t = k / 27.0
+        va = 0.18 * math.sin(math.pi * t)
+        vy0 = 46.0 + 86.0 * t
+        vy1 = 46.0 + 86.0 * (t + 1.0 / 28.0)
+        L.line([(vx, vy0), (vx, vy1)], col(CYAN, va), 1.0)
 
     presets = ['晴 · 正午', '多云 · 正午', '暴雨 · 正午', '晴 · 黄昏', '自定义']
     for i, p in enumerate(presets):
@@ -732,18 +807,24 @@ def gen_weather():
 
     labels = ['太阳方位角', '湿滑度', '云量', '雾浓度', '降水', '风速', '路面积水', '沙尘']
     vals = [45, 0, 10, 0, 0, 10, 0, 0]
-    gx0, gw = 140, 746
-    col_gap = 22.0
-    cw = (gw - col_gap) / 2.0
+    # 右侧 2 列紧凑单行滑条区：x=232..996（宽 764），列间距 28，每列 368
+    # 单行：标签 72 | 间距 8 | 轨道 240 | 间距 8 | 数值 40
+    sx0, sw_total = 232.0, 764.0
+    col_gap = 28.0
+    cw = (sw_total - col_gap) / 2.0    # 368
+    track_w = 240.0
     for i in range(8):
         r, c = i // 2, i % 2
-        x = gx0 + c * (cw + col_gap); y = 42 + r * 26
-        add_text('Weather', labels[i], x, y + 5, B2, B2C)
+        x = sx0 + c * (cw + col_gap)
+        y = 42.0 + r * 24.0
+        yc = y + 11.0
+        add_text('Weather', labels[i], x, yc, B2, B2C)
         vs = (str(vals[i]) + '°') if i == 0 else (str(vals[i]) + '%')
-        add_text('Weather', vs, x + cw - 64, y + 5, B1, AMBER_L if i == 0 else H3C, mono=True, align='R', w=64)
-        # TrackY = 7.5 inside hotspot (y + 10) -> track center at y + 17.5 (rect top at y + 16)
-        L.rrect(x, y + 16.0, cw, 3, 1.5, fill=Q('#4022d3ee'))
-        hs('WeatherSlider%d' % i, RX, RY, x, y + 10, cw, 14)
+        add_text('Weather', vs, x + 328.0, yc, B1, AMBER_L if i == 0 else H3C, mono=True, align='R', w=40.0)
+        tx = x + 80.0
+        # 烤入底轨（轨道中心 = 热区顶 + 9.0，与 SHoloSlider::OnPaint 的 TrackY+1.5=9.0 对齐）
+        L.rrect(tx, yc - 1.5, track_w, 3.0, 1.5, fill=Q('#4022d3ee'))
+        hs('WeatherSlider%d' % i, RX, RY, tx, yc - 9.0, track_w, 18.0)
     save('T_HoloWeather', L.finish())
     add_region('Weather', RX, RY, w, h, 'T_HoloWeather')
 
