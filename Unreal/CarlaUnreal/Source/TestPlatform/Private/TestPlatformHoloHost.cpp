@@ -3,20 +3,29 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "InputCoreTypes.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Rendering/DrawElements.h"
 #include "Rendering/SlateLayoutTransform.h"
 #include "STestPlatformUI.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "Styling/CoreStyle.h"
 #include "TestPlatformApi.h"
 #include "TestPlatformHoloGeometry.h"
 #include "TestPlatformLog.h"
 #include "Widgets/Images/SImage.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBackgroundBlur.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
@@ -60,19 +69,24 @@ namespace
 	const TCHAR* const TabNames[3] = { TEXT("场景配置"), TEXT("场景库"), TEXT("AI创建") };
 
 	/** The frames of one vehicle's turntable sheet. */
-	constexpr int32 VehicleFrameCount = 24;
+	constexpr int32 VehicleFrameCount = 48;
 
 	/** How fast the turntable turns while the pointer rests on a slot. */
-	constexpr float VehicleFramesPerSecond = 12.f;
+	constexpr float VehicleFramesPerSecond = 24.f;
 
-	/** The aspect of one frame of a turntable sheet (246x98), as the
+	/** The aspect of one frame of a turntable sheet (170x102), as the
 	 *  renderer produced it. It is only a fallback: once the texture is
 	 *  built, its real size is measured. */
-	constexpr float VehicleFrameAspect = 246.f / 98.f;
+	constexpr float VehicleFrameAspect = 170.f / 102.f;
+
+	/** Resting frame index for each bay so every car faces radially outward
+	 *  along its sector center on the 45°-pitched 16-sector circular ring
+	 *  (at 7.5 deg/frame: -46.3, -34.8, -21.8, -7.4, +7.4, +21.8, +34.8, +46.3 deg). */
+	constexpr int32 VehicleBaseFrames[8] = { 42, 43, 45, 47, 1, 3, 5, 6 };
 
 	/** The eight turntable sheets, one per pedestal slot. They are rendered
 	 *  offline (tools/holo/render_vehicle_shots.py) and imported as textures;
-	 *  each sheet holds the 24 frames of one turn side by side. */
+	 *  each sheet holds the 48 frames of one turn side by side. */
 	const TCHAR* const VehicleTexIds[8] = {
 		TEXT("T_Veh_tesla_model3"), TEXT("T_Veh_lincoln_mkz"), TEXT("T_Veh_audi_tt"),
 		TEXT("T_Veh_mercedes_ccc"), TEXT("T_Veh_nissan_patrol"), TEXT("T_Veh_dodge_charger"),
@@ -87,6 +101,11 @@ namespace
 		TEXT("vehicle.tesla.model3"), TEXT("vehicle.lincoln.mkz"), TEXT("vehicle.ue4.audi.tt"),
 		TEXT("vehicle.ue4.mercedes.ccc"), TEXT("vehicle.nissan.patrol"), TEXT("vehicle.dodge.charger"),
 		TEXT("vehicle.mini.cooper"), TEXT("vehicle.kia.niro") };
+
+	const TCHAR* const VehicleDisplayNames[8] = {
+		TEXT("Tesla Model 3"), TEXT("Lincoln MKZ"), TEXT("Audi TT"),
+		TEXT("Mercedes Coupé"), TEXT("Nissan Patrol"), TEXT("Dodge Charger"),
+		TEXT("MINI Cooper"), TEXT("Kia Niro") };
 
 	/** The four background-traffic segments. */
 	const TCHAR* const TrafficIds[4] = { TEXT("none"), TEXT("light"), TEXT("standard"), TEXT("dense") };
@@ -180,39 +199,29 @@ namespace
 	 */
 	namespace MapList
 	{
-		/** The left region is 368x972 at (30, 86) without an outer panel frame;
-		 *  the floating map cards start under the title divider at y=134 and end
-		 *  at 1058, aligned with the bottom of the middle and right columns. */
-		constexpr float ListX = 30.f;
-		/**
-		 * The list starts below the section title and divider: the 01 number,
-		 * Chinese title, and accent line sit in design y 90..128, so the cards
-		 * begin at 134 and end at 1058.
-		 */
-		constexpr float ListY = 134.f;
-		constexpr float ListW = 372.f;
-		constexpr float ListH = 924.f;
+		/** 左栏只保留独立悬浮的地图卡片列表（无外框、无搜索框、无顶部小地图）；
+		 *  ListX/ListW 较卡片左缘多留 10px 辉光余量，避免选中态外发光被裁剪。 */
+		constexpr float ListX = 20.f;
+		constexpr float ListY = 122.f;
+		constexpr float ListW = 386.f;
+		constexpr float ListH = 944.f;
 
-		/** One floating map card (2x texture T_MapCard* is 708x488). */
-		constexpr float CardW = 354.f;
-		constexpr float CardH = 244.f;
-		constexpr float CardGap = 18.f;
+		/** 常态卡片 326x198（2x 贴图 T_MapCard* 为 652x396）；选中后等比放大至 ~357x217，
+		 *  四张地图卡全部一屏完整可见，无须滚动也能看到 Town07。 */
+		constexpr float CardW = 326.f;
+		constexpr float CardH = 198.f;
+		constexpr float CardGap = 2.f;
 
-		/** The slot one card occupies in the list. The card sits in the slot's
-		 *  top-left corner; the room on the right and the bottom is what the
-		 *  selected card grows into, so no card below it has to move. */
-		constexpr float SlotW = 370.f;
-		constexpr float SlotH = 256.f;
-		/** How much the selected card grows, from its own top-left corner. */
-		constexpr float ActiveScale = 1.04f;
+		/** 每个槽位在上下左右都预留呼吸与外发光空间；卡片本体放进 CardBody，
+		 *  仅 CardBody 做渲染缩放，不会挤压下方其它卡片位置。 */
+		constexpr float SlotW = 382.f;
+		constexpr float SlotH = 234.f;
+		constexpr float ActiveScale = 1.095f;
 
-		/** The screenshot inside a card, and the name under it. The shot keeps
-		 *  16:9, which is what a game window gives you, so a capture does not
-		 *  have to be cropped to look right. */
 		constexpr float ShotX = 9.f;
-		constexpr float ShotY = 8.f;
-		constexpr float ShotW = 336.f;
-		constexpr float ShotH = 189.f;
+		constexpr float ShotY = 7.f;
+		constexpr float ShotW = 308.f;
+		constexpr float ShotH = 154.f;
 		constexpr float NameX = 14.f;
 
 		/** The teal the map names and the ACTIVE tag are drawn in (#22d3ee). */
@@ -328,38 +337,48 @@ public:
 		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 		const float Fraction = FMath::Clamp(CurrentFraction(), 0.f, 1.f);
 		const FVector2f Size(AllottedGeometry.GetLocalSize());
-		// The baked track sits 7.5 units below the top of this box (the
-		// artwork puts the track at y+17.5 and the hotspot at y+10), so the
-		// knob lands on the track instead of floating above it.
 		constexpr float TrackY = 7.5f;
-		const FLinearColor Cyan(0.133f, 0.827f, 0.933f, 1.f);
+		const FLinearColor Accent = (Index == 0)
+			? Srgb(0.984f, 0.749f, 0.141f)   // #FBBF24: 太阳方位角走暖琥珀，与左侧日晷表盘呼应
+			: Srgb(0.133f, 0.827f, 0.933f);  // #22D3EE: 其余气象项走青绿光轨
+		const FLinearColor GlowColor(Accent.R, Accent.G, Accent.B, 0.24f);
 		const FLinearColor Core(0.016f, 0.063f, 0.118f, 1.f);
-		// The knob is a circle, the way the artwork used to bake it: a rounded
-		// box whose corner radius is half its size is a circle, and it needs
-		// no texture. The brushes are process level statics, because the draw
-		// element only keeps a raw pointer to them.
+		static const TSharedRef<FSlateBrush> HaloBrush = MakeShared<FSlateRoundedBoxBrush>(
+			FLinearColor::White, 9.f, FVector2f(18.f, 18.f));
 		static const TSharedRef<FSlateBrush> KnobBrush = MakeShared<FSlateRoundedBoxBrush>(
 			FLinearColor::White, 5.f, FVector2f(10.f, 10.f));
 		static const TSharedRef<FSlateBrush> KnobCoreBrush = MakeShared<FSlateRoundedBoxBrush>(
 			FLinearColor::White, 2.f, FVector2f(4.f, 4.f));
 		if (Fraction > 0.f)
 		{
+			const float FillW = FMath::Max(3.f, Size.X * Fraction);
 			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
 				AllottedGeometry.ToPaintGeometry(
-					FVector2f(FMath::Max(3.f, Size.X * Fraction), 3.f),
+					FVector2f(FillW, 7.f),
+					FSlateLayoutTransform(FVector2f(0.f, TrackY - 2.f))),
+				White, ESlateDrawEffect::None, GlowColor);
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(
+					FVector2f(FillW, 3.f),
 					FSlateLayoutTransform(FVector2f(0.f, TrackY))),
-				White, ESlateDrawEffect::None, Cyan);
+				White, ESlateDrawEffect::None, Accent);
 		}
+		FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 1,
+			AllottedGeometry.ToPaintGeometry(
+				FVector2f(18.f, 18.f),
+				FSlateLayoutTransform(FVector2f(Size.X * Fraction - 9.f, TrackY - 7.5f))),
+			&HaloBrush.Get(), ESlateDrawEffect::None, FLinearColor(Accent.R, Accent.G, Accent.B, 0.30f));
 		FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 1,
 			AllottedGeometry.ToPaintGeometry(
 				FVector2f(10.f, 10.f),
 				FSlateLayoutTransform(FVector2f(Size.X * Fraction - 5.f, TrackY - 3.5f))),
-			&KnobBrush.Get(), ESlateDrawEffect::None, Cyan);
+			&KnobBrush.Get(), ESlateDrawEffect::None, Accent);
 		FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 2,
 			AllottedGeometry.ToPaintGeometry(
 				FVector2f(4.f, 4.f),
 				FSlateLayoutTransform(FVector2f(Size.X * Fraction - 2.f, TrackY - 1.f))),
-			&KnobCoreBrush.Get(), ESlateDrawEffect::None, Core);
+			&KnobCoreBrush.Get(), ESlateDrawEffect::None,
+			(Index == 0) ? FLinearColor(1.f, 0.96f, 0.85f, 1.f) : Core);
 		return LayerId + 3;
 	}
 
@@ -620,6 +639,13 @@ public:
 	 * of the vehicle in force breathes. Only the paint changes -- the slot
 	 * keeps its own size, so the hotspot on it stays where it is.
 	 */
+	void TriggerRotateTransition(int32 Delta, int32 SlotIndex)
+	{
+		RotateDir = (Delta >= 0) ? 1.f : -1.f;
+		RotateDelay = float((Delta >= 0) ? SlotIndex : (7 - SlotIndex)) * 0.012f;
+		RotateAnimElapsed = 0.f;
+	}
+
 	virtual void AnimateHolo(float DeltaSeconds) override
 	{
 		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
@@ -627,14 +653,38 @@ public:
 		const bool bSelected = Pinned.IsValid() && Pinned->IsVehicleSelected(Index);
 		const float TargetWash = bHovered ? 0.12f : 0.f;
 		const float NextWash = HoloFadeStep(WashAlpha, TargetWash, DeltaSeconds, 14.f);
+		const float NextSelectAlpha = HoloFadeStep(SelectAlpha, bSelected ? 1.f : 0.f, DeltaSeconds, 14.f);
 		const float TargetBright = bSelected
 			? 0.75f + 0.25f * (Pinned.IsValid() ? Pinned->HoloBreath(2.2f) : 0.5f)
 			: 0.75f;
-		const bool bChanged = !FMath::IsNearlyEqual(NextWash, WashAlpha, 0.002f)
+		bool bChanged = !FMath::IsNearlyEqual(NextWash, WashAlpha, 0.002f)
+			|| !FMath::IsNearlyEqual(NextSelectAlpha, SelectAlpha, 0.002f)
 			|| !FMath::IsNearlyEqual(TargetBright, SelectBrightness, 0.002f);
 		WashAlpha = NextWash;
+		SelectAlpha = NextSelectAlpha;
 		SelectBrightness = TargetBright;
-		if (bChanged || bSelected)
+
+		constexpr float RotateDuration = 0.14f;
+		if (RotateAnimElapsed < RotateDelay + RotateDuration)
+		{
+			RotateAnimElapsed += DeltaSeconds;
+			const float T = FMath::Clamp((RotateAnimElapsed - RotateDelay) / RotateDuration, 0.f, 1.f);
+			const float Ease = 1.f - FMath::Square(1.f - T);
+			SetRenderTransform(FSlateRenderTransform(FVector2D(RotateDir * 24.f * (1.f - Ease), 0.f)));
+			SetRenderOpacity(FMath::Lerp(0.15f, 1.f, Ease));
+			bChanged = true;
+		}
+		else if (!bRotateSettled)
+		{
+			bRotateSettled = true;
+			SetRenderTransform(FSlateRenderTransform(FVector2D::ZeroVector));
+			SetRenderOpacity(1.f);
+		}
+		if (RotateAnimElapsed < RotateDelay + RotateDuration)
+		{
+			bRotateSettled = false;
+		}
+		if (bChanged || bSelected || SelectAlpha > 0.002f)
 		{
 			Invalidate(EInvalidateWidgetReason::Paint);
 		}
@@ -644,22 +694,72 @@ public:
 		const FSlateRect&, FSlateWindowElementList& OutDrawElements, int32 LayerId,
 		const FWidgetStyle&, bool) const override
 	{
-		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 		const FVector2f Size(AllottedGeometry.GetLocalSize());
 		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
 		const bool bSelected = Pinned.IsValid() && Pinned->IsVehicleSelected(Index);
 
+		// 1) Paint the 3D perspective sector highlight BEHIND the car so the
+		// ring wedge lights up under its wheels without occluding the chassis.
+		const int32 SafeIdx = FMath::Clamp(Index, 0, 7);
+		const HoloGeo::FHoloRect& SlotRect = HoloGeo::VehicleSlots[SafeIdx];
+		const HoloGeo::FHoloQuad& Quad = HoloGeo::VehicleBayQuads[SafeIdx];
+		FVector2f Bay[4];
+		FVector2f Centroid = FVector2f::ZeroVector;
+		for (int32 k = 0; k < 4; ++k)
+		{
+			Bay[k] = FVector2f(Quad.X[k] - SlotRect.X, Quad.Y[k] - SlotRect.Y);
+			Centroid += Bay[k];
+		}
+		Centroid *= 0.25f;
+
+		auto MakeClosedLoop = [](const FVector2f* Pts)
+		{
+			TArray<FVector2f> Loop;
+			Loop.Reserve(5);
+			for (int32 k = 0; k < 4; ++k)
+			{
+				Loop.Add(Pts[k]);
+			}
+			Loop.Add(Pts[0]);
+			return Loop;
+		};
+
+		const TArray<FVector2f> OuterPoly = MakeClosedLoop(Bay);
+		if (WashAlpha > 0.001f)
+		{
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(), TArray<FVector2f>(OuterPoly),
+				ESlateDrawEffect::None, FLinearColor(0.133f, 0.827f, 0.933f, WashAlpha * 2.2f), true, 4.5f);
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(), TArray<FVector2f>(OuterPoly),
+				ESlateDrawEffect::None,
+				FLinearColor(0.133f, 0.827f, 0.933f, FMath::Clamp(WashAlpha * 5.0f, 0.f, 0.85f)), true, 1.6f);
+		}
+
+		if (SelectAlpha > 0.002f)
+		{
+			const float AlphaMul = SelectAlpha * SelectBrightness;
+			FVector2f InsetBay[4];
+			for (int32 k = 0; k < 4; ++k)
+			{
+				InsetBay[k] = FMath::Lerp(Bay[k], Centroid, 0.12f);
+			}
+			const TArray<FVector2f> InnerPoly = MakeClosedLoop(InsetBay);
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(), TArray<FVector2f>(OuterPoly),
+				ESlateDrawEffect::None, FLinearColor(0.133f, 0.827f, 0.933f, 0.34f * AlphaMul), true, 6.0f);
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(), InnerPoly,
+				ESlateDrawEffect::None, FLinearColor(0.133f, 0.827f, 0.933f, 0.24f * AlphaMul), true, 6.0f);
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1,
+				AllottedGeometry.ToPaintGeometry(), TArray<FVector2f>(OuterPoly),
+				ESlateDrawEffect::None, FLinearColor(0.55f, 0.95f, 1.0f, AlphaMul), true, 2.2f);
+		}
+
+		// 2) Paint the car turntable ON TOP, bottom-aligned to PictureHeight so
+		// the wheels sit cleanly on the 3D tilted sector pad.
 		if (Brush->GetResourceObject() != nullptr)
 		{
-			// The sheet holds the frames side by side, so a frame is a slice
-			// of it: the brush's UV region is the frame, and the slice is
-			// drawn into the picture area of the slot.
-			//
-			// The sheet's pixel size is only known once the texture is
-			// built: right after it is loaded it still reports the 32x32
-			// placeholder, and a frame measured on that is a sliver. So the
-			// size is read at paint time, and until the real one is there the
-			// aspect the renderer used (246x98) is assumed.
 			const UTexture2D* SheetTexture = Cast<UTexture2D>(Brush->GetResourceObject());
 			const int32 TexWidth = SheetTexture ? SheetTexture->GetSizeX() : 0;
 			const int32 TexHeight = SheetTexture ? SheetTexture->GetSizeY() : 0;
@@ -670,55 +770,17 @@ public:
 			{
 				Aspect = (float(TexWidth) / float(VehicleFrameCount)) / float(TexHeight);
 			}
-			float Width = Size.X;
+			float Width = FMath::Min(Size.X * 1.28f, PictureHeight * Aspect);
 			float Height = Width / Aspect;
-			if (Height > PictureHeight)
-			{
-				Height = PictureHeight;
-				Width = Height * Aspect;
-			}
 			const float U = float(CurrentFrame()) / float(VehicleFrameCount);
 			Brush->SetUVRegion(FBox2f(FVector2f(U, 0.f),
 				FVector2f(U + 1.f / float(VehicleFrameCount), 1.f)));
-			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 2,
 				AllottedGeometry.ToPaintGeometry(FVector2f(Width, Height),
-					FSlateLayoutTransform(FVector2f((Size.X - Width) * 0.5f, 0.f))),
+					FSlateLayoutTransform(FVector2f((Size.X - Width) * 0.5f, PictureHeight - Height))),
 				Brush.Get(), ESlateDrawEffect::None, FLinearColor::White);
 		}
 
-		// The pointer is on the slot: the same faint teal wash the invisible
-		// hotspots use, so the slot reads as a control and not as a picture.
-		// The wash fades in and out: the slot answers the pointer instead of
-		// blinking at it.
-		if (WashAlpha > 0.001f)
-		{
-			FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 1,
-				AllottedGeometry.ToPaintGeometry(FVector2f(Size.X, PictureHeight),
-					FSlateLayoutTransform(FVector2f::ZeroVector)),
-				White, ESlateDrawEffect::None,
-				FLinearColor(0.133f, 0.827f, 0.933f, WashAlpha));
-		}
-
-		// The vehicle in force wears a cyan frame, like a chosen route chip:
-		// four thin edges, because a fill would cover the car.
-		if (bSelected)
-		{
-			// The frame of the vehicle in force breathes: the mark stays on,
-			// but it stops being a static sticker.
-			FLinearColor Cyan(0.133f, 0.827f, 0.933f, SelectBrightness);
-			const float Thickness = 1.5f;
-			const float Bottom = PictureHeight;
-			auto Edge = [&](const FVector2f& Offset, const FVector2f& Dim)
-			{
-				FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 2,
-					AllottedGeometry.ToPaintGeometry(Dim, FSlateLayoutTransform(Offset)),
-					White, ESlateDrawEffect::None, Cyan);
-			};
-			Edge(FVector2f(0.f, 0.f), FVector2f(Size.X, Thickness));
-			Edge(FVector2f(0.f, Bottom - Thickness), FVector2f(Size.X, Thickness));
-			Edge(FVector2f(0.f, 0.f), FVector2f(Thickness, Bottom));
-			Edge(FVector2f(Size.X - Thickness, 0.f), FVector2f(Thickness, Bottom));
-		}
 		return LayerId + 3;
 	}
 
@@ -752,22 +814,34 @@ public:
 		}
 	}
 
+	virtual FReply OnMouseWheel(const FGeometry&, const FPointerEvent& MouseEvent) override
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+		{
+			Pinned->RotateVehicleRing(MouseEvent.GetWheelDelta() > 0.f ? -1 : 1);
+			return FReply::Handled();
+		}
+		return FReply::Unhandled();
+	}
+
 private:
-	/** The frame on screen: the turntable only turns under the pointer. */
+	/** The frame on screen: rests on the bay's radial-outward heading, and
+	 *  spins smoothly from that heading while hovered. */
 	int32 CurrentFrame() const
 	{
+		const int32 Base = VehicleBaseFrames[FMath::Clamp(Index, 0, 7)];
 		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
 		if (!Pinned.IsValid() || !Pinned->IsVehicleHovered(Index))
 		{
-			return 0;
+			return Base;
 		}
-		const int32 Frame = FMath::FloorToInt(Pinned->VehicleFrame() * float(VehicleFrameCount));
-		return FMath::Clamp(Frame, 0, VehicleFrameCount - 1);
+		const int32 Delta = FMath::FloorToInt(Pinned->VehicleFrame() * float(VehicleFrameCount));
+		return (Base + FMath::Clamp(Delta, 0, VehicleFrameCount - 1)) % VehicleFrameCount;
 	}
 
 	TWeakPtr<FTestPlatformHoloHost> Host;
 	int32 Index = 0;
-	float PictureHeight = 39.f;
+	float PictureHeight = 66.f;
 	TSharedPtr<FSlateBrush> Brush;
 	/** The live opacity of the hover wash. */
 	float WashAlpha = 0.f;
@@ -777,8 +851,91 @@ public:
 	float CurrentWash() const { return WashAlpha; }
 
 private:
-	/** The live brightness of the frame of the vehicle in force. */
+	/** The live brightness and synchronized fade alpha of the frame of the vehicle in force. */
 	float SelectBrightness = 0.75f;
+	float SelectAlpha = 0.f;
+	float RotateAnimElapsed = 1.f;
+	float RotateDelay = 0.f;
+	float RotateDir = 1.f;
+	bool bRotateSettled = true;
+};
+
+/** Frameless glowing dual-chevron arrow for ring rotation (35% idle -> 95% hover + nudge). */
+class SHoloSideArrow final : public SLeafWidget, public IHoloAnimated
+{
+public:
+	SLATE_BEGIN_ARGS(SHoloSideArrow) : _bLeft(true) {}
+		SLATE_ARGUMENT(bool, bLeft)
+		SLATE_ATTRIBUTE(bool, IsHovered)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs)
+	{
+		bLeft = InArgs._bLeft;
+		IsHoveredAttr = InArgs._IsHovered;
+		SetVisibility(EVisibility::HitTestInvisible);
+	}
+
+	virtual FVector2D ComputeDesiredSize(float) const override
+	{
+		return FVector2D(16.f, 26.f);
+	}
+
+	virtual void AnimateHolo(float DeltaSeconds) override
+	{
+		const bool bHov = IsHoveredAttr.Get(false);
+		const float Target = bHov ? 1.f : 0.f;
+		const float Next = HoloFadeStep(HoverLerp, Target, DeltaSeconds, 14.f);
+		if (!FMath::IsNearlyEqual(Next, HoverLerp, 0.002f))
+		{
+			HoverLerp = Next;
+			const float NudgeX = (bLeft ? -3.f : 3.f) * HoverLerp;
+			const float Scale = FMath::Lerp(1.f, 1.14f, HoverLerp);
+			SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+			SetRenderTransform(FSlateRenderTransform(FScale2D(Scale), FVector2D(NudgeX, 0.f)));
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+
+	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& AllottedGeometry,
+		const FSlateRect&, FSlateWindowElementList& OutDrawElements, int32 LayerId,
+		const FWidgetStyle&, bool) const override
+	{
+		const FVector2f S(AllottedGeometry.GetLocalSize());
+		const float Alpha = FMath::Lerp(0.38f, 1.0f, HoverLerp);
+		const FLinearColor LineColor = FMath::Lerp(
+			FLinearColor(0.38f, 0.88f, 0.98f, Alpha),
+			FLinearColor(0.86f, 0.98f, 1.0f, Alpha),
+			HoverLerp);
+		auto DrawChevron = [&](float XTip, float XWing, float HalfH, float Width, float GlowA, float LineA)
+		{
+			TArray<FVector2f> Pts;
+			Pts.Add(FVector2f(XWing, S.Y * 0.5f - HalfH));
+			Pts.Add(FVector2f(XTip, S.Y * 0.5f));
+			Pts.Add(FVector2f(XWing, S.Y * 0.5f + HalfH));
+			if (GlowA > 0.01f)
+			{
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
+					AllottedGeometry.ToPaintGeometry(), Pts, ESlateDrawEffect::None,
+					FLinearColor(0.133f, 0.827f, 0.933f, GlowA), true, Width + 3.5f);
+			}
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1,
+				AllottedGeometry.ToPaintGeometry(), Pts, ESlateDrawEffect::None,
+				FLinearColor(LineColor.R, LineColor.G, LineColor.B, LineA), true, Width);
+		};
+		const float Tip1 = bLeft ? (S.X * 0.18f) : (S.X * 0.82f);
+		const float Wing1 = bLeft ? (S.X * 0.60f) : (S.X * 0.40f);
+		const float Tip2 = bLeft ? (S.X * 0.48f) : (S.X * 0.52f);
+		const float Wing2 = bLeft ? (S.X * 0.86f) : (S.X * 0.14f);
+		DrawChevron(Tip1, Wing1, S.Y * 0.36f, 1.6f, 0.38f * HoverLerp, Alpha);
+		DrawChevron(Tip2, Wing2, S.Y * 0.25f, 1.25f, 0.24f * HoverLerp, Alpha * 0.68f);
+		return LayerId + 2;
+	}
+
+private:
+	bool bLeft = true;
+	TAttribute<bool> IsHoveredAttr;
+	float HoverLerp = 0.f;
 };
 
 // ---------------------------------------------------------------------- //
@@ -934,17 +1091,48 @@ public:
 		const FVector2f Size(AllottedGeometry.GetLocalSize());
 		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
-		// 0.70 .. 1.00 over 1.8 s: alive, but slow enough not to look like a
-		// blinking warning light.
 		const float Breath = Pinned.IsValid() ? Pinned->HoloBreath(BreathPeriod) : 0.5f;
-		const float Brightness = 0.70f + 0.30f * Breath;
-		// Six rings, each 1.5px further in and fainter: a soft falloff that needs
-		// no texture and never leaves the card.
+		const float Brightness = 0.72f + 0.28f * Breath;
+		const FLinearColor CyanBase = Srgb(0.133f, 0.827f, 0.933f);   // #22D3EE
+		const FLinearColor IceCore  = Srgb(0.70f, 0.97f, 1.00f);
+
+		auto MakeChamferLoop = [&](float Pad)
+		{
+			const float C = FMath::Max(4.f, 5.f + Pad * 0.35f);
+			const float X0 = -Pad;
+			const float Y0 = -Pad;
+			const float X1 = Size.X + Pad;
+			const float Y1 = Size.Y + Pad;
+			TArray<FVector2f> Loop;
+			Loop.Reserve(7);
+			Loop.Add(FVector2f(X0 + C, Y0));
+			Loop.Add(FVector2f(X1, Y0));
+			Loop.Add(FVector2f(X1, Y1 - C));
+			Loop.Add(FVector2f(X1 - C, Y1));
+			Loop.Add(FVector2f(X0, Y1));
+			Loop.Add(FVector2f(X0, Y0 + C));
+			Loop.Add(FVector2f(X0 + C, Y0));
+			return Loop;
+		};
+
+		// 1) 向卡框外侧扩散的 6 层全息青色光晕（在 Slot 安全留白内完全不被裁切）
 		for (int32 Ring = 0; Ring < 6; ++Ring)
 		{
-			const float Inset = 1.5f + Ring * 1.5f;
-			FLinearColor Color = Srgb(0.133f, 0.827f, 0.933f);   // #22D3EE
-			Color.A = 0.20f * (1.f - float(Ring) / 6.f) * Brightness;
+			const float Expand = 1.2f + Ring * 1.4f;
+			const float Thickness = 2.4f + Ring * 0.45f;
+			FLinearColor Color = CyanBase;
+			Color.A = 0.36f * FMath::Pow(1.f - float(Ring) / 6.f, 1.35f) * Brightness;
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(), MakeChamferLoop(Expand),
+				ESlateDrawEffect::None, Color, true, Thickness);
+		}
+
+		// 2) 内侧 3 层柔和辉光带
+		for (int32 Ring = 0; Ring < 3; ++Ring)
+		{
+			const float Inset = 1.5f + Ring * 2.0f;
+			FLinearColor Color = CyanBase;
+			Color.A = 0.18f * (1.f - float(Ring) / 3.f) * Brightness;
 			auto Band = [&](const FVector2f& Offset, const FVector2f& Dim)
 			{
 				FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
@@ -956,7 +1144,22 @@ public:
 			Band(FVector2f(Inset, Inset), FVector2f(1.5f, Size.Y - 2.f * Inset));
 			Band(FVector2f(Size.X - Inset - 1.5f, Inset), FVector2f(1.5f, Size.Y - 2.f * Inset));
 		}
-		return LayerId + 1;
+
+		// 3) 卡片核心冰青发光边框 + 四角高光折角线
+		FLinearColor CoreCol = IceCore;
+		CoreCol.A = 0.95f * Brightness;
+		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1,
+			AllottedGeometry.ToPaintGeometry(), MakeChamferLoop(0.f),
+			ESlateDrawEffect::None, CoreCol, true, 2.0f);
+
+		const FLinearColor BracketCol(0.88f, 0.99f, 1.f, Brightness);
+		constexpr float Leg = 16.f;
+		constexpr float C0 = 5.f;
+		TArray<FVector2f> TL = { FVector2f(0.f, C0 + Leg), FVector2f(0.f, C0), FVector2f(C0, 0.f), FVector2f(C0 + Leg, 0.f) };
+		TArray<FVector2f> BR = { FVector2f(Size.X - C0 - Leg, Size.Y), FVector2f(Size.X - C0, Size.Y), FVector2f(Size.X, Size.Y - C0), FVector2f(Size.X, Size.Y - C0 - Leg) };
+		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), MoveTemp(TL), ESlateDrawEffect::None, BracketCol, true, 2.8f);
+		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), MoveTemp(BR), ESlateDrawEffect::None, BracketCol, true, 2.8f);
+		return LayerId + 2;
 	}
 
 private:
@@ -1088,6 +1291,10 @@ public:
 					SNew(SOverlay)
 					+ SOverlay::Slot()
 					[
+						BuildBackdropBlur()
+					]
+					+ SOverlay::Slot()
+					[
 						CockpitWidget
 					]
 					+ SOverlay::Slot()
@@ -1106,6 +1313,10 @@ public:
 	// operator would otherwise steer by scrolling over the weather sliders.
 	virtual FReply OnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override
 	{
+		if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+		{
+			Pinned->CloseWeatherMenu();
+		}
 		return FReply::Handled();
 	}
 	virtual FReply OnMouseButtonUp(const FGeometry& Geometry, const FPointerEvent& Event) override
@@ -1122,6 +1333,31 @@ public:
 	}
 
 private:
+	TSharedRef<SWidget> BuildBackdropBlur()
+	{
+		TSharedRef<SCanvas> BlurCanvas = SNew(SCanvas)
+			.Visibility(EVisibility::SelfHitTestInvisible);
+		auto AddBlur = [&BlurCanvas](float X, float Y, float W, float H)
+		{
+			BlurCanvas->AddSlot()
+				.Position(FVector2D(X, Y))
+				.Size(FVector2D(W, H))
+				[
+					SNew(SBackgroundBlur)
+					.Visibility(EVisibility::SelfHitTestInvisible)
+					.Padding(FMargin(0.f))
+					.BlurStrength(10.0f)
+					.BlurRadius(10)
+				];
+		};
+		// 性能优化版单层磨砂：BlurRadius=10 + Downsample=2（比无上限 Radius=48 快约 5 倍），
+		// 且省略顶栏暗色带（72% Scrim 已足够压暗），仅保留左/右/下 3 块绕开中央主视口。
+		AddBlur(0.f, 728.f, 1920.f, 352.f);
+		AddBlur(0.f, 86.f, 428.f, 642.f);
+		AddBlur(1440.f, 86.f, 480.f, 642.f);
+		return BlurCanvas;
+	}
+
 	TSharedRef<SWidget> BuildOverlay()
 	{
 		TSharedRef<SCanvas> Canvas = SNew(SCanvas);
@@ -1340,16 +1576,18 @@ private:
 					];
 				Pinned->SetVehicleSlot(i, Slot);
 
+				static const TSharedRef<FSlateBrush> SelectedBadgeBrush = MakeShared<FSlateRoundedBoxBrush>(
+					FLinearColor(0.24f, 0.14f, 0.02f, 0.92f), 3.f,
+					FLinearColor(0.984f, 0.749f, 0.141f, 0.98f), 1.2f);
 				TSharedRef<SWidget> BadgeWidget = SNew(SBorder)
-					.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-					.BorderBackgroundColor(FLinearColor(0.96f, 0.62f, 0.04f, 1.f))
+					.BorderImage(&SelectedBadgeBrush.Get())
 					.Padding(FMargin(6.f, 1.f))
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(TEXT("Selected")))
-						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
 						.Justification(ETextJustify::Center)
-						.ColorAndOpacity(FLinearColor(0.02f, 0.06f, 0.12f, 1.f))
+						.ColorAndOpacity(FLinearColor(0.996f, 0.941f, 0.780f, 1.f))
 					];
 				BadgeWidget->SetVisibility(EVisibility::Collapsed);
 				Canvas->AddSlot()
@@ -1361,36 +1599,45 @@ private:
 				Pinned->SetVehicleBadge(i, BadgeWidget);
 			}
 			Pinned->LoadVehicleAssets();
+
+			// Frameless glowing dual-chevron ring rotation arrows (32x56 hit area, 35% idle -> 95% hover)
+			auto AddRingArrow = [&Canvas, HostWeak, Pinned](float X, float Y, bool bLeft, int32 Delta)
+			{
+				TSharedRef<SButton> ButtonRef = SNew(SButton)
+					.ButtonStyle(&HoloTabButtonStyle())
+					.ContentPadding(FMargin(0.f))
+					.HAlign(HAlign_Center)
+					.VAlign(VAlign_Center)
+					.Cursor(EMouseCursor::Hand)
+					.OnClicked_Lambda([HostWeak, Delta]()
+					{
+						if (TSharedPtr<FTestPlatformHoloHost> P = HostWeak.Pin())
+						{
+							P->RotateVehicleRing(Delta);
+						}
+						return FReply::Handled();
+					});
+				TWeakPtr<SButton> BtnWeak = ButtonRef;
+				TSharedRef<SHoloSideArrow> ArrowFinal = SNew(SHoloSideArrow)
+					.bLeft(bLeft)
+					.IsHovered_Lambda([BtnWeak]() { TSharedPtr<SButton> B = BtnWeak.Pin(); return B.IsValid() && B->IsHovered(); });
+				ButtonRef->SetContent(ArrowFinal);
+				Pinned->RegisterAnimated(ArrowFinal);
+				Canvas->AddSlot()
+					.Position(FVector2D(X, Y))
+					.Size(FVector2D(32.f, 56.f))
+					[
+						ButtonRef
+					];
+			};
+			AddRingArrow(398.f, 723.f, true, -1);
+			AddRingArrow(1438.f, 723.f, false, 1);
 		}
 
 		// ---- weather ---------------------------------------------------------
-		AddHotspot(HoloGeo::WeatherReset,
-			[](FTestPlatformHoloHost& H) { H.OnResetWeather(); });
-		for (int32 i = 0; i < 5; ++i)
+		if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
 		{
-			AddHotspot(HoloGeo::WeatherPresets[i],
-				[i](FTestPlatformHoloHost& H) { H.OnSelectWeatherPreset(i); });
-		}
-		// The five weather chips share one idle background now, so the chip in
-		// force is marked with a cyan frame drawn here: the artwork cannot
-		// know which one is chosen, and a baked frame left "custom" lit all
-		// the time. Exactly one frame is visible, so the five stay exclusive.
-		{
-			if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
-			{
-				for (int32 i = 0; i < 5; ++i)
-				{
-					const FHoloRect Rect = HoloGeo::WeatherPresets[i];
-					TSharedRef<SHoloSelectionFrame> FrameWidget = SNew(SHoloSelectionFrame);
-					Canvas->AddSlot()
-						.Position(FVector2D(Rect.X, Rect.Y))
-						.Size(FVector2D(Rect.W, Rect.H))
-						[
-							FrameWidget
-						];
-					Pinned->AddSelectionFrame(SelGroup::WeatherPreset, i, FrameWidget);
-				}
-			}
+			Pinned->BuildWeatherControls(*Canvas);
 		}
 		for (int32 i = 0; i < 8; ++i)
 		{
@@ -1476,6 +1723,11 @@ private:
 					return FSlateColor(FLinearColor::White);
 				})
 			];
+
+		if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+		{
+			Pinned->BuildWeatherPopup(*Canvas);
+		}
 
 		return Canvas;
 	}
@@ -1737,6 +1989,12 @@ void FTestPlatformHoloHost::BuildWidget()
 	{
 		SetVisible(Index, false);
 	}
+	// Weather header old "恢复默认", param note, and 5 vertical preset labels are
+	// replaced by Slate dropdown + custom name input + confirm controls.
+	for (int32 Index = 66; Index <= 72; ++Index)
+	{
+		SetVisible(Index, false);
+	}
 
 	// The viewport's English title band is gone (the operator's call),
 	// but the registration is not: T030 carries the region's name now
@@ -1774,6 +2032,14 @@ void FTestPlatformHoloHost::CacheTextBlocks()
 	}
 	UE_LOG(LogTestPlatformHolo, Log,
 		TEXT("cockpit: cached %d of 140 text blocks"), Found);
+	for (int32 i = 0; i < 8; ++i)
+	{
+		if (UTextBlock* Block = FindText(Text::VehicleName0 + i * 2))
+		{
+			Block->SetRenderTransformPivot(FVector2D(0.5, 0.5));
+			Block->SetRenderTransformAngle(HoloGeo::VehicleLabelAngles[i]);
+		}
+	}
 }
 
 UTextBlock* FTestPlatformHoloHost::FindText(int32 Index) const
@@ -2071,20 +2337,23 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 		const FString MapId(MapCardIds[i]);
 		const TWeakPtr<FTestPlatformHoloHost> HostWeak = SharedThis(this);
 
+		static const TSharedRef<FSlateBrush> ActiveBadgeBrush = MakeShared<FSlateRoundedBoxBrush>(
+			FLinearColor(0.03f, 0.22f, 0.32f, 0.85f), 3.f,
+			FLinearColor(0.133f, 0.827f, 0.933f, 0.95f), 1.2f);
 		TSharedRef<SImage> Frame = SNew(SImage).Image(&MapCardFrameIdle);
 		TSharedRef<SImage> Shot = SNew(SImage).Image(&MapCardShotBrush[i]);
 		TSharedRef<STextBlock> Name = SNew(STextBlock)
 			.Text(FText::FromString(MapId))
-			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 18))
+			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 16))
 			.ColorAndOpacity(MapList::MapTeal());
 		TSharedRef<SWidget> Badge = SNew(SBorder)
-			.Padding(FMargin(10.f, 3.f))
-			.BorderBackgroundColor(MapList::MapTeal())
+			.Padding(FMargin(9.f, 2.f))
+			.BorderImage(&ActiveBadgeBrush.Get())
 			[
 				SNew(STextBlock)
 				.Text(FText::FromString(TEXT("ACTIVE")))
-				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 13))
-				.ColorAndOpacity(FLinearColor::White)
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+				.ColorAndOpacity(FLinearColor(0.88f, 0.99f, 1.f, 1.f))
 			];
 
 		MapCardFrames[i] = Frame;
@@ -2099,69 +2368,73 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 		MapCardGlows[i] = Glow;
 		RegisterAnimated(AsAnimated(Glow));
 
-		// The card body is 370x255 and sits in the top-left corner of a slot that
-		// keeps room on the right and the bottom: the selected card grows into that
-		// room from its own top-left corner, so no card below it has to move.
-		TSharedRef<SBox> Slot = SNew(SBox)
-			.WidthOverride(MapList::SlotW)
-			.HeightOverride(MapList::SlotH)
+		// 卡片本体放进 CardBody 并在槽内留出 (10, 10) 上左外边距：选中态仅缩放 CardBody，
+		// 外发光晕与放大体量都在 Slot 安全区域内展开，不会被 ScrollBox 裁掉也不会顶撞下张卡。
+		TSharedRef<SBox> CardBody = SNew(SBox)
+			.WidthOverride(MapList::CardW)
+			.HeightOverride(MapList::CardH)
 			[
-				SNew(SBox)
-				.WidthOverride(MapList::CardW)
-				.HeightOverride(MapList::CardH)
-				[
-					SNew(SButton)
-					.ButtonStyle(&HoloHotspotStyle())
-					.ContentPadding(FMargin(0.f))
-					.Cursor(EMouseCursor::Hand)
-					.OnClicked_Lambda([HostWeak, MapId]()
+				SNew(SButton)
+				.ButtonStyle(&HoloHotspotStyle())
+				.ContentPadding(FMargin(0.f))
+				.Cursor(EMouseCursor::Hand)
+				.OnClicked_Lambda([HostWeak, MapId]()
+				{
+					if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
 					{
-						if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
-						{
-							Pinned->OnSelectMap(MapId);
-						}
-						return FReply::Handled();
-					})
+						Pinned->OnSelectMap(MapId);
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(SOverlay)
+					+ SOverlay::Slot()
 					[
-						SNew(SOverlay)
-						+ SOverlay::Slot()
+						Frame
+					]
+					+ SOverlay::Slot()
+
+					.HAlign(HAlign_Left)
+					.VAlign(VAlign_Top)
+					.Padding(FMargin(MapList::ShotX, MapList::ShotY, 0.f, 0.f))
+					[
+						SNew(SBox)
+						.WidthOverride(MapList::ShotW)
+						.HeightOverride(MapList::ShotH)
 						[
-							Frame
+							Shot
 						]
-						+ SOverlay::Slot()
-						.HAlign(HAlign_Left)
-						.VAlign(VAlign_Top)
-						.Padding(FMargin(MapList::ShotX, MapList::ShotY, 0.f, 0.f))
-						[
-							SNew(SBox)
-							.WidthOverride(MapList::ShotW)
-							.HeightOverride(MapList::ShotH)
-							[
-								Shot
-							]
-						]
-						+ SOverlay::Slot()
-						.HAlign(HAlign_Left)
-						.VAlign(VAlign_Bottom)
-						.Padding(FMargin(MapList::NameX, 0.f, 0.f, 7.f))
-						[
-							Name
-						]
-						+ SOverlay::Slot()
-						.HAlign(HAlign_Right)
-						.VAlign(VAlign_Bottom)
-						.Padding(FMargin(0.f, 0.f, 14.f, 14.f))
-						[
-							Badge
-						]
-						+ SOverlay::Slot()
-						[
-							Glow
-						]
+					]
+					+ SOverlay::Slot()
+					.HAlign(HAlign_Left)
+					.VAlign(VAlign_Bottom)
+					.Padding(FMargin(MapList::NameX, 0.f, 0.f, 9.f))
+					[
+						Name
+					]
+					+ SOverlay::Slot()
+					.HAlign(HAlign_Right)
+					.VAlign(VAlign_Bottom)
+					.Padding(FMargin(0.f, 0.f, 12.f, 10.f))
+					[
+						Badge
+					]
+					+ SOverlay::Slot()
+					[
+						Glow
 					]
 				]
 			];
-		MapCardBodies[i] = Slot;
+		TSharedRef<SBox> Slot = SNew(SBox)
+			.WidthOverride(MapList::SlotW)
+			.HeightOverride(MapList::SlotH)
+			.HAlign(HAlign_Left)
+			.VAlign(VAlign_Top)
+			.Padding(FMargin(10.f, 10.f, 0.f, 0.f))
+			[
+				CardBody
+			];
+		MapCardBodies[i] = CardBody;
 
 		List->AddSlot()
 			.HAlign(HAlign_Left)
@@ -2250,6 +2523,10 @@ void FTestPlatformHoloHost::UpdateSelectionFrame(int32 Group, int32 Index)
 
 void FTestPlatformHoloHost::OnHoverVehicle(int32 Slot)
 {
+	if (HoveredVehicleSlot != Slot)
+	{
+		VehicleFrameIndex = 0.f;
+	}
 	HoveredVehicleSlot = Slot;
 }
 
@@ -2272,6 +2549,26 @@ bool FTestPlatformHoloHost::IsVehicleHovered(int32 Slot) const
 	return HoveredVehicleSlot == Slot;
 }
 
+int32 FTestPlatformHoloHost::MappedVehicleIndex(int32 Slot) const
+{
+	return ((Slot + VehicleRingOffset) % 8 + 8) % 8;
+}
+
+void FTestPlatformHoloHost::RotateVehicleRing(int32 Delta)
+{
+	VehicleRingOffset = ((VehicleRingOffset + Delta) % 8 + 8) % 8;
+	for (int32 i = 0; i < 8; ++i)
+	{
+		const int32 Mapped = MappedVehicleIndex(i);
+		if (VehicleSlots[i].IsValid() && VehicleTextures[Mapped].IsValid())
+		{
+			VehicleSlots[i]->SetSheet(VehicleTextures[Mapped].Get());
+			VehicleSlots[i]->TriggerRotateTransition(Delta, i);
+		}
+	}
+	RefreshTexts();
+}
+
 bool FTestPlatformHoloHost::IsVehicleSelected(int32 Slot) const
 {
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
@@ -2279,7 +2576,7 @@ bool FTestPlatformHoloHost::IsVehicleSelected(int32 Slot) const
 	{
 		return false;
 	}
-	return P->Config.EgoBlueprint == VehicleIds[Slot];
+	return P->Config.EgoBlueprint == VehicleIds[MappedVehicleIndex(Slot)];
 }
 
 void FTestPlatformHoloHost::SetVehicleSlot(int32 Index, TSharedRef<SHoloVehicleSlot> Slot)
@@ -2299,11 +2596,12 @@ void FTestPlatformHoloHost::SetVehicleBadge(int32 Index, TSharedPtr<SWidget> Bad
 	}
 	if (Badge.IsValid())
 	{
-		// The badge's opacity carries its state, so the widget has to start at
-		// the value the animation thinks it has. Without this every badge would
-		// sit at the default opacity of one and all eight would read "Selected".
+		// FSlateRoundedBoxBrush 带描边时在 RenderOpacity==0 下仍会渲染一圈细线，
+		// 因此透明度归零时直接设为 Collapsed，避免未选中车位上方残留空框。
 		Badge->SetRenderOpacity(VehicleBadgeOpacity[Index]);
-		Badge->SetVisibility(EVisibility::HitTestInvisible);
+		Badge->SetVisibility(VehicleBadgeOpacity[Index] > 0.002f
+			? EVisibility::HitTestInvisible
+			: EVisibility::Collapsed);
 	}
 }
 
@@ -2416,9 +2714,10 @@ void FTestPlatformHoloHost::LoadVehicleAssets()
 			}
 			VehicleTextures[i].Reset(Texture);
 		}
+		const int32 Mapped = MappedVehicleIndex(i);
 		if (VehicleSlots[i].IsValid())
 		{
-			VehicleSlots[i]->SetSheet(VehicleTextures[i].Get());
+			VehicleSlots[i]->SetSheet(VehicleTextures[Mapped].Get());
 		}
 	}
 }
@@ -2542,6 +2841,9 @@ void FTestPlatformHoloHost::AnimateOverlays(float DeltaSeconds)
 			if (VehicleBadges[i].IsValid())
 			{
 				VehicleBadges[i]->SetRenderOpacity(Next);
+				VehicleBadges[i]->SetVisibility(Next > 0.002f
+					? EVisibility::HitTestInvisible
+					: EVisibility::Collapsed);
 			}
 		}
 	}
@@ -2737,34 +3039,21 @@ void FTestPlatformHoloHost::RefreshTexts()
 	for (int32 i = 0; i < 8; ++i)
 	{
 		const int32 Index = Text::VehicleName0 + i * 2;
-		const bool bChosen = P->Config.EgoBlueprint == VehicleIds[i];
+		const int32 Mapped = MappedVehicleIndex(i);
+		SetText(Index, VehicleDisplayNames[Mapped]);
+		const bool bChosen = P->Config.EgoBlueprint == VehicleIds[Mapped];
 		SetEmphasis(Index, bChosen ? EEmphasis::Active : EEmphasis::Idle);
 		if (VehicleBadges[i].IsValid())
 		{
-			// The badge fades in and out instead of blinking: it stays in the tree
-			// and its opacity carries the state.
-			VehicleBadges[i]->SetVisibility(EVisibility::HitTestInvisible);
+			VehicleBadges[i]->SetVisibility(VehicleBadgeOpacity[i] > 0.002f
+				? EVisibility::HitTestInvisible
+				: EVisibility::Collapsed);
 		}
 	}
 
 	// ---- weather -----------------------------------------------------------
-	// The five weather chips share one idle background now, so the chip in
-	// force is marked by the overlay: a cyan frame over the chosen chip and
-	// the chosen colour on its label. The artwork cannot do either -- it
-	// used to bake the frame in, which left "custom" lit all the time.
-	int32 ChosenWeather = INDEX_NONE;
-	for (int32 i = 0; i < 5; ++i)
-	{
-		const FString Wanted = (i < 4) ? FString(WeatherPresetIds[i]) : P->CustomWeatherId();
-		const bool bChosen = P->Config.WeatherId == Wanted;
-		SetEmphasis(Text::WeatherPreset0 + i,
-			bChosen ? EEmphasis::Chosen : EEmphasis::Idle);
-		if (bChosen)
-		{
-			ChosenWeather = i;
-		}
-	}
-	UpdateSelectionFrame(SelGroup::WeatherPreset, ChosenWeather);
+	// Preset selection lives in the Slate dropdown menu; keep summary synced
+	// (using saved custom preset name when active).
 	for (int32 i = 0; i < 8; ++i)
 	{
 		const int32 Index = Text::WeatherValue0 + i * 2;
@@ -2855,7 +3144,7 @@ void FTestPlatformHoloHost::RefreshTexts()
 	SetText(Text::SummaryRoute, SelectedPreset != nullptr
 		? P->PresetLabel(*SelectedPreset)
 		: FString(TEXT("—")));
-	SetText(Text::SummaryWeather, WeatherName(P->Config.WeatherId));
+	SetText(Text::SummaryWeather, GetCurrentWeatherLabel().ToString());
 	SetText(Text::SummaryAlgo, P->Config.AlgoId.IsEmpty() ? FString(TEXT("—")) : P->Config.AlgoId);
 }
 
@@ -3058,7 +3347,7 @@ void FTestPlatformHoloHost::OnSelectVehicle(int32 Slot)
 	{
 		return;
 	}
-	const FString Id(VehicleIds[Slot]);
+	const FString Id(VehicleIds[MappedVehicleIndex(Slot)]);
 	const bool bInCatalog = P->Api->Vehicles().ContainsByPredicate(
 		[&Id](const FVehicleInfo& Vehicle) { return Vehicle.Id == Id; });
 	if (!bInCatalog)
@@ -3071,8 +3360,458 @@ void FTestPlatformHoloHost::OnSelectVehicle(int32 Slot)
 	P->RebuildSummary();
 }
 
+namespace
+{
+	const TCHAR* const BuiltInWeatherLabels[4] = {
+		TEXT("晴 · 正午"), TEXT("多云 · 正午"), TEXT("暴雨 · 正午"), TEXT("晴 · 黄昏") };
+
+	/** Crisp vector chevron avoiding Unicode glyph fallback gaps across fonts. */
+	class SHoloChevron final : public SLeafWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SHoloChevron) {}
+			SLATE_ATTRIBUTE(bool, IsUp)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			IsUp = InArgs._IsUp;
+		}
+
+		virtual FVector2D ComputeDesiredSize(float) const override
+		{
+			return FVector2D(10.f, 6.f);
+		}
+
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry,
+			const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements,
+			int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override
+		{
+			const FVector2f S(AllottedGeometry.GetLocalSize());
+			const bool bUp = IsUp.Get(false);
+			const float YTop = bUp ? (S.Y * 0.78f) : (S.Y * 0.22f);
+			const float YMid = bUp ? (S.Y * 0.22f) : (S.Y * 0.78f);
+			TArray<FVector2f> Pts;
+			Pts.Add(FVector2f(S.X * 0.12f, YTop));
+			Pts.Add(FVector2f(S.X * 0.50f, YMid));
+			Pts.Add(FVector2f(S.X * 0.88f, YTop));
+			FSlateDrawElement::MakeLines(
+				OutDrawElements, LayerId, AllottedGeometry.ToPaintGeometry(),
+				Pts, ESlateDrawEffect::None,
+				FLinearColor(0.56f, 0.78f, 0.90f, 1.f), true, 1.5f);
+			return LayerId + 1;
+		}
+
+	private:
+		TAttribute<bool> IsUp;
+	};
+}
+
+void FTestPlatformHoloHost::BuildWeatherControls(SCanvas& Canvas)
+{
+	LoadCustomWeatherPresets();
+	const TWeakPtr<FTestPlatformHoloHost> HostWeak = SharedThis(this);
+
+	// 1) 预设下拉触发按钮（位于 03 标题右侧）
+	static const TSharedRef<FSlateBrush> DropdownBrush = MakeShared<FSlateRoundedBoxBrush>(
+		FLinearColor(0.02f, 0.11f, 0.19f, 0.90f), 3.f,
+		FLinearColor(0.133f, 0.827f, 0.933f, 0.90f), 1.1f);
+	Canvas.AddSlot()
+		.Position(FVector2D(HoloGeo::WeatherPresetDropdown.X, HoloGeo::WeatherPresetDropdown.Y))
+		.Size(FVector2D(HoloGeo::WeatherPresetDropdown.W, HoloGeo::WeatherPresetDropdown.H))
+		[
+			SNew(SBorder)
+			.BorderImage(&DropdownBrush.Get())
+			.Padding(0.f)
+			[
+				SNew(SButton)
+				.ButtonStyle(&HoloHotspotStyle())
+				.ContentPadding(FMargin(10.f, 0.f))
+				.Cursor(EMouseCursor::Hand)
+				.OnClicked_Lambda([HostWeak]()
+				{
+					if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+					{
+						Pinned->ToggleWeatherMenu();
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+						.ColorAndOpacity_Lambda([HostWeak]()
+						{
+							if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+							{
+								return FSlateColor(Pinned->IsCustomWeatherEditable()
+									? FLinearColor(0.984f, 0.749f, 0.141f, 1.f)
+									: FLinearColor(0.133f, 0.827f, 0.933f, 1.f));
+							}
+							return FSlateColor(FLinearColor::White);
+						})
+						.Text_Lambda([HostWeak]()
+						{
+							if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+							{
+								return Pinned->GetCurrentWeatherLabel();
+							}
+							return FText::FromString(TEXT("晴 · 正午"));
+						})
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					[
+						SNew(SHoloChevron)
+						.IsUp_Lambda([HostWeak]()
+						{
+							if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+							{
+								return Pinned->IsWeatherMenuOpen();
+							}
+							return false;
+						})
+					]
+				]
+			]
+		];
+
+	// 2) 自定义名称输入框（仅在「自定义」且未保存时启用）
+	static const TSharedRef<FSlateBrush> InputEnabledBrush = MakeShared<FSlateRoundedBoxBrush>(
+		FLinearColor(0.02f, 0.10f, 0.18f, 0.92f), 3.f,
+		FLinearColor(0.133f, 0.827f, 0.933f, 0.95f), 1.15f);
+	static const TSharedRef<FSlateBrush> InputDisabledBrush = MakeShared<FSlateRoundedBoxBrush>(
+		FLinearColor(0.02f, 0.06f, 0.11f, 0.60f), 3.f,
+		FLinearColor(0.24f, 0.34f, 0.44f, 0.55f), 1.0f);
+	static const FEditableTextBoxStyle InputStyle = []()
+	{
+		FSlateBrush Clear;
+		Clear.DrawAs = ESlateBrushDrawType::NoDrawType;
+		FTextBlockStyle Txt = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText");
+		Txt.SetFont(FCoreStyle::GetDefaultFontStyle("Regular", 10));
+		return FEditableTextBoxStyle()
+			.SetBackgroundImageNormal(Clear)
+			.SetBackgroundImageHovered(Clear)
+			.SetBackgroundImageFocused(Clear)
+			.SetBackgroundImageReadOnly(Clear)
+			.SetBackgroundColor(FLinearColor::Transparent)
+			.SetPadding(FMargin(8.f, 2.f))
+			.SetTextStyle(Txt)
+			.SetForegroundColor(FSlateColor(FLinearColor(0.92f, 0.97f, 1.f, 1.f)))
+			.SetFocusedForegroundColor(FSlateColor(FLinearColor::White))
+			.SetReadOnlyForegroundColor(FSlateColor(FLinearColor(0.42f, 0.52f, 0.62f, 0.70f)));
+	}();
+
+	Canvas.AddSlot()
+		.Position(FVector2D(HoloGeo::WeatherCustomName.X, HoloGeo::WeatherCustomName.Y))
+		.Size(FVector2D(HoloGeo::WeatherCustomName.W, HoloGeo::WeatherCustomName.H))
+		[
+			SNew(SBorder)
+			.BorderImage_Lambda([HostWeak]()
+			{
+				if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+				{
+					return Pinned->IsCustomWeatherEditable()
+						? &InputEnabledBrush.Get()
+						: &InputDisabledBrush.Get();
+				}
+				return &InputDisabledBrush.Get();
+			})
+			.VAlign(VAlign_Center)
+			.Padding(0.f)
+			[
+				SAssignNew(WeatherNameInput, SEditableTextBox)
+				.Style(&InputStyle)
+				.HintText(FText::FromString(TEXT("自定义状态可命名...")))
+				.IsEnabled_Lambda([HostWeak]()
+				{
+					TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin();
+					return Pinned.IsValid() && Pinned->IsCustomWeatherEditable();
+				})
+				.IsReadOnly_Lambda([HostWeak]()
+				{
+					TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin();
+					return !Pinned.IsValid() || !Pinned->IsCustomWeatherEditable();
+				})
+				.OnTextChanged_Lambda([HostWeak](const FText& NewText)
+				{
+					if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+					{
+						Pinned->OnCustomWeatherNameChanged(NewText);
+					}
+				})
+				.OnTextCommitted_Lambda([HostWeak](const FText&, ETextCommit::Type CommitType)
+				{
+					if (CommitType == ETextCommit::OnEnter)
+					{
+						if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+						{
+							Pinned->OnConfirmCustomWeather();
+						}
+					}
+				})
+			]
+		];
+
+	// 3) 确认保存按钮（仅在「自定义」状态时亮起并可点击）
+	static const TSharedRef<FSlateBrush> ConfirmEnabledBrush = MakeShared<FSlateRoundedBoxBrush>(
+		FLinearColor(0.08f, 0.34f, 0.44f, 0.92f), 3.f,
+		FLinearColor(0.22f, 0.90f, 1.f, 0.98f), 1.2f);
+	static const TSharedRef<FSlateBrush> ConfirmDisabledBrush = MakeShared<FSlateRoundedBoxBrush>(
+		FLinearColor(0.03f, 0.08f, 0.14f, 0.55f), 3.f,
+		FLinearColor(0.24f, 0.34f, 0.44f, 0.50f), 1.0f);
+
+	Canvas.AddSlot()
+		.Position(FVector2D(HoloGeo::WeatherCustomConfirm.X, HoloGeo::WeatherCustomConfirm.Y))
+		.Size(FVector2D(HoloGeo::WeatherCustomConfirm.W, HoloGeo::WeatherCustomConfirm.H))
+		[
+			SNew(SBorder)
+			.BorderImage_Lambda([HostWeak]()
+			{
+				TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin();
+				return (Pinned.IsValid() && Pinned->IsCustomWeatherEditable())
+					? &ConfirmEnabledBrush.Get()
+					: &ConfirmDisabledBrush.Get();
+			})
+			.Padding(0.f)
+			[
+				SNew(SButton)
+				.ButtonStyle(&HoloHotspotStyle())
+				.ContentPadding(FMargin(0.f))
+				.HAlign(HAlign_Center)
+				.VAlign(VAlign_Center)
+				.IsEnabled_Lambda([HostWeak]()
+				{
+					TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin();
+					return Pinned.IsValid() && Pinned->IsCustomWeatherEditable();
+				})
+				.OnClicked_Lambda([HostWeak]()
+				{
+					if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+					{
+						Pinned->OnConfirmCustomWeather();
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(TEXT("确认")))
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+					.Justification(ETextJustify::Center)
+					.ColorAndOpacity_Lambda([HostWeak]()
+					{
+						TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin();
+						return FSlateColor((Pinned.IsValid() && Pinned->IsCustomWeatherEditable())
+							? FLinearColor(0.95f, 0.99f, 1.f, 1.f)
+							: FLinearColor(0.40f, 0.50f, 0.60f, 0.65f));
+					})
+				]
+			]
+		];
+}
+
+void FTestPlatformHoloHost::BuildWeatherPopup(SCanvas& Canvas)
+{
+	static const TSharedRef<FSlateBrush> PopupBrush = MakeShared<FSlateRoundedBoxBrush>(
+		FLinearColor(0.02f, 0.08f, 0.15f, 0.97f), 4.f,
+		FLinearColor(0.133f, 0.827f, 0.933f, 0.95f), 1.3f);
+
+	constexpr float PopupRegionH = 440.f;
+	const float PopupX = HoloGeo::WeatherPresetDropdown.X;
+	const float PopupTop = HoloGeo::WeatherPresetDropdown.Y - 4.f - PopupRegionH;
+	const float PopupW = FMath::Max(164.f, HoloGeo::WeatherPresetDropdown.W);
+
+	SAssignNew(WeatherMenuList, SVerticalBox);
+	SAssignNew(WeatherMenuPopup, SBox)
+		.WidthOverride(PopupW)
+		.HeightOverride(PopupRegionH)
+		.HAlign(HAlign_Left)
+		.VAlign(VAlign_Bottom)
+		.Visibility(EVisibility::Collapsed)
+		[
+			SNew(SBox)
+			.WidthOverride(PopupW)
+			[
+				SNew(SBorder)
+				.BorderImage(&PopupBrush.Get())
+				.Padding(FMargin(4.f, 5.f))
+				[
+					WeatherMenuList.ToSharedRef()
+				]
+			]
+		];
+
+	Canvas.AddSlot()
+		.Position(FVector2D(PopupX, PopupTop))
+		.Size(FVector2D(PopupW, PopupRegionH))
+		[
+			WeatherMenuPopup.ToSharedRef()
+		];
+	RebuildWeatherMenuItems();
+}
+
+void FTestPlatformHoloHost::RebuildWeatherMenuItems()
+{
+	if (!WeatherMenuList.IsValid())
+	{
+		return;
+	}
+	WeatherMenuList->ClearChildren();
+	const TWeakPtr<FTestPlatformHoloHost> HostWeak = SharedThis(this);
+
+	static const TSharedRef<FSlateBrush> DotActiveBrush = MakeShared<FSlateRoundedBoxBrush>(
+		FLinearColor(0.133f, 0.827f, 0.933f, 1.f), 4.f,
+		FLinearColor(0.65f, 0.96f, 1.f, 0.9f), 0.8f);
+	static const TSharedRef<FSlateBrush> DotIdleBrush = MakeShared<FSlateRoundedBoxBrush>(
+		FLinearColor(0.02f, 0.08f, 0.14f, 0.4f), 4.f,
+		FLinearColor(0.35f, 0.48f, 0.60f, 0.7f), 1.0f);
+
+	auto AddMenuRow = [this, HostWeak](const FString& Label, bool bActive, TFunction<void(FTestPlatformHoloHost&)> Action)
+	{
+		WeatherMenuList->AddSlot()
+			.AutoHeight()
+			.Padding(FMargin(0.f, 1.f))
+			[
+				SNew(SButton)
+				.ButtonStyle(&HoloHotspotStyle())
+				.ContentPadding(FMargin(8.f, 4.f))
+				.Cursor(EMouseCursor::Hand)
+				.OnClicked_Lambda([HostWeak, Action]()
+				{
+					if (TSharedPtr<FTestPlatformHoloHost> Pinned = HostWeak.Pin())
+					{
+						Action(*Pinned);
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(FMargin(0.f, 0.f, 7.f, 0.f))
+					[
+						SNew(SBox)
+						.WidthOverride(7.f)
+						.HeightOverride(7.f)
+						[
+							SNew(SBorder)
+							.BorderImage(bActive ? &DotActiveBrush.Get() : &DotIdleBrush.Get())
+							.Padding(0.f)
+						]
+					]
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(Label))
+						.Font(FCoreStyle::GetDefaultFontStyle(bActive ? "Bold" : "Regular", 11))
+						.ColorAndOpacity(bActive
+							? FLinearColor(0.133f, 0.827f, 0.933f, 1.f)
+							: FLinearColor(0.82f, 0.91f, 0.98f, 1.f))
+					]
+				]
+			];
+	};
+
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	const FString CurrentId = P.IsValid() ? P->Config.WeatherId : FString();
+	const bool bCustomSel = P.IsValid() && P->IsCustomWeatherSelected();
+
+	for (int32 i = 0; i < 4; ++i)
+	{
+		const bool bAct = !bCustomSel && (CurrentId == WeatherPresetIds[i]);
+		AddMenuRow(BuiltInWeatherLabels[i], bAct, [i](FTestPlatformHoloHost& H) { H.OnSelectBuiltInWeather(i); });
+	}
+	for (int32 s = 0; s < CustomWeatherPresets.Num(); ++s)
+	{
+		const bool bAct = bCustomSel && ActiveCustomPresetName == CustomWeatherPresets[s].Name;
+		AddMenuRow(CustomWeatherPresets[s].Name, bAct, [s](FTestPlatformHoloHost& H) { H.OnSelectSavedWeatherPreset(s); });
+	}
+	const bool bRawCustom = bCustomSel && ActiveCustomPresetName.IsEmpty();
+	AddMenuRow(TEXT("自定义"), bRawCustom, [](FTestPlatformHoloHost& H) { H.OnSelectCustomWeatherMode(); });
+}
+
+FText FTestPlatformHoloHost::GetCurrentWeatherLabel() const
+{
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	if (!P.IsValid())
+	{
+		return FText::FromString(TEXT("晴 · 正午"));
+	}
+	if (P->IsCustomWeatherSelected())
+	{
+		if (!ActiveCustomPresetName.IsEmpty())
+		{
+			return FText::FromString(ActiveCustomPresetName);
+		}
+		return FText::FromString(TEXT("自定义"));
+	}
+	for (int32 i = 0; i < UE_ARRAY_COUNT(WeatherPresetIds); ++i)
+	{
+		if (P->Config.WeatherId == WeatherPresetIds[i])
+		{
+			return FText::FromString(BuiltInWeatherLabels[i]);
+		}
+	}
+	const FString LiveName = WeatherName(P->Config.WeatherId);
+	return FText::FromString(LiveName.IsEmpty() || LiveName == TEXT("—") ? TEXT("晴 · 正午") : LiveName);
+}
+
+bool FTestPlatformHoloHost::IsCustomWeatherEditable() const
+{
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	return P.IsValid() && P->IsCustomWeatherSelected() && ActiveCustomPresetName.IsEmpty();
+}
+
+void FTestPlatformHoloHost::ToggleWeatherMenu()
+{
+	bWeatherMenuOpen = !bWeatherMenuOpen;
+	if (bWeatherMenuOpen)
+	{
+		RebuildWeatherMenuItems();
+	}
+	if (WeatherMenuPopup.IsValid())
+	{
+		WeatherMenuPopup->SetVisibility(bWeatherMenuOpen ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed);
+	}
+}
+
+void FTestPlatformHoloHost::CloseWeatherMenu()
+{
+	if (!bWeatherMenuOpen)
+	{
+		return;
+	}
+	bWeatherMenuOpen = false;
+	if (WeatherMenuPopup.IsValid())
+	{
+		WeatherMenuPopup->SetVisibility(EVisibility::Collapsed);
+	}
+}
+
 void FTestPlatformHoloHost::OnSelectWeatherPreset(int32 Index)
 {
+	if (Index >= 0 && Index < UE_ARRAY_COUNT(WeatherPresetIds))
+	{
+		OnSelectBuiltInWeather(Index);
+	}
+	else if (Index == UE_ARRAY_COUNT(WeatherPresetIds))
+	{
+		OnSelectCustomWeatherMode();
+	}
+}
+
+void FTestPlatformHoloHost::OnSelectBuiltInWeather(int32 Index)
+{
+	CloseWeatherMenu();
+	ActiveCustomPresetName.Reset();
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
 	if (!P.IsValid() || !P->IsBackendReady())
 	{
@@ -3082,9 +3821,175 @@ void FTestPlatformHoloHost::OnSelectWeatherPreset(int32 Index)
 	{
 		P->SelectWeather(FString(WeatherPresetIds[Index]));
 	}
-	else if (Index == UE_ARRAY_COUNT(WeatherPresetIds))
+}
+
+void FTestPlatformHoloHost::OnSelectCustomWeatherMode()
+{
+	CloseWeatherMenu();
+	ActiveCustomPresetName.Reset();
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	if (!P.IsValid() || !P->IsBackendReady())
 	{
-		P->SelectWeather(P->CustomWeatherId());
+		return;
+	}
+	P->SelectWeather(P->CustomWeatherId());
+}
+
+void FTestPlatformHoloHost::OnSelectSavedWeatherPreset(int32 SavedIndex)
+{
+	CloseWeatherMenu();
+	if (!CustomWeatherPresets.IsValidIndex(SavedIndex))
+	{
+		return;
+	}
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	if (!P.IsValid() || !P->IsBackendReady())
+	{
+		return;
+	}
+	const FCustomWeatherPreset& Preset = CustomWeatherPresets[SavedIndex];
+	ActiveCustomPresetName = Preset.Name;
+	P->SelectWeather(P->CustomWeatherId());
+	for (const auto& KV : Preset.Values)
+	{
+		if (const FWeatherParam* Param = FindWeatherParam(*KV.Key))
+		{
+			P->SetCustomWeatherValue(*Param, KV.Value);
+		}
+	}
+	P->CommitCustomWeather();
+}
+
+void FTestPlatformHoloHost::OnCustomWeatherNameChanged(const FText& NewText)
+{
+	PendingCustomWeatherName = NewText.ToString();
+}
+
+void FTestPlatformHoloHost::OnConfirmCustomWeather()
+{
+	if (!IsCustomWeatherEditable())
+	{
+		return;
+	}
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	if (!P.IsValid())
+	{
+		return;
+	}
+	const FString Trimmed = PendingCustomWeatherName.TrimStartAndEnd();
+	if (Trimmed.IsEmpty())
+	{
+		StatusMessage = TEXT("请先输入自定义气象名称");
+		StatusMessageUntil = FPlatformTime::Seconds() + 4.0;
+		return;
+	}
+	FCustomWeatherPreset Entry;
+	Entry.Name = Trimmed;
+	for (int32 i = 0; i < UE_ARRAY_COUNT(WeatherSliderKeys); ++i)
+	{
+		if (const FWeatherParam* Param = FindWeatherParam(WeatherSliderKeys[i]))
+		{
+			Entry.Values.Add(FString(WeatherSliderKeys[i]), P->CustomWeatherValue(*Param));
+		}
+	}
+	int32 ExistingIdx = INDEX_NONE;
+	for (int32 i = 0; i < CustomWeatherPresets.Num(); ++i)
+	{
+		if (CustomWeatherPresets[i].Name == Trimmed)
+		{
+			ExistingIdx = i;
+			break;
+		}
+	}
+	if (ExistingIdx != INDEX_NONE)
+	{
+		CustomWeatherPresets[ExistingIdx] = MoveTemp(Entry);
+	}
+	else
+	{
+		CustomWeatherPresets.Add(MoveTemp(Entry));
+	}
+	SaveCustomWeatherPresets();
+	ActiveCustomPresetName = Trimmed;
+	PendingCustomWeatherName.Reset();
+	if (WeatherNameInput.IsValid())
+	{
+		WeatherNameInput->SetText(FText::GetEmpty());
+	}
+	P->CommitCustomWeather();
+	RebuildWeatherMenuItems();
+	StatusMessage = FString::Printf(TEXT("已保存自定义气象预设：%s"), *Trimmed);
+	StatusMessageUntil = FPlatformTime::Seconds() + 4.0;
+}
+
+void FTestPlatformHoloHost::LoadCustomWeatherPresets()
+{
+	if (bCustomWeatherPresetsLoaded)
+	{
+		return;
+	}
+	bCustomWeatherPresetsLoaded = true;
+	const FString FilePath = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("holo"), TEXT("custom_weather_presets.json"));
+	FString JsonStr;
+	if (!FFileHelper::LoadFileToString(JsonStr, *FilePath))
+	{
+		return;
+	}
+	TArray<TSharedPtr<FJsonValue>> Arr;
+	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonStr);
+	if (!FJsonSerializer::Deserialize(Reader, Arr))
+	{
+		return;
+	}
+	for (const TSharedPtr<FJsonValue>& Val : Arr)
+	{
+		const TSharedPtr<FJsonObject>* ObjPtr = nullptr;
+		if (!Val.IsValid() || !Val->TryGetObject(ObjPtr) || !ObjPtr || !(*ObjPtr).IsValid())
+		{
+			continue;
+		}
+		FCustomWeatherPreset Item;
+		if (!(*ObjPtr)->TryGetStringField(TEXT("name"), Item.Name) || Item.Name.IsEmpty())
+		{
+			continue;
+		}
+		const TSharedPtr<FJsonObject>* ValsPtr = nullptr;
+		if ((*ObjPtr)->TryGetObjectField(TEXT("values"), ValsPtr) && ValsPtr && (*ValsPtr).IsValid())
+		{
+			for (const auto& Pair : (*ValsPtr)->Values)
+			{
+				double Num = 0.0;
+				if (Pair.Value.IsValid() && Pair.Value->TryGetNumber(Num))
+				{
+					Item.Values.Add(FString(Pair.Key), static_cast<float>(Num));
+				}
+			}
+		}
+		CustomWeatherPresets.Add(MoveTemp(Item));
+	}
+}
+
+void FTestPlatformHoloHost::SaveCustomWeatherPresets() const
+{
+	TArray<TSharedPtr<FJsonValue>> Arr;
+	for (const FCustomWeatherPreset& Item : CustomWeatherPresets)
+	{
+		TSharedRef<FJsonObject> Obj = MakeShared<FJsonObject>();
+		Obj->SetStringField(TEXT("name"), Item.Name);
+		TSharedRef<FJsonObject> Vals = MakeShared<FJsonObject>();
+		for (const auto& Pair : Item.Values)
+		{
+			Vals->SetNumberField(Pair.Key, Pair.Value);
+		}
+		Obj->SetObjectField(TEXT("values"), Vals);
+		Arr.Add(MakeShared<FJsonValueObject>(Obj));
+	}
+	FString OutStr;
+	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&OutStr);
+	if (FJsonSerializer::Serialize(Arr, Writer))
+	{
+		const FString FilePath = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("holo"), TEXT("custom_weather_presets.json"));
+		FFileHelper::SaveStringToFile(OutStr, *FilePath);
 	}
 }
 
@@ -3095,16 +4000,15 @@ void FTestPlatformHoloHost::OnResetWeather()
 	{
 		return;
 	}
-	// 恢复默认 belongs to the custom block: the native panel only shows it while
-	// custom is selected. The cockpit shows it always, so a named preset is
-	// switched to custom first -- otherwise the reset would be invisible and its
-	// commit would be refused by CommitCustomWeather.
+	ActiveCustomPresetName.Reset();
 	P->SelectWeather(P->CustomWeatherId());
 	P->ResetCustomWeatherParams();
 }
 
 void FTestPlatformHoloHost::OnWeatherSliderMoved(int32 Slider, float Fraction)
 {
+	CloseWeatherMenu();
+	ActiveCustomPresetName.Reset();
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
 	if (!P.IsValid() || !P->IsBackendReady())
 	{
@@ -3119,9 +4023,6 @@ void FTestPlatformHoloHost::OnWeatherSliderMoved(int32 Slider, float Fraction)
 	{
 		return;
 	}
-	// Moving a knob means the custom block, whatever was selected before. One
-	// switch per drag: SelectWeather leaves the selection on custom, so the guard
-	// is false from the second step on.
 	if (!P->IsCustomWeatherSelected())
 	{
 		P->SelectWeather(P->CustomWeatherId());

@@ -161,3 +161,4 @@ packaged builds. See [`Docs/agent_skills.md`](Docs/agent_skills.md#unreal-mcp-in
   themselves (`acceptance/*.md`, small text) stay tracked: they are the delivery
   gate's contract and the evidence index. `Unreal/CarlaUnreal/.gitignore`
   already ignores the evidence directories; keep it that way.
+- **源码构建必须由用户手动完成**：以后凡是需要编译/构建源码（如 C++ 修改后需要运行 `Build.bat` / Rider 编译等），**不要擅自执行构建**；必须先暂停并明确告知用户需要构建源码，等用户自行构建完成并通知后，再继续后续工作（如刷新资产、跑测试或截屏验证）。

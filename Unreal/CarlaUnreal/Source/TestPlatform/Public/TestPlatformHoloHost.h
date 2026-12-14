@@ -11,6 +11,7 @@
 #include "Widgets/SWidget.h"
 
 class SCanvas;
+class SEditableTextBox;
 class SHoloCardGlow;
 class SHoloSelectionFrame;
 class SHoloTabArt;
@@ -21,6 +22,7 @@ class SImage;
 class STestPlatformUI;
 class STestPlatformHoloShell;
 class STextBlock;
+class SVerticalBox;
 class UTextBlock;
 struct FWeatherParam;
 struct FAlgoParam;
@@ -113,7 +115,21 @@ public:
 	void OnCycleRouteRenderer();
 	void OnSetRacingWidthMode(bool bWorldWidth);
 	void OnSelectVehicle(int32 Slot);
+	void RotateVehicleRing(int32 Delta);
+	int32 MappedVehicleIndex(int32 Slot) const;
+	void BuildWeatherControls(SCanvas& Canvas);
+	void BuildWeatherPopup(SCanvas& Canvas);
+	FText GetCurrentWeatherLabel() const;
+	bool IsCustomWeatherEditable() const;
+	bool IsWeatherMenuOpen() const { return bWeatherMenuOpen; }
+	void ToggleWeatherMenu();
+	void CloseWeatherMenu();
 	void OnSelectWeatherPreset(int32 Index);
+	void OnSelectBuiltInWeather(int32 Index);
+	void OnSelectCustomWeatherMode();
+	void OnSelectSavedWeatherPreset(int32 SavedIndex);
+	void OnCustomWeatherNameChanged(const FText& NewText);
+	void OnConfirmCustomWeather();
 	void OnResetWeather();
 	void OnWeatherSliderMoved(int32 Slider, float Fraction);
 	void OnWeatherSliderReleased(int32 Slider);
@@ -289,6 +305,7 @@ private:
 	 *  badges: both fade in and out instead of blinking. */
 	float TabUnderlineOpacity[3] = { 0.f, 0.f, 0.f };
 	float VehicleBadgeOpacity[8] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+	int32 VehicleRingOffset = 0;
 	/** The header tab that is in force. */
 	int32 ActiveTab = 0;
 	/** The header tab the pointer is over, or INDEX_NONE. */
@@ -366,4 +383,21 @@ private:
 		const TCHAR* ObjectPath, const FVector2D& DrawSize);
 	/** Loads the frames and the four screenshots once. */
 	void LoadMapCardAssets();
+
+	struct FCustomWeatherPreset
+	{
+		FString Name;
+		TMap<FString, float> Values;
+	};
+	TArray<FCustomWeatherPreset> CustomWeatherPresets;
+	bool bCustomWeatherPresetsLoaded = false;
+	FString ActiveCustomPresetName;
+	FString PendingCustomWeatherName;
+	bool bWeatherMenuOpen = false;
+	TSharedPtr<SWidget> WeatherMenuPopup;
+	TSharedPtr<SVerticalBox> WeatherMenuList;
+	TSharedPtr<SEditableTextBox> WeatherNameInput;
+	void LoadCustomWeatherPresets();
+	void SaveCustomWeatherPresets() const;
+	void RebuildWeatherMenuItems();
 };

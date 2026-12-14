@@ -13,7 +13,7 @@
 #   UE_ENGINE_ROOT          UE 引擎根目录，字体目录 = <root>/Engine/Content/Slate/Fonts
 #   TESTPLATFORM_UE_ENGINE  同 UE_ENGINE_ROOT 的备用名
 import json, math, os, sys
-from PIL import Image, ImageDraw, ImageFont, ImageChops
+from PIL import Image, ImageDraw, ImageFont, ImageChops, ImageFilter
 import numpy as np
 from fontTools.ttLib import TTFont
 
@@ -161,6 +161,28 @@ class Layer:
             q = [((x-ox)*SS, (y-oy)*SS) for x, y in pts]
             dr.line(q, fill=fill, width=max(1, int(round(width*SS))), joint='curve')
         self._draw(min(xs)-width, min(ys)-width, max(xs)+width, max(ys)+width, fn)
+    def glow_poly(self, pts, color, width=2.0, blur=4.0):
+        xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+        pad = int(math.ceil(blur * 2.5 + width)) + 4
+        a = max(0, int(math.floor(min(xs))) - pad); b = max(0, int(math.floor(min(ys))) - pad)
+        c = min(self.w, int(math.ceil(max(xs))) + pad); d = min(self.h, int(math.ceil(max(ys))) + pad)
+        if c <= a or d <= b: return
+        t = Image.new('RGBA', ((c-a)*SS, (d-b)*SS), (0,0,0,0))
+        q = [((x-a)*SS, (y-b)*SS) for x, y in pts]
+        ImageDraw.Draw(t).line(q + [q[0]], fill=color, width=max(1, int(round(width*SS))), joint='curve')
+        t = t.filter(ImageFilter.GaussianBlur(blur * SS))
+        self.im.alpha_composite(t, dest=(a*SS, b*SS))
+    def glow_line(self, pts, color, width=2.0, blur=4.0):
+        xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+        pad = int(math.ceil(blur * 2.5 + width)) + 4
+        a = max(0, int(math.floor(min(xs))) - pad); b = max(0, int(math.floor(min(ys))) - pad)
+        c = min(self.w, int(math.ceil(max(xs))) + pad); d = min(self.h, int(math.ceil(max(ys))) + pad)
+        if c <= a or d <= b: return
+        t = Image.new('RGBA', ((c-a)*SS, (d-b)*SS), (0,0,0,0))
+        q = [((x-a)*SS, (y-b)*SS) for x, y in pts]
+        ImageDraw.Draw(t).line(q, fill=color, width=max(1, int(round(width*SS))), joint='curve')
+        t = t.filter(ImageFilter.GaussianBlur(blur * SS))
+        self.im.alpha_composite(t, dest=(a*SS, b*SS))
     def dash(self, pts, fill, width, on, off):
         # polyline dashed
         segs = []
@@ -290,26 +312,42 @@ def add_para(region, t, x, y, w, h, px, color, mono=False):
 
 # ---------------- shared shape helpers ----------------
 def holo_panel(L, w, h, c=10, fill=GLASS, border=BORDER_GLOW, bw=1.0):
-    L.poly([(c,0),(w,0),(w,h-c),(w-c,h),(0,h),(0,c)], fill=fill, outline=border, width=bw)
-    L.poly([(0,c),(c,0),(c+3,0),(0,c+3)], fill=col(CYAN))
-    L.poly([(w,h-c),(w-c,h),(w-c-3,h),(w,h-c-3)], fill=col(TEAL))
+    pts = [(c,0),(w,0),(w,h-c),(w-c,h),(0,h),(0,c)]
+    # 外投影 + 纯净深海黑蓝磨砂基底（Alpha 68%~76%，避免过透被底图冲脏）
+    L.glow_poly([(x, y + 6.0) for (x, y) in pts], Q('#8c000000'), width=4.0, blur=8.0)
+    L.grad_poly(pts, [(0.0, Q('#ae071324')), (0.45, Q('#ba050e1c')), (1.0, Q('#c4040b16'))], yr=(0.0, float(h)))
+    # 极窄内发光（宽 10px，极淡青色 8%）
+    L.glow_poly(pts, Q('#1422d3ee'), width=6.0, blur=4.5)
+    # 常规青绿玻璃边框 + 顶部高光描边（#B4F5FF 65% -> #22D3EE 15%）
+    L.poly(pts, outline=Q('#592dd4bf'), width=bw)
+    L.line([(c + 2.0, 0.8), (w * 0.55, 0.8)], Q('#a6b4f5ff'), 1.1)
+    L.line([(w * 0.55, 0.8), (w - 2.0, 0.8)], Q('#3822d3ee'), 1.0)
+    # 精致发光折角点缀
+    L.glow_line([(0.5, c + 12.0), (0.5, c), (c, 0.5), (c + 14.0, 0.5)], Q('#7822d3ee'), width=2.0, blur=2.0)
+    L.line([(0.5, c + 12.0), (0.5, c), (c, 0.5), (c + 14.0, 0.5)], Q('#d080f2ff'), 1.4)
+    L.glow_line([(w - c - 14.0, h - 0.5), (w - c, h - 0.5), (w - 0.5, h - c), (w - 0.5, h - c - 12.0)], Q('#662dd4bf'), width=2.0, blur=2.0)
+    L.line([(w - c - 14.0, h - 0.5), (w - c, h - 0.5), (w - 0.5, h - c), (w - 0.5, h - c - 12.0)], col(TEAL), 1.4)
 
 def pill(L, x, y, w, h, active=False, teal=False, amber=False, muted=False):
     if active:
-        fill = Q('#29f59e0b') if amber else (Q('#2a2dd4bf') if teal else Q('#4022d3ee'))
+        fill = Q('#36f59e0b') if amber else (Q('#332dd4bf') if teal else Q('#4a22d3ee'))
         border = col(AMBER_L) if amber else (col(TEAL) if teal else col(CYAN))
-        bw = 1.2
+        glow_c = Q('#66f59e0b') if amber else (Q('#662dd4bf') if teal else Q('#7022d3ee'))
+        bw = 1.3
     else:
-        fill = Q('#bf050e1a') if muted else Q('#d1061322')
-        border = Q('#3a56738c') if muted else Q('#6122d3ee')
+        fill = Q('#70050e1a') if muted else Q('#7e061626')
+        border = Q('#4a56738c') if muted else Q('#7022d3ee')
+        glow_c = None
         bw = 1.0
+    if glow_c:
+        L.glow_poly([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], glow_c, width=1.8, blur=2.5)
     L.rrect(x, y, w, h, 3, fill=fill, outline=border, width=bw)
     if active:
         return col(AMBER_L) if amber else (col(TEAL) if teal else col(T_WHITE))
     return col(T_SUB) if muted else col(T_MAIN)
 
 def seg_ctrl(L, x, y, w, h, items, sel, region, mono=False):
-    L.rrect(x, y, w, h, 3, fill=Q('#e6040c18'), outline=Q('#3822d3ee'), width=1)
+    L.rrect(x, y, w, h, 3, fill=Q('#76040c18'), outline=Q('#3822d3ee'), width=1)
     n = len(items); iw = (w-2)/n
     for i, it in enumerate(items):
         ix = x + 1 + i*iw; iy = y + 1; ih = h - 2
@@ -335,7 +373,7 @@ def section_title(L, x, y, num, cn, en, region):
 
 def trapezoid(L, x, y, w, h, inset):
     pts = [(x,y),(x+w,y),(x+w-inset,y+h),(x+inset,y+h)]
-    L.grad_poly(pts, [(0.0, Q('#eb0e2640')), (1.0, Q('#f0061222'))])
+    L.grad_poly(pts, [(0.0, Q('#ba071324')), (1.0, Q('#c8040b16'))])
     L.poly(pts, outline=BORDER_GLOW, width=1.0)
     L.line([(x+inset, y+h-0.5), (x+w-inset, y+h-0.5)], BORDER_BRIGHT, 1.8)
 
@@ -343,11 +381,15 @@ def para_button(L, x, y, w, h, primary):
     dx = h * 0.287
     pts = [(x+dx,y),(x+w,y),(x+w-dx,y+h),(x,y+h)]
     if primary:
-        stops = [(0.0, Q('#6122d3ee')), (1.0, Q('#852dd4bf'))]
+        L.glow_poly(pts, Q('#aa22d3ee'), width=3.2, blur=5.0)
+        stops = [(0.0, Q('#8822d3ee')), (1.0, Q('#b52dd4bf'))]
         L.grad_poly(pts, stops, diag=True)
-        L.poly(pts, outline=col(CYAN), width=1.6)
+        L.poly(pts, outline=Q('#e8c8fbff'), width=1.8)
+        L.line([(x+dx+4.0, y+1.2), (x+w-4.0, y+1.2)], Q('#80ffffff'), 1.0)
     else:
-        L.poly(pts, fill=Q('#d908182a'), outline=Q('#8c22d3ee'), width=1.0)
+        L.glow_poly(pts, Q('#4422d3ee'), width=1.8, blur=3.0)
+        L.grad_poly(pts, [(0.0, Q('#740a1d32')), (1.0, Q('#84061220'))], yr=(float(y), float(y+h)))
+        L.poly(pts, outline=Q('#a822d3ee'), width=1.15)
 
 def magnifier(L, cx, cy, r, color, width=1.3):
     L.circle(cx, cy, r, outline=color, width=width)

@@ -71,19 +71,18 @@ DEFAULT_VEHICLES = [
 DEFAULT_PORT = 2031
 MAP_NAME = 'Town10HD_Opt'
 
-# 每帧 246x98，宽高比 2.51（座舱车辆槽 123.4x49 设计像素的 2 倍）。
-FRAME_W, FRAME_H = 246, 98
-FRAMES = 24
-# 车占画面宽度的目标比例（最宽的那一帧）。
-FILL_W = 0.80
-# 竖向最多占画面的比例（超了就换更低的俯角）。
-FILL_V_MAX = 0.96
-# 俯角候选，从低到高试：俯角越低，地面摊在画面上的竖向像素越少，
-# 车上下留白越足（实测竖向占比 0.94 -> 0.81）。
-ELEVATIONS = (6.0, 8.0, 10.0, 12.0, 14.0)
+# 每帧 170x102，48 帧横排总长 8160x102（<= UE5 8192 贴图上限），宽高比 1.667。
+FRAME_W, FRAME_H = 170, 102
+FRAMES = 48
+# 车占画面宽/高的目标比例（同时约束横向与竖向，保证 26° 高俯角也能完整进框）。
+FILL_W = 0.84
+# 竖向最多占画面的比例（超了就退远一点或降一级俯角）。
+FILL_V_MAX = 0.92
+# 俯角候选：首选 26° 契合 45° 倾斜的环形底座，同时保留立体感与车轮贴地细节。
+ELEVATIONS = (26.0, 24.0, 22.0)
 DEFAULT_FOV = 40.0
-# 车在画面里的相对朝向：第 0 帧是前 3/4。
-BASE_OFFSET_DEG = 45.0
+# 车在画面里的相对朝向：第 0 帧车头正对镜头，+Δ° 车头偏向屏幕右侧，-Δ° 偏向屏幕左侧。
+BASE_OFFSET_DEG = 0.0
 # 车身像素的平均亮度下限：车停在楼影子里会拍成一团黑，座舱里根本看不清。
 BRIGHT_MIN = 95.0
 # 遮挡判据：某一帧的车身像素只有相邻两帧均值的这个比例，就算被挡住了。
@@ -254,35 +253,41 @@ def plan_shot(points, center, front_az, fov, frames):
     3) 竖向超框就换一个更低的俯角重来。
     """
     focal = (FRAME_W * 0.5) / math.tan(math.radians(fov) * 0.5)
-    target = FILL_W * FRAME_W
+    target_w = FILL_W * FRAME_W
+    target_v = FILL_V_MAX * FRAME_H
     best = None
     for elev in ELEVATIONS:
-        def widest(dist):
-            """24 帧里的最大水平跨度（像素）。"""
+        def max_extents(dist):
+            """全帧最大横向与竖向跨度（像素）。"""
             wmax = 0.0
+            vmax0 = 0.0
             for i in range(frames):
                 az = front_az + BASE_OFFSET_DEG + i * 360.0 / frames
                 cam, yaw = cam_pose(center, az, dist, elev)
                 pts = project_points(points, cam, yaw, -elev, FRAME_W, FRAME_H, focal)
                 if pts is None:
                     return None
-                u0, _, u1, _ = extent_of(pts)
+                u0, v0, u1, v1 = extent_of(pts)
                 wmax = max(wmax, u1 - u0)
-            return wmax
+                vmax0 = max(vmax0, v1 - v0)
+            return wmax, vmax0
         lo, hi = 3.0, 40.0
         for _ in range(40):
             mid = 0.5 * (lo + hi)
-            w = widest(mid)
-            if w is None:
-                break
-            if w > target:
+            ext = max_extents(mid)
+            if ext is None:
+                lo = mid
+                continue
+            mw, mv = ext
+            if mw > target_w or mv > target_v:
                 lo = mid
             else:
                 hi = mid
         dist = hi
-        w = widest(dist)
-        if w is None:
+        ext = max_extents(dist)
+        if ext is None:
             continue
+        w = ext[0]
         # 逐帧把车摆正，再看竖向占多少（相机的位置始终不动，只转镜头）。
         vmax = 0.0
         offmax = 0.0
@@ -769,7 +774,7 @@ def render_vehicle(world, bp_id, out_dir, fov, frames, log):
             frames_rgba.append(compose(rgb, mask))
             covers.append(float(mask.sum()) / (FRAME_W * FRAME_H))
             wfills.append((u1 - u0) / FRAME_W)
-            if i in (0, 6, 12):
+            if i in (0, 6, 42):
                 save_png(Image.fromarray(frames_rgba[-1]),
                          os.path.join(out_dir, '%s_frame%d.png' % (bp_id, i)))
         strip = np.concatenate(frames_rgba, axis=1)

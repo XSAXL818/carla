@@ -68,6 +68,8 @@ EXPECTED_TEXT_COUNT = 140
 
 TEX = {}
 HS = {}
+BAY_QUADS = {}
+LABEL_ANGLES = {}
 
 def save(name, im):
     TEX[name] = im
@@ -192,30 +194,43 @@ def view_trap_poly():
 def gen_bg():
     w, h = 1920, 1080
     arr = np.zeros((h, w, 4), dtype=np.float32)
-    stops = [(0.0, _Ccol('#0c223a')), (0.55, _Ccol('#081626')), (1.0, _Ccol('#040b14'))]
+    # 黑曜石深蓝基底（#030914 -> #051222，暗黑蓝占比 >85%，避免亮青叠加亮背景发灰）
+    stops = [(0.0, _Ccol('#030914')), (0.55, _Ccol('#040d1a')), (1.0, _Ccol('#051222'))]
     ys = np.linspace(0, 1, h, endpoint=False)
     for ch in range(3):
         arr[:, :, ch] = np.interp(ys, [s[0] for s in stops], [s[1][ch] for s in stops])[:, None]
-    arr[:, :, 3] = 255
+    # 极克制的环境微光（仅作深层氛围，不抢卡片前景）
+    yy, xx = np.mgrid[0:h, 0:w]
+    def add_glow_pool(gx, gy, rx, ry, rgb, strength):
+        d2 = ((xx - gx) / rx) ** 2 + ((yy - gy) / ry) ** 2
+        g = np.exp(-2.4 * d2) * strength
+        for ch in range(3):
+            arr[:, :, ch] += rgb[ch] * g
+    add_glow_pool(930.0, 40.0, 460.0, 110.0, (24.0, 175.0, 215.0), 0.08)
+    add_glow_pool(934.0, 420.0, 620.0, 360.0, (20.0, 145.0, 195.0), 0.06)
+    # Top-Heavy Scrim：上半区压暗亮天空（72%->58%），下半区保留海面/城景通透感（56%->48%）
+    alpha_stops = [(0.0, 184.0), (0.35, 166.0), (0.70, 142.0), (1.0, 128.0)]
+    arr[:, :, 3] = np.interp(ys, [s[0] for s in alpha_stops], [s[1] for s in alpha_stops])[:, None]
     im = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGBA')
     ov = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
     step = 44; cx = w / 2; cy = h * 0.42; maxR = math.sqrt(cx * cx + cy * cy)
     for x in range(0, w + 1, step):
-        a = 0.05 * (1 - abs(x - cx) / maxR) * 0.5
+        a = 0.04 * (1 - abs(x - cx) / maxR) * 0.50
         if a > 0: d.line([(x, 0), (x, h)], fill=col(CYAN, a), width=1)
     for y in range(0, h + 1, step):
-        a = 0.05 * (1 - abs(y - cy) / (h / 2)) * 0.5
+        a = 0.04 * (1 - abs(y - cy) / (h / 2)) * 0.50
         if a > 0: d.line([(0, y), (w, y)], fill=col(CYAN, a), width=1)
     im.alpha_composite(ov)
-    arr = np.asarray(im).copy()
-    # 开洞 = 视口内框的四边内凹曲线多边形（4x 超采样抗锯齿）：和 gen_viewport
-    # 用同一份曲线，3D 画面严丝合缝且曲面边缘无锯齿。
+    arr = np.asarray(im).copy().astype(np.float32)
+    # 开洞 + 边缘羽化（14px 高斯羽化，靠近视口柔和过渡至完全透明）
     _, inner = view_body_polys()
     hole_ss = Image.new('L', (w * SS, h * SS), 0)
     ImageDraw.Draw(hole_ss).polygon([((VIEW_RX + x) * SS, (VIEW_RY + y) * SS) for x, y in inner], fill=255)
     hole = hole_ss.resize((w, h), Image.LANCZOS)
-    hole_f = np.asarray(hole, dtype=np.float32) / 255.0
+    feather = hole.filter(ImageFilter.GaussianBlur(10.0))
+    hole_f = np.maximum(np.asarray(hole, dtype=np.float32) / 255.0,
+                        np.asarray(feather, dtype=np.float32) / 255.0 * 0.72)
     arr[:, :, 3] = np.clip(arr[:, :, 3] * (1.0 - hole_f), 0.0, 255.0)
     im = Image.fromarray(arr.astype(np.uint8), 'RGBA')
     save('T_HoloBg', im)
@@ -266,7 +281,14 @@ def gen_header():
     # 下划线不能烤进贴图（选中项要能换），由座舱运行时画；文字必须是 UMG 的
     # 文本块（要能换颜色与字重），就地用上面那三个空出来的文本块（T000..T002）。
     bx, bw = 650, 560
+    t_pts = [(bx, 1), (bx + bw, 1), (bx + bw - 22, 53), (bx + 22, 53)]
+    L.glow_poly(t_pts, Q('#6022d3ee'), width=2.4, blur=4.0)
     trapezoid(L, bx, 1, bw, 52, 22)
+    L.glow_line([(bx + 26, 52.5), (bx + bw - 26, 52.5)], Q('#b822d3ee'), width=2.4, blur=3.5)
+    L.line([(bx + 36, 52.5), (bx + bw - 36, 52.5)], Q('#d0a5f3ff'), 1.5)
+    # 顶栏翼展科幻细导光条
+    L.line([(330, 27), (bx - 16, 27)], Q('#3a22d3ee'), 1.0)
+    L.line([(bx + bw + 16, 27), (1560, 27)], Q('#3a22d3ee'), 1.0)
     add_text('Header', 'CARLA 自动驾驶云端仿真测试中心', bx, 19, H1, H1C, bold=True, align='C', w=bw)
     # 顶栏的 SERVER 行：这里只放一个不说谎的占位。真实端点与连接状态由后端上报，
     # 运行时由 TestPlatformHoloHost::RefreshTexts() 用 SetText 覆盖（格式
@@ -306,10 +328,12 @@ def gen_left():
     w, h = 368, 972
     RX, RY = 30, 86
     L = Layer(w, h)
-    # 方案 B：去掉左栏整列外框，只保留标题行、一条细强调线，让下面的地图卡独立悬浮。
+    # 方案 B：去掉左栏整列外框，只保留标题行、一条发光青绿细强调线，让下面的地图卡独立悬浮。
     title_start = len(TEXTS)
     section_title2(L, 4, 4, '01', '地图卡片', 'Left', 'MAP CARDS')
-    L.line([(4, 42), (354, 42)], Q('#3822d3ee'), 1.0)
+    L.glow_line([(4, 40), (220, 40)], Q('#5522d3ee'), width=1.8, blur=2.5)
+    L.line([(4, 40), (230, 40)], Q('#9922d3ee'), 1.2)
+    L.line([(230, 40), (354, 40)], Q('#2822d3ee'), 1.0)
     keep_visible = {title_start, title_start + 1}
 
     # the search box's caption (the box itself is gone)
@@ -363,13 +387,23 @@ def gen_cards():
     stay empty in the middle: the cockpit draws the screenshot and the label
     on top of it. Two variants: the dim one, and the selected one.
     """
-    w, h = 708, 488   # 2x of the 354x244 card in design space
-    for name, fill, stroke in (
-        ('T_MapCardIdle', '#d006101e', '#3822d3ee'),
-        ('T_MapCardActive', '#e00a2038', '#ff22d3ee'),
-    ):
+    w, h = 652, 396   # 2x of the 326x198 idle card in design space
+    for name, active in (('T_MapCardIdle', False), ('T_MapCardActive', True)):
         L = Layer(w, h)
-        L.rrect(2, 2, w - 4, h - 4, 8, fill=Q(fill), outline=Q(stroke), width=3)
+        pts = [(12, 3), (w - 3, 3), (w - 3, h - 12), (w - 12, h - 3), (3, h - 3), (3, 12)]
+        if active:
+            L.grad_poly(pts, [(0.0, Q('#ae0a223a')), (0.5, Q('#b8061426')), (1.0, Q('#c4040d1a'))], yr=(3.0, float(h - 3)))
+            L.poly(pts, outline=Q('#ff38e8ff'), width=3.2)
+            L.line([(22, 4.5), (w - 14, 4.5)], Q('#b0c8fbff'), 1.6)
+            # 选中卡内侧四角折角光标
+            L.line([(6, 38), (6, 14), (14, 6), (42, 6)], Q('#ffffffff'), 2.6)
+            L.line([(w - 42, 6), (w - 6, 6), (w - 6, 38)], Q('#d022d3ee'), 2.2)
+            L.line([(6, h - 38), (6, h - 6), (42, h - 6)], Q('#d022d3ee'), 2.2)
+            L.line([(w - 42, h - 6), (w - 14, h - 6), (w - 6, h - 14), (w - 6, h - 38)], Q('#ffffffff'), 2.6)
+        else:
+            L.grad_poly(pts, [(0.0, Q('#a6071324')), (1.0, Q('#b8040b16'))], yr=(3.0, float(h - 3)))
+            L.poly(pts, outline=Q('#4e22d3ee'), width=2.2)
+            L.line([(18, 4.5), (w - 14, 4.5)], Q('#2822d3ee'), 1.0)
         save(name, L.finish())
 
 
@@ -387,24 +421,30 @@ def gen_viewport():
     # 4x 超采样开洞完全同源。
     oe, _ = view_curve_edges()
     outer, inner = view_body_polys()
-    L.poly(outer, outline=Q('#8c22d3ee'), width=1.5)
-    L.poly(inner, outline=Q('#382dd4bf'), width=1.0)
+    L.glow_poly(outer, Q('#6822d3ee'), width=2.8, blur=4.5)
+    L.poly(outer, outline=Q('#aa22d3ee'), width=1.6)
+    L.poly(inner, outline=Q('#482dd4bf'), width=1.0)
     # ---- 底部向下凸的梯形：02 标题的底板 --------------------------------
     # 梯形上沿贴着底边外框曲线，只画左斜边、底边、右斜边，避免重描曲线接缝。
     trap = view_trap_poly()
-    L.poly(trap, fill=Q('#e6081424'))
-    L.line([trap[0], trap[-1], trap[-2], trap[-3]], Q('#8c22d3ee'), 1.5)
+    L.grad_poly(trap, [(0.0, Q('#740c243e')), (1.0, Q('#84061222'))], yr=(TRAP_BOTTOM_Y - 38.0, TRAP_BOTTOM_Y))
+    L.glow_line([trap[0], trap[-1], trap[-2], trap[-3]], Q('#7822d3ee'), width=2.2, blur=3.2)
+    L.line([trap[0], trap[-1], trap[-2], trap[-3]], Q('#b822d3ee'), 1.6)
     for path in [
         oe['left'][-8:] + oe['top'][:8],
         oe['top'][-8:] + oe['right'][:8],
         oe['right'][-8:] + oe['bottom'][:8],
         oe['bottom'][-8:] + oe['left'][:8],
     ]:
-        L.line(path, col(CYAN), 2.6)
+        L.glow_line(path, Q('#9022d3ee'), width=3.0, blur=3.0)
+        L.line(path, Q('#e0b8fbff'), 2.2)
     # 顶边与左右两侧中心向内凹处加一段青色微光强调。
+    L.glow_line(oe['top'][14:35], Q('#7822d3ee'), width=2.4, blur=2.8)
     L.line(oe['top'][14:35], col(CYAN), 1.8)
-    L.line(oe['left'][15:34], Q('#a822d3ee'), 2.2)
-    L.line(oe['right'][15:34], Q('#a822d3ee'), 2.2)
+    L.glow_line(oe['left'][15:34], Q('#8022d3ee'), width=2.6, blur=3.0)
+    L.line(oe['left'][15:34], Q('#d080f2ff'), 2.0)
+    L.glow_line(oe['right'][15:34], Q('#8022d3ee'), width=2.6, blur=3.0)
+    L.line(oe['right'][15:34], Q('#d080f2ff'), 2.0)
     # 「地图预览口」按用户要求移除，保留 T030 索引契约并标记 hidden=True。
     t = '地图预览口'
     tw = measure(t, H3, True) + 30
@@ -464,116 +504,245 @@ def gen_viewport():
 
 # =============== 4. pedestal ===============
 def gen_pedestal():
-    # 车辆卡从 112 加高到 150：多出的 38px 是一条标题带（和 03/04/05/06
-    # 一样的编号 + 中文标题），展台本身往下挪，形状不变。
-    w, h = 1012, 148
-    RX, RY = 428, 696
+    # 进一步放大展台与车体（h=202, y=678..880，与下方 Weather y=902 保留 22px 呼吸间距），
+    # 让车体相对扇形平台更饱满。
+    w, h = 1012, 202
+    RX, RY = 428, 678
     L = Layer(w, h)
     names = ['Tesla Model 3', 'Lincoln MKZ', 'Audi TT', 'Mercedes Coupé', 'Nissan Patrol', 'Dodge Charger', 'MINI Cooper', 'Kia Niro']
-    slotW = (w - 24 - 28) / 8.0
-    # 一个槽位 = 车图 39 + 平台 9 + 车名 19。
-    SLOT_H = 67.0
-    PIC_H = 39.0
-    # 弧形：两端 bottom=116，中间 140，与梯形下沿及 03 气象卡之间各留足呼吸间距。
-    def bottom_of(i):
-        t = (i - 3.5) / 3.5
-        return 116.0 + 24.0 * (1.0 - t * t)
+    PIC_H = 110.0
+
+    # 真实 3D 圆环（16 等分取前侧 8 份）+ 俯仰 45° 透视投影：
+    # A 面 = 圆环顶面（8 块透视扇形基地，铺满车辆）；
+    # B 面 = 加厚后的外弧正立面（8 块各自按弧线切向倾斜的车名铭牌区）。
+    R_in, R_out = 2.46, 2.84
+    span_deg = 22.2
+    yc, zc = 1.35, 4.18
+    pitch_deg = 45.0
+    fov = 1000.0
+    thk = 0.072
+    p_rad = math.radians(pitch_deg)
+
+    def raw_proj(r, th_deg, y=0.0):
+        th = math.radians(th_deg)
+        X, Y, Z = r * math.sin(th), y, r * math.cos(th)
+        dx, dy, dz = X, Y - yc, Z - zc
+        cam_x = dx
+        cam_y = dy * math.cos(p_rad) - dz * math.sin(p_rad)
+        cam_z = -dy * math.sin(p_rad) - dz * math.cos(p_rad)
+        return w * 0.5 + fov * cam_x / cam_z, -fov * cam_y / cam_z
+
+    dy_off = (h - 4.0) - raw_proj(R_out, 0.0, -thk)[1]
+    def P(r, th_deg, y=0.0):
+        sx, sy = raw_proj(r, th_deg, y)
+        return (sx, sy + dy_off)
+
+    arc_ths = [-span_deg + 2.0 * span_deg * k / 64.0 for k in range(65)]
+    ths = [-span_deg + 2.0 * span_deg * k / 8.0 for k in range(9)]
+
+    in_top_lr = [P(R_in, t, 0.0) for t in arc_ths]
+    out_top_lr = [P(R_out, t, 0.0) for t in arc_ths]
+    out_bot_lr = [P(R_out, t, -thk) for t in arc_ths]
+    out_top_rl = list(reversed(out_top_lr))
+    out_bot_rl = list(reversed(out_bot_lr))
+
+    # 1) B 面底缘柔和向下投影 + 霓虹微光（拉开悬浮展台与下方 03 控制仓的 Z 轴层次）
+    shadow_lr = [(x, y + 6.5) for x, y in out_bot_lr]
+    L.glow_line(shadow_lr, Q('#8a000000'), width=10.0, blur=7.0)
+    glow_lr = [(x, y + 2.2) for x, y in out_bot_lr]
+    L.line(glow_lr, Q('#2622d3ee'), 4.0)
+
+    # 2) 左右两侧 3D 剖切端面（把圆环的厚度立起来）
+    for end_th in (ths[0], ths[-1]):
+        end_quad = [
+            P(R_in, end_th, 0.0),
+            P(R_out, end_th, 0.0),
+            P(R_out, end_th, -thk),
+            P(R_in, end_th, -thk),
+        ]
+        L.poly(end_quad, fill=Q('#5c104960'), outline=Q('#7822d3ee'), width=1.15)
+
+    # 3) B 面连续弧形正立面（高约 24px 的深青玻璃铭牌带）
+    L.grad_poly(
+        out_top_lr + out_bot_rl,
+        [(0.0, Q('#7c0c2e48')), (0.5, Q('#88071d32')), (1.0, Q('#94051324'))],
+        yr=(out_top_lr[0][1], out_bot_lr[32][1]),
+    )
+    # 8 块 B 面铭牌内部微弱透视框
+    for i in range(8):
+        tl, tr = ths[i] + 0.30, ths[i + 1] - 0.30
+        b_ths = [tl + (tr - tl) * (k / 8.0) for k in range(9)]
+        b_top = [P(R_out, t, -0.008) for t in b_ths]
+        b_bot = [P(R_out, t, -thk + 0.008) for t in reversed(b_ths)]
+        b_poly = b_top + b_bot
+        L.grad_poly(
+            b_poly,
+            [(0.0, Q('#2422d3ee')), (0.5, Q('#1022d3ee')), (1.0, Q('#182dd4bf'))],
+            yr=(min(p[1] for p in b_poly), max(p[1] for p in b_poly)),
+        )
+        L.poly(b_poly, outline=Q('#3822d3ee'), width=0.8)
+
+    L.glow_line(out_top_lr, Q('#9622d3ee'), width=3.0, blur=3.5)
+    L.line(out_top_lr, Q('#f080f2ff'), 2.2)
+    L.glow_line(out_bot_lr, Q('#602dd4bf'), width=2.4, blur=3.0)
+    L.line(out_bot_lr, Q('#a02dd4bf'), 1.3)
+
+    # 4) A 面圆环连续顶面（深色全息玻璃基座 + 内弧亮边 + 内侧同心引导线）
+    L.grad_poly(
+        in_top_lr + out_top_rl,
+        [(0.0, Q('#680b2742')), (0.55, Q('#78081b30')), (1.0, Q('#8605101e'))],
+        yr=(in_top_lr[0][1], out_top_lr[32][1]),
+    )
+    L.line(in_top_lr, Q('#7022d3ee'), 1.3)
+    r_guide = R_in + 0.07 * (R_out - R_in)
+    L.line([P(r_guide, t, 0.0) for t in arc_ths], Q('#3622d3ee'), 0.8)
+
+    # 5) 8 块 A 面透视扇形基地面板（去掉车前横线，让车完整占据整个扇形平台）
+    r_pad = 0.011
+    th_pad = 0.28
+    r_bay_in = R_in + r_pad
+    r_bay_out = R_out - r_pad
+    for i in range(8):
+        th_l = ths[i] + th_pad
+        th_r = ths[i + 1] - th_pad
+        b_ths = [th_l + (th_r - th_l) * (k / 8.0) for k in range(9)]
+        bay_in_pts = [P(r_bay_in, t, 0.0) for t in b_ths]
+        bay_out_pts = [P(r_bay_out, t, 0.0) for t in reversed(b_ths)]
+        bay_poly = bay_in_pts + bay_out_pts
+        L.grad_poly(
+            bay_poly,
+            [(0.0, Q('#3422d3ee')), (0.48, Q('#1822d3ee')), (1.0, Q('#0a08182a'))],
+            yr=(min(p[1] for p in bay_poly), max(p[1] for p in bay_poly)),
+        )
+        L.poly(bay_poly, outline=Q('#6822d3ee'), width=1.05)
+
+    # 6) 7 条放射状分割缝，A 面斜线 + B 面垂线贯通
+    for k in range(1, 8):
+        tk = ths[k]
+        L.line([P(R_in, tk, 0.0), P(R_out, tk, 0.0)], Q('#7822d3ee'), 1.3)
+        L.line([P(R_out, tk, 0.0), P(R_out, tk, -thk)], col(CYAN), 1.6)
+
+    # 车辆铺满 A 面；车名搬到 B 面并随各自扇区前缘切向旋转。
+    r_car_x = R_in + 0.54 * (R_out - R_in)
+    r_car_y = R_in + 0.86 * (R_out - R_in)
+    q_r_pad = 0.015
+    q_th_pad = 0.32
+    bw2 = measure('Selected', C, True, True) + 12
+
     for i, nm in enumerate(names):
-        x0 = 12 + i * (slotW + 4)
         sel = (i == 0)
-        bottom = bottom_of(i); top2 = bottom - SLOT_H
-        bw2 = measure('Selected', C, True, True) + 12
-        pw2 = slotW * 0.72
-        px = x0 + (slotW - pw2) / 2
-        cx = x0 + slotW / 2.0
-        # 每辆车脚下的平台：一个椭圆，压在车图下沿上。车图是运行时贴上去的，
-        # 会盖住椭圆的上半截，看上去就是车站在平台上。
-        L.ellipse(cx, top2 + PIC_H + 2.0, slotW * 0.44, 5.0,
-                  fill=Q('#b80b243c'), outline=Q('#4722d3ee'), width=1.0)
-        L.ellipse(cx, top2 + PIC_H + 2.0, slotW * 0.30, 2.6, fill=Q('#3822d3ee'))
+        th_l, th_r = ths[i], ths[i + 1]
+        th_m = 0.5 * (th_l + th_r)
+        cx = P(r_car_x, th_m, 0.0)[0]
+        cy_car = P(r_car_y, th_m, 0.0)[1]
+        bw_mid = P(r_car_x, th_r, 0.0)[0] - P(r_car_x, th_l, 0.0)[0]
+        top2 = cy_car - PIC_H
+        slotW_i = bw_mid - 2.0
+        slotX = cx - slotW_i * 0.5
+        y_bot_max = max(P(R_out, th_l, -thk)[1], P(R_out, th_r, -thk)[1], P(R_out, th_m, -thk)[1])
+        slotH_i = max(y_bot_max - top2, PIC_H + 24.0)
+        pw2 = slotW_i * 0.72
+        px = slotX + (slotW_i - pw2) / 2.0
+
+        # 车辆实际绘制高度（受宽高比 170/102 与放大后槽宽限制），让 Selected 徽章紧贴车顶
+        vis_h = min(PIC_H, (slotW_i * 1.28) / (170.0 / 102.0))
+        badge_y = cy_car - vis_h - 10.0
+
+        # B 面铭牌中心与斜率：按外弧段 [th_l, th_r] 切向旋转文字
+        btl, btr = P(R_out, th_l, 0.0), P(R_out, th_r, 0.0)
+        b_len = math.hypot(btr[0] - btl[0], btr[1] - btl[1])
+        b_ang = math.degrees(math.atan2(btr[1] - btl[1], btr[0] - btl[0]))
+        bm_x, bm_y = P(R_out, th_m, -0.50 * thk)
+
         if sel:
-            # 第 0 格这两条登记就地改成车辆台的编号与标题：「02 车辆模型选中」。
-            # 它们原本是烤死的「Selected」徽章文本和槽里的「3D SLOT」占位
-            # 药丸 —— 徽章现在由运行时画（Slate 控件），车图是运行时贴的
-            # flipbook，两条登记都空着。140 条文本是索引契约：不能新增、
-            # 不能删除，只能改内容，所以编号用「Selected」那条、标题用
-            # 「3D SLOT」那条。
-            # 标题走 section_title2 —— 和 01/03/04/05/06 同一个入口、同一
-            # 套样式（编号 H2 青绿等宽粗体，中文 H2 近白粗体），不再自己
-            # 另立一档字号。
-            # 区域是 Viewport：标题现在骑在视口底部那个向下凸的梯形里，坐标是
-            # 视口局部坐标，水平居中。登记顺序不能动（140 条索引契约），所以这条
-            # 调用仍然在第 0 格里发出来。
+            # 第 0 格这两条登记就地改成车辆台的编号与标题：「02 主车模型配置」。
+            # 140 条文本是索引契约：不能新增、不能删除，只能改内容与顺序位置。
             section_title2(L, 0, 592.15, '02', '主车模型配置', 'Viewport',
                            center_x=(TRAP_TOP_X[0] + TRAP_TOP_X[1]) / 2.0)
         else:
-            # 槽里那块「3D SLOT」占位药丸去掉了（运营方的要求）：真车的渲染图
-            # 由座舱运行时画在槽里（flipbook）。登记保留（索引契约），只打
-            # hidden 标记。
             add_text('Pedestal', '3D SLOT', px, top2 + 22, C, CC, mono=True, align='C', w=pw2, hidden=True)
-        # 车名的颜色由运行时按当前主车刷（SetEmphasis），贴图里不再烤死。
-        add_text('Pedestal', nm, x0, bottom - 9, B1, B2C, align='C', w=slotW)
-        hs('VehicleSlot%d' % i, RX, RY, x0, top2, slotW, SLOT_H)
-        # 真车图片画在平台上方这一块（平台和名字在它下面）。
-        hs('HoloVehicleImage%d' % i, RX, RY, x0, top2, slotW, PIC_H)
-        # 「Selected」徽章在槽的上沿（运行时的 Slate 徽章画在这里）。
-        hs('HoloVehicleBadge%d' % i, RX, RY, x0 + slotW - bw2, top2 - 11, bw2, 15)
+
+        # 车名落在 B 面加厚立面上，角度随扇区切向（颜色仍由运行时 SetEmphasis 刷）。
+        add_text('Pedestal', nm, bm_x - b_len * 0.5, bm_y, B2, B2C, align='C', w=b_len)
+        TEXTS[-1]['rot'] = round(b_ang, 2)
+        LABEL_ANGLES[i] = round(b_ang, 2)
+
+        hs('VehicleSlot%d' % i, RX, RY, slotX, top2, slotW_i, slotH_i)
+        hs('HoloVehicleImage%d' % i, RX, RY, slotX, top2, slotW_i, PIC_H)
+        hs('HoloVehicleBadge%d' % i, RX, RY, slotX + slotW_i - bw2, badge_y, bw2, 15.0)
+
+        # 屏幕空间的 3D 透视扇形高亮四角（供 Slate SHoloVehicleSlot 画透视梯形选中/悬停框）
+        q_corners = [
+            P(R_in + q_r_pad, th_l + q_th_pad, 0.0),
+            P(R_in + q_r_pad, th_r - q_th_pad, 0.0),
+            P(R_out - q_r_pad, th_r - q_th_pad, 0.0),
+            P(R_out - q_r_pad, th_l + q_th_pad, 0.0),
+        ]
+        BAY_QUADS[i] = [(round(RX + qx, 2), round(RY + qy, 2)) for qx, qy in q_corners]
+
     save('T_HoloPedestal', L.finish())
     add_region('Pedestal', RX, RY, w, h, 'T_HoloPedestal')
 
 # =============== 5. weather ===============
 def gen_weather():
-    # 气象卡居中收窄（w=900, x=484），左右各留 56px 呼吸空间（与左右两栏间距达到 86px），
-    # 与概念图底部居中悬浮的控制仓对齐。
-    w, h = 900, 192
-    RX, RY = 484, 866
+    # 气象控制仓压扁为 h=156（RX=484, RY=902，底边与左右栏对齐 1058），
+    # 顶栏放「预设下拉按钮（左） + 自定义名称输入 & 确认按钮（右上）」，
+    # 8 项滑条展开铺满下方两列空间。
+    w, h = 900, 156
+    RX, RY = 484, 902
     L = Layer(w, h)
     holo_panel(L, w, h)
-    section_title2(L, 12, 9, '03', '环境与气象控制仓', 'Weather', 'ENVIRONMENT & WEATHER CONTROL')
+    section_title2(L, 12, 7, '03', '环境与气象控制仓', 'Weather', 'ENVIRONMENT & WEATHER CONTROL')
+    L.line([(12, 37.5), (w - 12, 37.5)], Q('#3222d3ee'), 0.9)
+
+    # 保持 140 条文本索引契约（T066..T072 全部保留并打 hidden 标记，改由 Slate 实时渲染）
     rw = measure('恢复默认', B1) + 20
-    pill(L, 888 - rw, 10, rw, 24)
-    add_text('Weather', '恢复默认', 888 - rw, 22, B1, H2C, align='C', w=rw)
-    hs('WeatherReset', RX, RY, 888 - rw, 10, rw, 24)
-    add_text('Weather', '9 项参数 · 松开鼠标后下发', 440, 22, C, CC, align='R', w=(888 - rw - 10) - 440)
-    rx0, ry0, rw2, rh2 = 12, 48, 120, 102
+    add_text('Weather', '恢复默认', 888 - rw, 19, B1, H2C, align='C', w=rw, hidden=True)
+    add_text('Weather', '9 项参数 · 松开鼠标后下发', 440, 19, C, CC, align='R', w=160, hidden=True)
+    hs('WeatherPresetDropdown', RX, RY, 250, 7, 156, 24)
+    hs('WeatherCustomName', RX, RY, 610, 7, 202, 24)
+    hs('WeatherCustomConfirm', RX, RY, 820, 7, 68, 24)
+
+    rx0, ry0, rw2, rh2 = 14, 44, 108, 96
     kx, ky = rw2 / 130.0, rh2 / 78.0
     cx = rx0 + 65 * kx; cy = ry0 + 68 * ky
     deg = 45; rad = math.radians(180 - deg)
     px = cx + 44 * kx * math.cos(rad); py = cy - 44 * ky * math.sin(rad)
     arcpts = [(cx + 54 * kx * math.cos(math.radians(a)), cy + 54 * ky * math.sin(math.radians(a))) for a in range(180, 361, 2)]
-    L.dash(arcpts, Q('#3d22d3ee'), 5 * min(kx, ky), 2.5, 4.5)
-    L.arc_e(cx, cy, 44 * kx, 44 * ky, 180, 360, Q('#5922d3ee'), 2)
-    L.arc_e(cx, cy, 44 * kx, 44 * ky, 180, 180 + deg, col(AMBER), 3.2)
-    L.circle(cx + 44 * kx * math.cos(math.pi), cy, 1.6, fill=col(AMBER))
-    L.circle(px, py, 1.6, fill=col(AMBER))
+    L.dash(arcpts, Q('#5822d3ee'), 5 * min(kx, ky), 2.5, 4.5)
+    L.arc_e(cx, cy, 34 * kx, 34 * ky, 180, 360, Q('#3022d3ee'), 1.2)
+    L.arc_e(cx, cy, 44 * kx, 44 * ky, 180, 360, Q('#6822d3ee'), 2.0)
+    amber_pts = [(cx + 44 * kx * math.cos(math.radians(a)), cy - 44 * ky * math.sin(math.radians(a))) for a in range(180 - deg, 181, 3)]
+    L.glow_line(amber_pts, Q('#90f59e0b'), width=4.2, blur=3.2)
+    L.arc_e(cx, cy, 44 * kx, 44 * ky, 180, 180 + deg, col(AMBER_L), 3.2)
+    L.circle(cx + 44 * kx * math.cos(math.pi), cy, 1.8, fill=col(AMBER_L))
+    L.circle(px, py, 1.8, fill=col(AMBER_L))
+    L.glow_line([(cx, cy), (px, py)], Q('#90fbbf24'), width=2.8, blur=2.5)
     L.line([(cx, cy), (px, py)], col(AMBER_L), 1.8)
-    L.circle(px, py, 4.5, fill=col(AMBER_L))
-    L.radial(cx, cy, 14 * kx, 14 * ky, Q('#a622d3ee'), (34, 211, 238, 0))
-    L.ellipse(cx, cy, 6 * kx, 6 * ky, fill=_Ccol('#04101e'), outline=col(CYAN), width=1.6)
+    L.radial(px, py, 9.0, 9.0, Q('#80fbbf24'), (251, 191, 36, 0))
+    L.circle(px, py, 4.4, fill=col(AMBER_L))
+    L.circle(px, py, 1.8, fill=col(T_WHITE))
+    L.radial(cx, cy, 15 * kx, 15 * ky, Q('#b822d3ee'), (34, 211, 238, 0))
+    L.ellipse(cx, cy, 6.0 * kx, 6.0 * ky, fill=_Ccol('#04101e'), outline=col(CYAN), width=1.8)
     L.circle(cx, cy, 2.6, fill=col(TEAL))
+
     presets = ['晴 · 正午', '多云 · 正午', '暴雨 · 正午', '晴 · 黄昏', '自定义']
     for i, p in enumerate(presets):
-        y = 44 + i * 26
-        # 五枚芯片的底框统一画成 idle 深底：选中态不能烤进贴图（选中项
-        # 要能换），由座舱运行时画选中框 —— 和路线芯片同一套做法。
-        L.rrect(144, y, 92, 20, 3, fill=Q('#d9040d19'), outline=Q('#4022d3ee'), width=1)
-        add_text('Weather', p, 150, y + 10, B2, B2C)
-        hs('WeatherPreset%d' % i, RX, RY, 144, y, 92, 20)
+        add_text('Weather', p, 256, 19, B2, B2C, hidden=True)
+
     labels = ['太阳方位角', '湿滑度', '云量', '雾浓度', '降水', '风速', '路面积水', '沙尘']
     vals = [45, 0, 10, 0, 0, 10, 0, 0]
-    rng = [180, 100, 100, 100, 100, 100, 100, 100]
-    gx0, gw = 250, 636
-    cw = (gw - 16) / 2.0
+    gx0, gw = 140, 746
+    col_gap = 22.0
+    cw = (gw - col_gap) / 2.0
     for i in range(8):
         r, c = i // 2, i % 2
-        x = gx0 + c * (cw + 16); y = 44 + r * 32
-        add_text('Weather', labels[i], x, y + 6, B2, B2C)
+        x = gx0 + c * (cw + col_gap); y = 42 + r * 26
+        add_text('Weather', labels[i], x, y + 5, B2, B2C)
         vs = (str(vals[i]) + '°') if i == 0 else (str(vals[i]) + '%')
-        add_text('Weather', vs, x + cw - 64, y + 6, B1, AMBER_L if i == 0 else H3C, mono=True, align='R', w=64)
-        sy0 = y + 12
-        # 只画轨道底槽：填充段和旋钮由座舱运行时画（SHoloSlider）。
-        # 烤在贴图里的旋钮不会跟着值走，滑动之后旧位置会留下一个圆圈。
-        L.rrect(x, sy0 + 5.5, cw, 3, 1.5, fill=Q('#4022d3ee'))
+        add_text('Weather', vs, x + cw - 64, y + 5, B1, AMBER_L if i == 0 else H3C, mono=True, align='R', w=64)
+        # TrackY = 7.5 inside hotspot (y + 10) -> track center at y + 17.5 (rect top at y + 16)
+        L.rrect(x, y + 16.0, cw, 3, 1.5, fill=Q('#4022d3ee'))
         hs('WeatherSlider%d' % i, RX, RY, x, y + 10, cw, 14)
     save('T_HoloWeather', L.finish())
     add_region('Weather', RX, RY, w, h, 'T_HoloWeather')
@@ -585,6 +754,7 @@ def gen_r4():
     L = Layer(w, h)
     holo_panel(L, w, h)
     section_title2(L, 12, 10, '04', '智驾决策', 'Right04', 'AUTONOMOUS DRIVING DECISION')
+    L.line([(12, 41.5), (w - 12, 41.5)], Q('#3222d3ee'), 0.9)
     L.rrect(12, 48, 396, 30, 3, fill=Q('#2922d3ee'), outline=col(CYAN), width=1)
     add_text('Right04', '▶ BehaviorAgent (CARLA 内置)', 20, 63, B1, H1C)
     aw = measure('ACTIVE', B2) + 20
@@ -623,6 +793,7 @@ def gen_r5():
     L = Layer(w, h)
     holo_panel(L, w, h)
     section_title2(L, 12, 10, '05', '运行设置', 'Right05', 'SIMULATION RUN SETTINGS')
+    L.line([(12, 41.5), (w - 12, 41.5)], Q('#3222d3ee'), 0.9)
     pw2 = measure('世界设置', B2) + 20
     pill(L, 408 - pw2, 14, pw2, 22, muted=True)
     add_text('Right05', '世界设置', 408 - pw2, 25, B2, B2C, align='C', w=pw2)
@@ -650,6 +821,7 @@ def gen_r6():
     L = Layer(w, h)
     holo_panel(L, w, h)
     section_title2(L, 12, 10, '06', '配置摘要', 'Right06', 'SIMULATION SUMMARY')
+    L.line([(12, 41.5), (w - 12, 41.5)], Q('#3222d3ee'), 0.9)
     pw2 = measure('待确认', B2) + 20
     c = pill(L, 408 - pw2, 14, pw2, 22, active=True, amber=True)
     add_text('Right06', '待确认', 408 - pw2, 25, B2, c, align='C', w=pw2)
@@ -762,6 +934,17 @@ def main(argv=None):
     hdr.append('\t\tfloat H = 0.f;')
     hdr.append('\t};')
     hdr.append('')
+    hdr.append('\tstruct FHoloQuad')
+    hdr.append('\t{')
+    hdr.append('\t\tfloat X[4] = {};')
+    hdr.append('\t\tfloat Y[4] = {};')
+    hdr.append('\t};')
+    hdr.append('')
+    def qstr(idx):
+        pts = BAY_QUADS[idx]
+        xs = ', '.join('%.2ff' % p[0] for p in pts)
+        ys = ', '.join('%.2ff' % p[1] for p in pts)
+        return '{ { %s }, { %s } }' % (xs, ys)
     hdr.append('\tconstexpr FHoloRect HeaderReload = %s;' % r('HeaderReload'))
     hdr.append('\tconstexpr FHoloRect HeaderEnterWorld = %s;' % r('HeaderEnterWorld'))
     hdr.append('\tconstexpr FHoloRect HoloTab[3] = { %s };' % arr('HoloTab', 3))
@@ -773,8 +956,11 @@ def main(argv=None):
     hdr.append('\tconstexpr FHoloRect VehicleSlots[8] = { %s };' % arr('VehicleSlot', 8))
     hdr.append('\tconstexpr FHoloRect HoloVehicleImage[8] = { %s };' % arr('HoloVehicleImage', 8))
     hdr.append('\tconstexpr FHoloRect HoloVehicleBadge[8] = { %s };' % arr('HoloVehicleBadge', 8))
-    hdr.append('\tconstexpr FHoloRect WeatherReset = %s;' % r('WeatherReset'))
-    hdr.append('\tconstexpr FHoloRect WeatherPresets[5] = { %s };' % arr('WeatherPreset', 5))
+    hdr.append('\tconstexpr FHoloQuad VehicleBayQuads[8] = { %s };' % ', '.join(qstr(i) for i in range(8)))
+    hdr.append('\tconstexpr float VehicleLabelAngles[8] = { %s };' % ', '.join('%.2ff' % LABEL_ANGLES[i] for i in range(8)))
+    hdr.append('\tconstexpr FHoloRect WeatherPresetDropdown = %s;' % r('WeatherPresetDropdown'))
+    hdr.append('\tconstexpr FHoloRect WeatherCustomName = %s;' % r('WeatherCustomName'))
+    hdr.append('\tconstexpr FHoloRect WeatherCustomConfirm = %s;' % r('WeatherCustomConfirm'))
     hdr.append('\tconstexpr FHoloRect WeatherSliders[8] = { %s };' % arr('WeatherSlider', 8))
     hdr.append('\tconstexpr FHoloRect AlgoRows[2] = { %s };' % arr('AlgoRow', 2))
     hdr.append('\tconstexpr FHoloRect BehaviorSeg[3] = { %s };' % arr('BehaviorSeg', 3))
@@ -822,6 +1008,23 @@ def main(argv=None):
                     xx += fnt(p, px).getlength(ch)
             return
         tw = measure(it['t'], px, it['b'], it['m']) + ls * len(it['t'])
+        rot = float(it.get('rot', 0.0))
+        if abs(rot) > 0.01:
+            tw_i = int(math.ceil(tw)) + 8
+            th_i = int(math.ceil(px * 1.4)) + 4
+            tmp = Image.new('RGBA', (tw_i, th_i), (0, 0, 0, 0))
+            td = ImageDraw.Draw(tmp)
+            xx = 4.0
+            for ch in it['t']:
+                p = prim if ord(ch) in cp else cjk
+                td.text((xx, 2.0), ch, font=fnt(p, px), fill=c)
+                xx += fnt(p, px).getlength(ch) + ls
+            rot_im = tmp.rotate(-rot, resample=Image.BICUBIC, expand=True)
+            cx_box = ox + it['x'] + it['w'] * 0.5
+            cy_box = oy + it['y'] + it['h'] * 0.5
+            prev.alpha_composite(rot_im, dest=(int(round(cx_box - rot_im.width * 0.5)),
+                                               int(round(cy_box - rot_im.height * 0.5))))
+            return
         if it['a'] == 'C': x = x + (it['w'] - tw) / 2.0
         elif it['a'] == 'R': x = x + it['w'] - tw
         for ch in it['t']:
@@ -832,10 +1035,10 @@ def main(argv=None):
     prev = Image.new('RGBA', (1920, 1080), (70, 70, 70, 255))
     for rg in REGIONS:
         prev.alpha_composite(TEX[rg['tex']], dest=(rg['x'], rg['y']))
-    d = ImageDraw.Draw(prev)
     for it in TEXTS:
         if it.get('hidden'):
             continue
+        d = ImageDraw.Draw(prev)
         rg = next(rr for rr in REGIONS if rr['name'] == it['r'])
         render_text(d, it, rg['x'], rg['y'])
     prev.convert('RGB').save(PREVIEW_OUT)

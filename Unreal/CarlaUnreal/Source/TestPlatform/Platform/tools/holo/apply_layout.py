@@ -299,6 +299,11 @@ try:
         slot.set_position(unreal.Vector2D(ox + t['x'], oy + t['y']))
         slot.set_size(unreal.Vector2D(t['w'], t['h']))
         slot.set_z_order(10 + i)
+        try:
+            tb.set_render_transform_pivot(unreal.Vector2D(0.5, 0.5))
+            tb.set_render_transform_angle(float(t.get('rot', 0.0)))
+        except Exception as exc:
+            rep.setdefault('warnings', []).append('%s rot: %s' % (name, exc))
         rep['changed'] += 1
         rep['sizes'][name] = [old, t['px'] * 0.75]
 

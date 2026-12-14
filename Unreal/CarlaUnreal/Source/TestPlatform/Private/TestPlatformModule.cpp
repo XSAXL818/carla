@@ -2288,6 +2288,29 @@ FString FTestPlatformModule::TerminalLauncher() const
 
 bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bExplicit)
 {
+	// An explicit start (button / console command / the panel gate) still must not
+	// duplicate a launch that is already in flight: the automatic path can have
+	// opened a window a second or two earlier, and run.py needs a few seconds to
+	// bind the port, so the /health probe this path has just made still gets no
+	// answer. Without this the gate opened a second window whose run.py could not
+	// bind 8765 and whose cmd /k window then sat there at a prompt.
+	//
+	// The window we opened is the evidence, not the clock alone: a window the
+	// operator closed is not in flight any more, and a retry has to be able to open
+	// a new one. Ten seconds is far longer than the observed ~2 s race and far
+	// shorter than the panel's own 45 s gate timeout.
+	if (bExplicit)
+	{
+		const double SecondsSinceAttempt = FPlatformTime::Seconds() - LastBackendAttempt;
+		if (SecondsSinceAttempt < 10.0 && FPlatformProcess::IsProcRunning(BackendProcess))
+		{
+			UE_LOG(LogTestPlatform, Log,
+				TEXT("explicit backend start skipped: a backend window opened %.1f s ago is still starting; adopting it instead of opening a second one"),
+				SecondsSinceAttempt);
+			return true;
+		}
+	}
+
 	if (!bExplicit)
 	{
 		if (bBackendSpawnAttempted)
