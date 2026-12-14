@@ -1576,18 +1576,35 @@ private:
 					];
 				Pinned->SetVehicleSlot(i, Slot);
 
-				static const TSharedRef<FSlateBrush> SelectedBadgeBrush = MakeShared<FSlateRoundedBoxBrush>(
-					FLinearColor(0.24f, 0.14f, 0.02f, 0.92f), 3.f,
-					FLinearColor(0.984f, 0.749f, 0.141f, 0.98f), 1.2f);
+				// 用 WhiteBrush 填充 + OnPaint 自绘琥珀边框（避免 FSlateRoundedBoxBrush 描边忽略 RenderOpacity 导致文字消失但黄框残留）
+				static const TSharedRef<FSlateBrush> SelectedFillBrush = []()
+				{
+					TSharedRef<FSlateBrush> B = MakeShared<FSlateBrush>(*FCoreStyle::Get().GetBrush("WhiteBrush"));
+					B->TintColor = FSlateColor(FLinearColor(0.24f, 0.14f, 0.02f, 0.92f));
+					return B;
+				}();
+				static const TSharedRef<FSlateBrush> SelectedBorderBrush = []()
+				{
+					TSharedRef<FSlateBrush> B = MakeShared<FSlateBrush>(*FCoreStyle::Get().GetBrush("Border"));
+					B->DrawAs = ESlateBrushDrawType::Border;
+					B->Margin = FMargin(1.f);
+					B->TintColor = FSlateColor(FLinearColor(0.984f, 0.749f, 0.141f, 0.98f));
+					return B;
+				}();
 				TSharedRef<SWidget> BadgeWidget = SNew(SBorder)
-					.BorderImage(&SelectedBadgeBrush.Get())
-					.Padding(FMargin(6.f, 1.f))
+					.BorderImage(&SelectedBorderBrush.Get())
+					.Padding(FMargin(1.f))
 					[
-						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("Selected")))
-						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
-						.Justification(ETextJustify::Center)
-						.ColorAndOpacity(FLinearColor(0.996f, 0.941f, 0.780f, 1.f))
+						SNew(SBorder)
+						.BorderImage(&SelectedFillBrush.Get())
+						.Padding(FMargin(5.f, 0.5f))
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(TEXT("Selected")))
+							.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+							.Justification(ETextJustify::Center)
+							.ColorAndOpacity(FLinearColor(0.996f, 0.941f, 0.780f, 1.f))
+						]
 					];
 				BadgeWidget->SetVisibility(EVisibility::Collapsed);
 				Canvas->AddSlot()
@@ -2821,8 +2838,12 @@ void FTestPlatformHoloHost::AnimateOverlays(float DeltaSeconds)
 	for (int32 i = 0; i < UE_ARRAY_COUNT(TabUnderlines); ++i)
 	{
 		const float Target = (i == ActiveTab) ? 1.f : 0.f;
-		const float Next = HoloFadeStep(TabUnderlineOpacity[i], Target, DeltaSeconds, 14.f);
-		if (!FMath::IsNearlyEqual(Next, TabUnderlineOpacity[i], 0.002f))
+		float Next = HoloFadeStep(TabUnderlineOpacity[i], Target, DeltaSeconds, 14.f);
+		if (FMath::Abs(Next - Target) < 0.01f)
+		{
+			Next = Target;
+		}
+		if (!FMath::IsNearlyEqual(Next, TabUnderlineOpacity[i], 0.0001f))
 		{
 			TabUnderlineOpacity[i] = Next;
 			if (TabUnderlines[i].IsValid())
@@ -2834,8 +2855,12 @@ void FTestPlatformHoloHost::AnimateOverlays(float DeltaSeconds)
 	for (int32 i = 0; i < UE_ARRAY_COUNT(VehicleBadges); ++i)
 	{
 		const float Target = IsVehicleSelected(i) ? 1.f : 0.f;
-		const float Next = HoloFadeStep(VehicleBadgeOpacity[i], Target, DeltaSeconds, 14.f);
-		if (!FMath::IsNearlyEqual(Next, VehicleBadgeOpacity[i], 0.002f))
+		float Next = HoloFadeStep(VehicleBadgeOpacity[i], Target, DeltaSeconds, 14.f);
+		if (FMath::Abs(Next - Target) < 0.01f)
+		{
+			Next = Target;
+		}
+		if (!FMath::IsNearlyEqual(Next, VehicleBadgeOpacity[i], 0.0001f))
 		{
 			VehicleBadgeOpacity[i] = Next;
 			if (VehicleBadges[i].IsValid())
