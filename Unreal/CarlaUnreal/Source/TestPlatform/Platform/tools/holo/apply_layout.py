@@ -55,8 +55,8 @@ TEXROOT = '/Game/TestPlatform/UI/Holo/Tex'
 # 地图卡边框（选中/未选中两态）与每张关卡的真实截图。
 CARDSROOT = '/Game/TestPlatform/UI/Holo/Cards'
 SHOTSROOT = '/Game/TestPlatform/UI/Holo/Shots'
-# 卡片边框贴图在 tex 目录里，关卡截图在 shots 目录里（render_map_shots.py 产出）。
-CARDS_TEX = ['T_MapCardIdle', 'T_MapCardActive']
+# 卡片边框贴图与改装台全息底板在 tex 目录里，关卡截图在 shots 目录里（render_map_shots.py 产出）。
+CARDS_TEX = ['T_MapCardIdle', 'T_MapCardActive', 'T_HoloVehicleCustom', 'T_HoloInspectBar']
 # 车辆转台 flipbook：每个车型一张横向长图（24 帧并排），由
 # tools/holo/render_vehicle_shots.py 离线渲出。
 VEHROOT = '/Game/TestPlatform/UI/Holo/Vehicles'
@@ -69,12 +69,30 @@ VEH_SOURCES = [
     ('vehicle.dodge.charger', 'T_Veh_dodge_charger'),
     ('vehicle.mini.cooper', 'T_Veh_mini_cooper'),
     ('vehicle.kia.niro', 'T_Veh_kia_niro'),
+    ('vehicle.fuso.mitsubishi', 'T_Veh_fuso_mitsubishi'),
+    ('vehicle.taxi.ford', 'T_Veh_taxi_ford'),
+    ('vehicle.ue4.ford.mustang', 'T_Veh_ford_mustang'),
+    ('vehicle.ue4.chevrolet.impala', 'T_Veh_chevrolet_impala'),
+    ('vehicle.ue4.ford.crown', 'T_Veh_ford_crown'),
+    ('vehicle.sprinter.mercedes', 'T_Veh_mercedes_sprinter'),
+    ('vehicle.ambulance.ford', 'T_Veh_ford_ambulance'),
+    ('vehicle.dodgecop.charger', 'T_Veh_dodgecop_charger'),
+    ('vehicle.carlacola.actors', 'T_Veh_carlacola'),
+    ('vehicle.firetruck.actors', 'T_Veh_firetruck'),
 ]
-SHOT_IDS = ['Town10HD', 'Town01', 'Town04', 'Town07']
+SHOT_IDS = ['Town10HD', 'Town01', 'Town02', 'Town04', 'Town06', 'Town07']
 SHOTS_DIR = os.path.join(ROOT, 'shots')
+# gen_textures.py warpes the six map renders into the card's perspective
+# trapezoid under card_shots/; fall back to the raw renders when absent.
+CARD_SHOTS_DIR = os.path.join(ROOT, 'card_shots')
 VEH_DIR = os.path.join(SHOTS_DIR, 'vehicles')
 ROBOTO = '/Engine/EngineFonts/Roboto.Roboto'
 MONO = '/Engine/EngineFonts/DroidSansMono.DroidSansMono'
+HOLO_FONT_DISPLAY = '/Game/TestPlatform/UI/Holo/Fonts/UF_CarlaHoloDisplay.UF_CarlaHoloDisplay'
+HOLO_FONT_SANS = '/Game/TestPlatform/UI/Holo/Fonts/UF_CarlaHoloSans.UF_CarlaHoloSans'
+HOLO_FONT_MONO = '/Game/TestPlatform/UI/Holo/Fonts/UF_CarlaHoloMono.UF_CarlaHoloMono'
+HOLO_MAT_METALLIC = '/Game/TestPlatform/UI/Holo/Fonts/M_HoloFontMetallic.M_HoloFontMetallic'
+HOLO_MAT_CYAN = '/Game/TestPlatform/UI/Holo/Fonts/M_HoloFontCyan.M_HoloFontCyan'
 JUST = {'L': unreal.TextJustify.LEFT, 'C': unreal.TextJustify.CENTER, 'R': unreal.TextJustify.RIGHT}
 
 rep = {'errors': [], 'changed': 0, 'sizes': {}, 'hidden': [], 'layout': LAYOUT, 'texdir': TEX_DIR}
@@ -180,7 +198,9 @@ try:
     shot_tasks = []
     for map_id in SHOT_IDS:
         tex_name = 'T_Map_%s' % map_id
-        src = os.path.join(SHOTS_DIR, tex_name + '.png')
+        src = os.path.join(CARD_SHOTS_DIR, tex_name + '.png')
+        if not os.path.isfile(src):
+            src = os.path.join(SHOTS_DIR, tex_name + '.png')
         if not os.path.isfile(src):
             rep['errors'].append('missing map shot %s' % src)
             continue
@@ -196,6 +216,37 @@ try:
         unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(card_tasks + shot_tasks)
     rep['cards'] = [str(t.imported_object_paths) for t in card_tasks]
     rep['shots'] = [str(t.imported_object_paths) for t in shot_tasks]
+    # Keep the card frames and the perspective-warped screenshots uncompressed
+    # with clean alpha, like the vehicle sheets.
+    if card_tasks or shot_tasks:
+        compression = pick(unreal.TextureCompressionSettings,
+                           'TC_EDITOR_ICON', 'TC_USERINTERFACE2D', 'TC_USER_INTERFACE_2D')
+        # Card frames are 2x supersampled sources shown at ~0.4x screen scale:
+        # generate mipmaps + trilinear so the thin sloped borders stay smooth
+        # instead of aliasing into broken dashes.
+        mips = pick(unreal.TextureMipGenSettings,
+                    'TMGS_SIMPLE_AVERAGE', 'TMGS_SIMPLEAVERAGE', 'TMGS_SimpleAverage')
+        bilinear = pick(unreal.TextureFilter, 'TF_TRILINEAR', 'TF_DEFAULT', 'TF_BILINEAR')
+        clamp = pick(unreal.TextureAddress, 'TA_CLAMP')
+        for t in card_tasks + shot_tasks:
+            for path in t.imported_object_paths:
+                tex = unreal.load_object(None, path)
+                if tex is None:
+                    continue
+                try:
+                    if compression is not None:
+                        tex.set_editor_property('compression_settings', compression)
+                    if mips is not None:
+                        tex.set_editor_property('mip_gen_settings', mips)
+                    if bilinear is not None:
+                        tex.set_editor_property('filter', bilinear)
+                    if clamp is not None:
+                        tex.set_editor_property('address_x', clamp)
+                        tex.set_editor_property('address_y', clamp)
+                    tex.set_editor_property('never_stream', True)
+                    unreal.EditorAssetLibrary.save_loaded_asset(tex, False)
+                except Exception as exc:
+                    rep.setdefault('warnings', []).append('%s: %s' % (path, exc))
 
     # ---- 1c) the vehicle turntable sheets -----------------------------------
     # One sheet per vehicle: the 24 frames of one turn side by side. They are
@@ -249,9 +300,13 @@ try:
 
     # ---- 2) restyle every text block ----
     origin = {r['name']: (r['x'], r['y']) for r in layout['regions']}
-    font_sans = unreal.load_object(None, ROBOTO)
-    font_mono = unreal.load_object(None, MONO)
-    rep['fonts'] = [str(font_sans), str(font_mono)]
+    font_display = unreal.load_asset(HOLO_FONT_DISPLAY) or unreal.load_object(None, ROBOTO)
+    font_sans = unreal.load_asset(HOLO_FONT_SANS) or unreal.load_object(None, ROBOTO)
+    font_mono = unreal.load_asset(HOLO_FONT_MONO) or unreal.load_object(None, MONO)
+    mat_metallic = unreal.load_asset(HOLO_MAT_METALLIC)
+    mat_cyan = unreal.load_asset(HOLO_MAT_CYAN)
+    rep['fonts'] = [str(font_display), str(font_sans), str(font_mono)]
+    rep['font_materials'] = [str(mat_metallic), str(mat_cyan)]
     wbp = unreal.load_asset(WBP)
     for i, t in enumerate(layout['texts']):
         name = 'T%03d' % i
@@ -270,11 +325,41 @@ try:
         ox, oy = origin[t['r']]
         old = tb.get_editor_property('font').get_editor_property('size')
         f = unreal.SlateFontInfo()
-        f.set_editor_property('font_object', font_mono if t['m'] else font_sans)
-        f.set_editor_property('typeface_font_name', 'Default' if t['m'] else ('Bold' if t['b'] else 'Regular'))
+        role = t.get('f') or ('mono' if t['m'] else 'sans')
+        if role == 'display':
+            f.set_editor_property('font_object', font_display)
+            f.set_editor_property('typeface_font_name', 'Bold' if t['b'] else 'Regular')
+        elif role == 'mono':
+            f.set_editor_property('font_object', font_mono)
+            f.set_editor_property('typeface_font_name', 'Bold' if t['b'] else 'Regular')
+        else:
+            f.set_editor_property('font_object', font_sans)
+            f.set_editor_property('typeface_font_name', 'Bold' if t['b'] else 'Regular')
         f.set_editor_property('size', t['px'] * 0.75)
         f.set_editor_property('letter_spacing', int(round(t.get('ls', 0) * 1000.0 / t['px'])) if t.get('ls') else 0)
+        mat_tag = t.get('mat')
+        chosen_mat = mat_metallic if mat_tag == 'metallic' else (mat_cyan if mat_tag == 'cyan' else None)
+        if chosen_mat is not None:
+            try:
+                f.set_editor_property('font_material', chosen_mat)
+            except Exception as exc:
+                rep.setdefault('warnings', []).append('%s mat: %s' % (name, exc))
+        if mat_tag and t['px'] >= 22:
+            try:
+                ol = unreal.FontOutlineSettings()
+                ol.set_editor_property('outline_size', 1)
+                ol.set_editor_property('outline_color', unreal.LinearColor(
+                    s2l(34), s2l(211), s2l(238), 0.35))
+                f.set_editor_property('outline_settings', ol)
+            except Exception as exc:
+                rep.setdefault('warnings', []).append('%s outline: %s' % (name, exc))
         tb.set_editor_property('font', f)
+        try:
+            tb.set_editor_property('shadow_offset', unreal.Vector2D(0.0, 1.5))
+            tb.set_editor_property('shadow_color_and_opacity', unreal.LinearColor(
+                s2l(2), s2l(8), s2l(18), 0.85))
+        except Exception as exc:
+            rep.setdefault('warnings', []).append('%s shadow: %s' % (name, exc))
         col = tb.get_editor_property('color_and_opacity')
         h = t['c'].lstrip('#')
         col.set_editor_property('specified_color', unreal.LinearColor(

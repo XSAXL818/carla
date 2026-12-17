@@ -15,6 +15,15 @@ CARLA UE5 测试平台「全息座舱」界面（WBP_CarlaHoloCockpit / L_HoloCo
 | gen_common.py | 绘图底座：4x 超采样 Layer、字体度量、颜色助手，以及 add_text / add_para / seg_ctrl / checkbox 等布局登记函数 |
 | gen_textures.py | 版式真源：6 级字号 + 配色 + 每个区域的几何 + 140 条文本；产出贴图、layout_v2.json、hotspots.json、preview_v2.png 和 C++ 几何头 |
 | apply_layout.py | 在 UE 内运行：导入 9 张贴图，并按 layout_v2.json 重刷 140 个 TextBlock |
+| holo_tools.py | **调试工具台**（Qt）：固定界面，左侧列出全部小工具；新工具放进 panels/ 自动出现 |
+| holo_tools.cmd | 双击打开工具台（pythonw，无黑框） |
+| panels/*.py | 工具台面板：opacity（底板透明度）/ textures（贴图检查器）/ about（使用说明） |
+| opacity_tuner.py | 底板透明度面板的实现，也可单独运行 |
+| HOLO_UI_DESIGN_SPEC.md | 座舱视觉规范：配色、半透明底板、弧屏、地图卡片、全景斜度顶栏 |
+| TYPOGRAPHY_SPEC.md | **字体排印美术规范 v1.0**：三套专属字体架构、七级字阶、金属字体材质与中英混排纪律 |
+| fonts/build_carla_fonts.py | 自研 `CarlaHoloDisplay.ttf` / `CarlaHoloMono.ttf` 矢量字体生成 + NotoSansSC 定制静态字重切分 |
+| fonts/build_ue_fonts.py | 在 UE 内导入 5 个 Inline `UFontFace`、组装 3 个复合 `UFont` 并生成 2 个金属 `FontMaterial` |
+| fonts/render_specimen.py | 渲染 1920×1460 全字阶视觉样本图（含旧默认字体 vs 新体系直出对比） |
 | prep_map_shots.py | 地图卡片的截图裁剪：把人工截的关卡图裁成 16:9、缩到 704x396，交给 apply_layout.py 导入 |
 | render_map_shots.py | 地图卡片的自动取景渲染：起模拟器、load_world、俯拍每张关卡，产出同样的 T_Map_*.png |
 | gen_build.py | **历史参考**：当初 MCP 通道用的 build_chunk0..3.py 生成器；MCP 通道已失效，不要执行 |
@@ -90,6 +99,23 @@ CARLA UE5 测试平台「全息座舱」界面（WBP_CarlaHoloCockpit / L_HoloCo
 3. 保存 WBP_CarlaHoloCockpit，并把结果写到 <HOLO_ROOT>/apply_layout_report.json。
 
 注意：这个脚本会**修改 UMG 资产**（Content/ 下的 WBP），只在确认要刷样式时才跑。
+
+## 调试工具台（holo_tools.py）
+
+日常调参都在这里：双击 `holo_tools.cmd`，或
+
+    & "<conda>/envs/chat_carla/python.exe" "Source/TestPlatform/Platform/tools/holo/holo_tools.py"
+
+- **01 底板透明度**：实时合成 T_HoloBg + 9 个模块层，拖 alpha 看效果；
+  下面那行就是写回 gen_textures.py 的 `alpha_stops`，可直接复制；
+- **02 贴图检查器**：逐个看区域贴图的 RGB / Alpha / 棋盘叠加，用来判断「这块底色哪来的」；
+- **03 使用说明**：启动器用法与新增工具的模板。
+
+新增工具：在 `panels/` 下新建一个 `.py`，给出 `ID / ORDER / TITLE / SUBTITLE / create(ctx)`，
+保存后在工具台里按 F5 即可，不需要改启动器、不需要重启。
+工具台是纯 Python（PySide6 + Pillow + numpy），只读贴图与截图，不改资产，不涉及 C++ 与编译。
+
+快捷键：Ctrl+1..9 切换工具，Ctrl+R 重新读取贴图，F5 重扫 panels/。
 
 ## 地图卡片的截图
 

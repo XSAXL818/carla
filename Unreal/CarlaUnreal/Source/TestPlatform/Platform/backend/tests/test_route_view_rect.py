@@ -535,13 +535,12 @@ class ReframeRequestTest(unittest.TestCase):
     and that is where the config strip was being stored and never applied.
     """
 
-    def test_preview_state_defers_to_the_tick_loop(self):
+    def test_preview_state_applies_immediately_in_async_preview(self):
+        """Async preview has no tick loop, so reframe applies immediately in place."""
         session = _bare_session(None, [])
         session.state = "preview"
         session._preview_reframe_pending = False
         session.request_preview_reframe()
-        self.assertTrue(session._preview_reframe_pending)
-        session._reframe_preview_if_asked()
         self.assertFalse(session._preview_reframe_pending)
         # No map -> nothing to recompute, and no exception.
         self.assertIsNone(session.preview_camera)
@@ -684,16 +683,17 @@ class RouteSwitchReframeTest(unittest.TestCase):
         session.status = lambda: {}
         return session
 
-    def test_a_preset_switch_asks_for_a_new_framing(self):
+    def test_a_preset_switch_reframes_immediately_in_async_preview(self):
         old = [_FakeLocation(-111.1, -68.7)]
         new = [_FakeLocation(300.0, 400.0), _FakeLocation(900.0, 1200.0)]
         session = self._session_with_route(old)
         # The switch installs the new route's points.
         session._route_points_to_cache = new
         session.set_route(preset_id="other")
-        # A live session owns the pose, so the switch raises the flag and the
-        # tick loop recomputes on its next tick.
-        self.assertTrue(session._preview_reframe_pending)
+        # Async preview has no tick loop, so the switch recomputes the overview
+        # framing immediately rather than deferring to a background thread.
+        self.assertFalse(session._preview_reframe_pending)
+        self.assertEqual(session._preview_framing["source"], "route")
 
     def test_the_new_framing_uses_the_new_routes_points(self):
         """Every point of the new route counts: the bounds are its extent."""

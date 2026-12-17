@@ -76,6 +76,8 @@ def startup_checks_and_unfreeze() -> None:
         print("提示：stderr 过滤器安装失败，版本不匹配告警仍会出现在终端",
               file=sys.stderr)
     preflight.run_preflight(verbose=False)
+    carla_bridge.register_disconnect_callback(
+        session_runner.manager.on_simulator_disconnected)
     carla_bridge.start_watcher()
 
 _spin_dir = paths.DATA_DIR / "vehicle_spin"

@@ -136,10 +136,10 @@ ROUTE_DEFAULT_FOLLOW_HEIGHT_M = 20.0
 _FOLLOW_STATES = ("running", "stopping")
 # States in which the tick loop is running, so it -- not an HTTP thread -- is the
 # one that must recompute the overview pose when the panel reports a new free
-# rectangle. `preview` and `running` are the two that own a loop (`preview` also
-# covers its degraded variant). `stopped`/`error`/`created` have no loop, and a
-# config restore arriving in one of those has to be applied in place.
-_LIVE_STATES_WITH_TICK = ("preview", "running")# FDebugShapeDrawer draws with SDPG_World, so a line laid on the road surface is
+# rectangle. Preview runs asynchronously without a tick loop so UE renders at
+# native frame rate while configuring; only `running` owns a tick loop.
+_LIVE_STATES_WITH_TICK = ("running",)
+# FDebugShapeDrawer draws with SDPG_World, so a line laid on the road surface is
 # depth-tested away by the road mesh and by the ego. Lifting it clears both.
 ROUTE_LIFT_M = 0.10
 # Cyan, picked against the scene rather than for taste: the asphalt is grey, the
@@ -863,6 +863,11 @@ _SHARED_PROBE_STUCK_S = _CLIENT_PROBE_TIMEOUT_S + 1.0
 # A CARLA call that timed out this recently is reason enough to replace the
 # cached client: rebuilds are cheap, a 300 s load on a dead socket is not.
 _STALE_CLIENT_TIMEOUT_WINDOW_S = 120.0
+# Process-wide re-entrant lock serializing all LibCarla C++ RPC calls on the
+# shared carla.Client. LibCarla's rpclib client is not thread-safe for
+# concurrent set_timeout()/get_world()/try_spawn_actor() from parallel FastAPI
+# worker threads and the background /health probe thread.
+_carla_rpc_lock = threading.RLock()
 
 
 def _replace_shared_client(client) -> None:
@@ -985,9 +990,24 @@ def shared_client_health() -> dict:
 def _refresh_shared_probe() -> None:
     """Probe the borrowed client once, in the background (never on /health)."""
     global _shared_probe_refreshing, _shared_probe_started_at
+    acquired = False
     try:
         client = _shared_client
         if client is None:
+            return
+        # Check TCP port before taking _carla_rpc_lock: a closed-port connect
+        # takes ~1-2s on Windows and never touches the C++ carla.Client.
+        if not carla_bridge.port_open():
+            if _shared_client is client:
+                _record_shared_probe(False, "端口未监听")
+            return
+        if _shared_client is not client:
+            return
+        # Never poke the shared carla.Client while another request (set_ego,
+        # set_weather, preview, etc.) is actively using it: concurrent C++
+        # set_timeout() + get_world() on the same rpclib client crashes Python.
+        acquired = _carla_rpc_lock.acquire(blocking=False)
+        if not acquired:
             return
         with _shared_probe_lock:
             _shared_probe_started_at = time.time()
@@ -995,6 +1015,8 @@ def _refresh_shared_probe() -> None:
     except Exception:  # noqa: BLE001 - a probe must never kill its thread's owner
         pass
     finally:
+        if acquired:
+            _carla_rpc_lock.release()
         with _shared_probe_lock:
             _shared_probe_refreshing = False
             _shared_probe_started_at = 0.0
@@ -1837,6 +1859,7 @@ class Session:
         self.id = session_id
         self.config = config
         self.state = "created"
+        self._carla_lock = _carla_rpc_lock
         self.error: str | None = None
         self.created_at = time.time()
         self.started_at: float | None = None
@@ -2805,11 +2828,17 @@ class Session:
         case where the plan's own start is inside static geometry (kerbs, bridge
         decks, junction furniture) and the actor cannot be created there.
         """
+        # Guarantee singleton ego: sweep any existing/stray hero vehicles and
+        # wait one tick for UE to clear their collision before spawning.
+        self._sweep_world_egos(keep_id=None)
+
         blueprint_id = self.config["ego"]["blueprint"]
         blueprints = self.world.get_blueprint_library()
         bp = blueprints.find(blueprint_id)
         if bp is None:
             raise SessionError(f"车型不存在：{blueprint_id}")
+        ego_custom = self.config.get("ego", {}).get("custom") or {}
+        self._apply_ego_blueprint_attrs(bp, ego_custom)
 
         if not self._plan:
             raise SessionError("路线计划为空：无法确定主车出生位姿")
@@ -2859,6 +2888,9 @@ class Session:
         # verdict is what actually gets used.
         self.ego.set_autopilot(False, self._tm_port)
         self.ego.apply_control(carla.VehicleControl())
+        self._capture_ego_bbox()
+        self._apply_ego_runtime_custom(ego_custom, apply_physics=False)
+        self._pending_ego_physics = bool(ego_custom.get("physics"))
 
         # Record the pose the simulator really gave us, so the run can prove the
         # spawn faced the route instead of assuming it did. The transform is not
@@ -3357,8 +3389,22 @@ class Session:
             enter("spawn_traffic")
             vehicles, _walkers = self._traffic_counts()
             self._spawn_traffic(vehicles, autopilot=False)
+            # Async-by-default preview: keep the world in asynchronous mode so UE
+            # renders freely without waiting on Python RPC ticks. Synchronous mode
+            # and the tick loop are enabled only when start() begins an active run.
             enter("preview_settings")
-            self._set_settings(PREVIEW_HZ)
+            self._run_async()
+            self._fixed_delta = None
+            self._requested_delta = None
+            self.sync_lost = False
+            self.sync_lost_detail = None
+            self._capture_spawn_pose()
+            self._refresh_preview_ego_pose()
+            if getattr(self, "_pending_ego_physics", False) and self.ego is not None:
+                self._apply_ego_runtime_custom(
+                    self.config.get("ego", {}).get("custom") or {},
+                    apply_physics=True,
+                    include_preview_steer=True)
             enter("preview_camera")
             self._compute_preview_camera()
             self._log_preview_framing()
@@ -3373,17 +3419,12 @@ class Session:
             self._route_draw_error = None
             self._route_clear_pending = False
             self._stop_evt.clear()
-            self._target_hz = PREVIEW_HZ
-            # The stamps predate this phase's rate, so the measured rate would
-            # describe a loop that is no longer running.
+            self._target_hz = 0.0
             self._reset_tick_pace()
-            # A fresh preview gets a fresh watchdog: this is what makes the
-            # slowdown happen once *per phase* rather than once per process.
             self.preview_degraded = False
             self._preview_overruns = 0
-            enter("start_loop")
+            carla_bridge.clear_tick_watch(self.id)
             self.state = "preview"
-            self._start_loop()
             # The load window ends here: the tick loop goes back to the steady
             # 30 s so a dead simulator is still noticed quickly. The world is up
             # and the episode is settled, which is what the long window was for.
@@ -3709,6 +3750,366 @@ class Session:
             algo["params"] = dict(params)
         return self.status()
 
+    EGO_ROLE_NAME = "hero"
+
+    def _sweep_world_egos(self, keep_id: int | None = None) -> int:
+        """Destroy all ego ('hero') vehicles except ``keep_id`` to enforce singleton ego.
+
+        In async mode UE defers actor destruction to the next game tick, so when
+        at least one actor is destroyed we wait one tick before callers spawn a
+        replacement at the same coordinates (preventing overlap/fallback spawns).
+        """
+        destroyed_ids: set[int] = set()
+        if self.ego is not None:
+            ego_id = getattr(self.ego, "id", None)
+            if keep_id is None or ego_id != keep_id:
+                try:
+                    self.ego.destroy()
+                    if ego_id is not None:
+                        destroyed_ids.add(int(ego_id))
+                    else:
+                        destroyed_ids.add(-1)
+                except Exception:  # noqa: BLE001
+                    pass
+                self.ego = None
+        if self.world is not None:
+            get_actors = getattr(self.world, "get_actors", None)
+            if callable(get_actors):
+                try:
+                    actors = get_actors()
+                    vehicles = actors.filter("vehicle.*") if hasattr(actors, "filter") else actors
+                    for actor in list(vehicles or []):
+                        aid = getattr(actor, "id", None)
+                        if keep_id is not None and aid == keep_id:
+                            continue
+                        if aid is not None and int(aid) in destroyed_ids:
+                            continue
+                        attrs = getattr(actor, "attributes", None) or {}
+                        if attrs.get("role_name") == self.EGO_ROLE_NAME:
+                            try:
+                                actor.destroy()
+                                destroyed_ids.add(int(aid) if aid is not None else -2)
+                            except Exception:  # noqa: BLE001
+                                pass
+                except Exception:  # noqa: BLE001
+                    pass
+        if destroyed_ids and self.world is not None:
+            wait_fn = getattr(self.world, "wait_for_tick", None)
+            if callable(wait_fn):
+                try:
+                    wait_fn(1.0)
+                except Exception:  # noqa: BLE001
+                    pass
+        return len(destroyed_ids)
+
+    def _relocate_ego_to_plan_start(self) -> bool:
+        """Teleport the existing singleton ego to the current plan's start pose.
+
+        Never destroys or respawns the actor: actor.id, role_name, paint,
+        lights, and physics stay intact while the vehicle moves cleanly onto
+        the newly selected route's first waypoint.
+        """
+        if self.world is None or not self._plan:
+            return False
+        if self.ego is None:
+            return False
+        try:
+            start_wp = self._plan[0][0]
+            start_loc = start_wp.transform.location
+            route_yaw = self._plan_heading_at_start()
+            carla = _carla()
+            target_tf = carla.Transform(
+                carla.Location(x=start_loc.x, y=start_loc.y, z=start_loc.z + 0.3),
+                carla.Rotation(pitch=0.0, yaw=route_yaw, roll=0.0))
+            ego_id = getattr(self.ego, "id", None)
+            self._sweep_world_egos(keep_id=ego_id)
+            set_tf = getattr(self.ego, "set_transform", None)
+            if not callable(set_tf):
+                return False
+            set_tf(target_tf)
+            zero_vec = carla.Vector3D(x=0.0, y=0.0, z=0.0)
+            for fn_name in ("set_target_velocity", "set_target_angular_velocity"):
+                fn = getattr(self.ego, fn_name, None)
+                if callable(fn):
+                    try:
+                        fn(zero_vec)
+                    except Exception:  # noqa: BLE001
+                        pass
+            try:
+                self.ego.apply_control(carla.VehicleControl())
+            except Exception:  # noqa: BLE001
+                pass
+            wait_fn = getattr(self.world, "wait_for_tick", None)
+            if callable(wait_fn):
+                try:
+                    wait_fn(0.5)
+                except Exception:  # noqa: BLE001
+                    pass
+            self._spawn_request_location = target_tf.location
+            self._spawn_source = "plan_start"
+            self.spawn_pose = {
+                "x": round(float(target_tf.location.x), 3),
+                "y": round(float(target_tf.location.y), 3),
+                "z": round(float(target_tf.location.z), 3),
+                "yaw": round(float(route_yaw), 2),
+                "plan_yaw": round(route_yaw, 2),
+                "plan_first_waypoint": {
+                    "road_id": start_wp.road_id,
+                    "lane_id": start_wp.lane_id,
+                    "s": round(start_wp.s, 2),
+                },
+                "source": "plan_start",
+                "requested_distance_to_plan_start_m": 0.0,
+                "measured": True,
+            }
+            self._refresh_preview_ego_pose()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    @staticmethod
+    def _apply_ego_blueprint_attrs(bp, custom: dict) -> None:
+        """Apply fixed hero role_name, paint color, and variation attributes before spawn."""
+        attrs = (custom or {}).get("attributes") or {}
+        role_name = str(attrs.get("role_name") or Session.EGO_ROLE_NAME)
+        if bp.has_attribute("role_name"):
+            try:
+                bp.set_attribute("role_name", role_name)
+            except Exception:  # noqa: BLE001
+                pass
+        if not custom:
+            return
+        color = custom.get("color")
+        if color and bp.has_attribute("color"):
+            try:
+                bp.set_attribute("color", str(color))
+            except Exception:  # noqa: BLE001
+                pass
+        for key in ("sticky_control", "terramechanics",
+                    "ros2_ackermann_control", "ros2_autoware_control"):
+            if key not in attrs or not bp.has_attribute(key):
+                continue
+            val = attrs[key]
+            try:
+                if isinstance(val, bool):
+                    bp.set_attribute(key, "true" if val else "false")
+                else:
+                    bp.set_attribute(key, str(val))
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _apply_ego_runtime_custom(self, custom: dict,
+                                  apply_physics: bool = True,
+                                  include_preview_steer: bool = True) -> None:
+        """Apply live visual & physics overrides onto self.ego."""
+        if self.ego is None or not custom:
+            return
+        carla = _carla()
+
+        # 1) VehicleLightState bitmask
+        if "lights" in custom:
+            lights = custom.get("lights") or []
+            mask = int(carla.VehicleLightState.NONE)
+            for name in lights:
+                flag = getattr(carla.VehicleLightState, str(name), None)
+                if flag is not None:
+                    mask |= int(flag)
+            try:
+                self.ego.set_light_state(carla.VehicleLightState(mask))
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 2) Doors (only when explicitly specified)
+        if "doors" in custom:
+            want_open = {str(d) for d in (custom.get("doors") or [])}
+            for door_name in ("FL", "FR", "RL", "RR"):
+                door_enum = getattr(carla.VehicleDoor, door_name, None)
+                if door_enum is None:
+                    continue
+                try:
+                    if door_name in want_open:
+                        self.ego.open_door(door_enum)
+                    else:
+                        self.ego.close_door(door_enum)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        # 3) Preview front-wheel steering showcase (only in preview mode)
+        if include_preview_steer and "preview_steer_deg" in custom:
+            steer_deg = float(custom.get("preview_steer_deg", 0.0))
+            try:
+                if abs(steer_deg) > 0.25:
+                    self.ego.set_wheel_animation_override(True)
+                    self.ego.set_wheel_steer_direction(
+                        carla.VehicleWheelLocation.FL_Wheel, steer_deg)
+                    self.ego.set_wheel_steer_direction(
+                        carla.VehicleWheelLocation.FR_Wheel, steer_deg)
+                else:
+                    self.ego.set_wheel_steer_direction(
+                        carla.VehicleWheelLocation.FL_Wheel, 0.0)
+                    self.ego.set_wheel_steer_direction(
+                        carla.VehicleWheelLocation.FR_Wheel, 0.0)
+                    self.ego.set_wheel_animation_override(False)
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 4) Ackermann controller PID settings
+        ack = custom.get("ackermann")
+        if isinstance(ack, dict) and ack:
+            try:
+                cur = self.ego.get_ackermann_controller_settings()
+                for k in ("speed_kp", "speed_ki", "speed_kd",
+                          "accel_kp", "accel_ki", "accel_kd"):
+                    if k in ack:
+                        setattr(cur, k, float(ack[k]))
+                self.ego.apply_ackermann_controller_settings(cur)
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 5) Chaos VehiclePhysicsControl + verified WheelPhysicsControl fields
+        phys = custom.get("physics")
+        if apply_physics and isinstance(phys, dict) and phys:
+            try:
+                pc = self.ego.get_physics_control()
+                scalar_floats = (
+                    "mass", "drag_coefficient", "downforce_coefficient",
+                    "max_torque", "max_rpm", "front_rear_split",
+                    "final_ratio", "gear_change_time",
+                )
+                for k in scalar_floats:
+                    if k in phys and hasattr(pc, k):
+                        setattr(pc, k, float(phys[k]))
+                if "differential_type" in phys and hasattr(pc, "differential_type"):
+                    pc.differential_type = int(phys["differential_type"])
+                if "use_automatic_gears" in phys and hasattr(pc, "use_automatic_gears"):
+                    pc.use_automatic_gears = bool(phys["use_automatic_gears"])
+                if "use_sweep_wheel_collision" in phys and hasattr(pc, "use_sweep_wheel_collision"):
+                    pc.use_sweep_wheel_collision = bool(phys["use_sweep_wheel_collision"])
+                if ("center_of_mass_x" in phys or "center_of_mass_z" in phys) and hasattr(pc, "center_of_mass"):
+                    com = pc.center_of_mass
+                    cx = float(phys.get("center_of_mass_x", com.x))
+                    cz = float(phys.get("center_of_mass_z", com.z))
+                    pc.center_of_mass = carla.Vector3D(x=cx, y=com.y, z=cz)
+
+                # Per-wheel overrides (only the verified UE 5.8 Chaos fields)
+                wheels = list(pc.wheels)
+                if wheels:
+                    for idx, w in enumerate(wheels):
+                        if "friction_multiplier" in phys and hasattr(w, "friction_force_multiplier"):
+                            w.friction_force_multiplier = float(phys["friction_multiplier"])
+                        if "max_steer_angle" in phys and hasattr(w, "max_steer_angle"):
+                            # Apply steering angle to front wheels (indices 0, 1) or steering-enabled wheels
+                            if getattr(w, "affected_by_steering", idx < 2):
+                                w.max_steer_angle = float(phys["max_steer_angle"])
+                        if "max_brake_torque" in phys and hasattr(w, "max_brake_torque"):
+                            w.max_brake_torque = float(phys["max_brake_torque"])
+                        if "abs_enabled" in phys and hasattr(w, "abs_enabled"):
+                            w.abs_enabled = bool(phys["abs_enabled"])
+                        if "traction_control_enabled" in phys and hasattr(w, "traction_control_enabled"):
+                            w.traction_control_enabled = bool(phys["traction_control_enabled"])
+                    pc.wheels = wheels
+                self.ego.apply_physics_control(pc)
+                self._pending_ego_physics = False
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _release_preview_wheel_override(self) -> None:
+        """Hand wheel animation back to Chaos physics before driving starts."""
+        if self.ego is None:
+            return
+        try:
+            self.ego.set_wheel_animation_override(False)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def set_ego(self, blueprint: str | None = None, custom: dict | None = None) -> dict:
+        """Update ego blueprint and/or custom attributes live during preview."""
+        lock = getattr(self, "_carla_lock", None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            return self._set_ego_locked(blueprint, custom)
+        finally:
+            if lock is not None:
+                lock.release()
+
+    def _set_ego_locked(self, blueprint: str | None = None, custom: dict | None = None) -> dict:
+        if self.state in ("running", "preview_loading"):
+            raise SessionError(f"当前状态 {self.state} 不能修改主车配置，请先停止")
+        ego_cfg = self.config.setdefault("ego", {})
+        prev_bp = ego_cfg.get("blueprint")
+        prev_custom = dict(ego_cfg.get("custom") or {})
+        new_bp = str(blueprint) if blueprint else prev_bp
+        new_custom = dict(custom) if isinstance(custom, dict) else prev_custom
+
+        need_respawn = (
+            new_bp != prev_bp
+            or new_custom.get("color") != prev_custom.get("color")
+            or (new_custom.get("attributes") or {}) != (prev_custom.get("attributes") or {})
+            or (bool(prev_custom.get("physics")) and not bool(new_custom.get("physics")))
+            or (bool(prev_custom.get("ackermann")) and not bool(new_custom.get("ackermann")))
+        )
+        if new_bp:
+            ego_cfg["blueprint"] = new_bp
+        if custom is not None:
+            ego_cfg["custom"] = new_custom
+
+        if self.world is not None and self.state == "preview":
+            if need_respawn or self.ego is None:
+                # Preserve exact parked transform when swapping paint/blueprint
+                saved_tf = None
+                if self.ego is not None:
+                    try:
+                        saved_tf = self.ego.get_transform()
+                    except Exception:  # noqa: BLE001
+                        saved_tf = None
+                # Enforce singleton ego: destroy current ego + any stray hero
+                # vehicles and wait one tick so UE vacates the spawn slot.
+                self._sweep_world_egos(keep_id=None)
+                if saved_tf is not None and new_bp:
+                    carla = _carla()
+                    bp = self.world.get_blueprint_library().find(new_bp)
+                    if bp is None:
+                        raise SessionError(f"车型不存在：{new_bp}")
+                    self._apply_ego_blueprint_attrs(bp, new_custom)
+                    spawn_tf = carla.Transform(
+                        carla.Location(x=saved_tf.location.x,
+                                       y=saved_tf.location.y,
+                                       z=saved_tf.location.z + 0.15),
+                        saved_tf.rotation)
+                    self.ego = self.world.try_spawn_actor(bp, spawn_tf)
+                if self.ego is None:
+                    self._spawn_ego()
+                else:
+                    carla = _carla()
+                    # Wait one async frame so UE finishes BeginPlay & Chaos
+                    # registration before applying control/lights/physics; never
+                    # touch TrafficManager (set_autopilot) during preview.
+                    wait_fn = getattr(self.world, "wait_for_tick", None)
+                    if callable(wait_fn):
+                        try:
+                            wait_fn(1.5)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    try:
+                        self.ego.apply_control(carla.VehicleControl())
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self._capture_ego_bbox()
+                    has_physics = bool(new_custom.get("physics"))
+                    thread = getattr(self, "_thread", None)
+                    if thread is not None and thread.is_alive():
+                        self._apply_ego_runtime_custom(new_custom, apply_physics=False)
+                        self._pending_ego_physics = has_physics
+                    else:
+                        self._apply_ego_runtime_custom(new_custom, apply_physics=has_physics)
+                        self._pending_ego_physics = False
+            else:
+                self._apply_ego_runtime_custom(new_custom, apply_physics=True)
+            self._refresh_preview_ego_pose()
+            _record_shared_world(True)
+        return self.status()
+
     def set_weather(self, preset: str, custom: dict | None = None) -> dict:
         """Validate, store, then apply to the live world (preview repaints once).
 
@@ -3728,7 +4129,12 @@ class Session:
         if custom is not None:
             weather["custom"] = custom
         if self.world is not None:
-            self._apply_weather()
+            lock = getattr(self, "_carla_lock", None)
+            if lock is not None:
+                with lock:
+                    self._apply_weather()
+            else:
+                self._apply_weather()
         return self.status()
 
     def set_route(self, visible: bool | None = None,
@@ -3759,6 +4165,17 @@ class Session:
                 # is framed by its whole extent, not by its first and last
                 # waypoint.
                 self.request_preview_reframe()
+                # Move the singleton ego in-place to the new route's start
+                # (preserves actor.id, paint, lights, physics without respawning).
+                if getattr(self, "world", None) is not None and getattr(self, "state", None) == "preview" and self._plan:
+                    lock = getattr(self, "_carla_lock", None)
+                    if lock is not None:
+                        lock.acquire()
+                    try:
+                        self._relocate_ego_to_plan_start()
+                    finally:
+                        if lock is not None:
+                            lock.release()
             elif preset_id != previous_preset:
                 # No live world (the session already stopped), so the new
                 # preset's geometry cannot be built here. The kept polyline
@@ -3791,25 +4208,32 @@ class Session:
         self._reconfiguring = True
         try:
             run = self.config.get("run", {})
+            want_sync = bool(run.get("sync_mode", True))
             hz = 1.0 / max(0.01, float(run.get("fixed_delta_seconds", 0.05)))
             self._target_hz = max(1.0, min(hz, 100.0))
-            # Preview stamps describe a different loop (the preview runs at
-            # the host's rate, which need not be the target's): start the run's
-            # measurement from scratch.
+            # Start the run's rate measurement from scratch.
             self._reset_tick_pace()
-            # A new phase starts with clean watchdog counters: the preview's
-            # streak said nothing about this run, and a run may only be slowed
-            # down once (see _note_tick_overrun).
             self.run_degraded = False
             self._run_overruns = 0
             self._preview_overruns = 0
             self._run_async()
-            self._activate_traffic()
+            self._activate_traffic(sync_mode=want_sync)
             _vehicles, walkers = self._traffic_counts()
             self._spawn_walkers(walkers)
 
+            self._release_preview_wheel_override()
+            if getattr(self, "_pending_ego_physics", False):
+                self._apply_ego_runtime_custom(
+                    self.config.get("ego", {}).get("custom") or {},
+                    apply_physics=True,
+                    include_preview_steer=False)
             self.agent = self._build_agent()
-            self._set_settings(self._target_hz)
+            if want_sync:
+                self._set_settings(self._target_hz)
+            else:
+                self._run_async()
+                self._fixed_delta = None
+                self._requested_delta = None
 
             if bool(run.get("record", True)):
                 log_path = str(self.output_dir / "rec.log")
@@ -3821,11 +4245,14 @@ class Session:
                                         "detail": str(exc)})
 
             self.state = "running"
+            self._stop_evt.clear()
             # Arm the /health stall clock now, not at the next tick: the tick that
             # hangs is often this first one.
             carla_bridge.note_state(self.id, self.state, self._tick_period())
             self.started_at = time.time()
             self._running_metrics = True
+            if self._thread is None or not self._thread.is_alive():
+                self._start_loop()
         except Exception as exc:  # noqa: BLE001
             self.state = "error"
             self.error = f"启动失败：{exc}"
@@ -3839,7 +4266,7 @@ class Session:
             self._settings_changed_at = time.time()
         return self.status()
 
-    def _activate_traffic(self) -> None:
+    def _activate_traffic(self, sync_mode: bool = True) -> None:
         """Hand the parked preview traffic to the Traffic Manager at /start.
 
         The TM lives in this process (it steps when *we* tick the world), and a
@@ -3865,8 +4292,8 @@ class Session:
             # singleton (keyed by port); if we leave it running it keeps its
             # snapshot subscription and bound episode alive across sessions (D1).
             self.traffic_manager = tm
-            tm.set_synchronous_mode(True)  # the world runs synchronous
-            detail += "，TM 同步模式开启"
+            tm.set_synchronous_mode(bool(sync_mode))
+            detail += "，TM 同步模式开启" if sync_mode else "，TM 异步模式"
             try:
                 seed = traffic_cfg.get("seed")
                 if seed is not None:
@@ -4157,6 +4584,8 @@ class Session:
                 self._settings_changed_at = time.time()
         except Exception:  # noqa: BLE001
             pass
+        self._fixed_delta = None
+        self._requested_delta = None
         self._cleanup_actors()
         self.stopped_at = time.time()
         self.stop_reason = reason
@@ -4223,6 +4652,8 @@ class Session:
                     self._settings_changed_at = time.time()
             except Exception:  # noqa: BLE001
                 pass
+            self._fixed_delta = None
+            self._requested_delta = None
         # Always release CARLA resources, whatever terminal state we ended in
         # (also covers created/finished/error and the preview branch above). This
         # is what stops a destroyed session from keeping a client (and its
@@ -4254,8 +4685,19 @@ class Session:
             try:
                 # Feed the /health liveness/health counters: a normal tick is a
                 # successful CARLA call; a wedged one is a timeout we can show.
+                want_sync = bool(
+                    ((getattr(self, "config", None) or {}).get("run") or {}).get("sync_mode", True)
+                )
+                async_dt = None
                 try:
-                    self.world.tick()
+                    if want_sync or self.state != "running":
+                        self.world.tick()
+                    else:
+                        snap = self.world.wait_for_tick(CLIENT_TIMEOUT_S)
+                        ts = getattr(snap, "timestamp", None)
+                        dt = getattr(ts, "delta_seconds", None)
+                        if dt is not None and float(dt) > 0.0:
+                            async_dt = float(dt)
                 except Exception as tick_exc:  # noqa: BLE001
                     carla_bridge.record_rpc(False, tick_exc)
                     raise
@@ -4271,8 +4713,16 @@ class Session:
                 self._note_tick_pace()
                 # Never `+= None`: a lost synchronous mode must degrade the run,
                 # not end it (see _tick_delta).
-                self.sim_time += self._tick_delta()
+                if want_sync or self.state != "running":
+                    self.sim_time += self._tick_delta()
+                else:
+                    self.sim_time += (async_dt if async_dt is not None else budget)
                 self._capture_spawn_pose()
+                if getattr(self, "_pending_ego_physics", False) and self.ego is not None:
+                    self._apply_ego_runtime_custom(
+                        self.config.get("ego", {}).get("custom") or {},
+                        apply_physics=True,
+                        include_preview_steer=(self.state == "preview"))
                 if self.state == "running":
                     self._step_agent()
                     # `run.max_duration_s` (the panel posts 300 s) is the ceiling
@@ -4935,14 +5385,39 @@ class Session:
     # ------------------------------------------------------------------ #
     # status
     # ------------------------------------------------------------------ #
-    def _ego_pose(self) -> dict | None:
+    def _capture_ego_bbox(self) -> None:
+        """Cache ego bounding box (metres) for dynamic 3D inspection camera framing."""
+        self._ego_bbox = None
+        if self.ego is None:
+            return
+        try:
+            bb = getattr(self.ego, "bounding_box", None)
+            if bb is None:
+                return
+            ex = float(bb.extent.x)
+            ey = float(bb.extent.y)
+            ez = float(bb.extent.z)
+            cz = float(bb.location.z)
+            if ex > 0.2 and ey > 0.1 and ez > 0.1:
+                self._ego_bbox = {
+                    "ex": round(ex, 3),
+                    "ey": round(ey, 3),
+                    "ez": round(ez, 3),
+                    "cz": round(cz, 3),
+                }
+        except Exception:  # noqa: BLE001
+            self._ego_bbox = None
+
+    def _read_live_ego_pose(self) -> dict | None:
         if self.ego is None:
             return None
         try:
             tf = self.ego.get_transform()
             vel = self.ego.get_velocity()
             ctrl = self.ego.get_control()
-            return {
+            if getattr(self, "_ego_bbox", None) is None:
+                self._capture_ego_bbox()
+            out = {
                 "x": tf.location.x,
                 "y": tf.location.y,
                 "z": tf.location.z,
@@ -4956,8 +5431,53 @@ class Session:
                     "gear": int(ctrl.gear),
                 },
             }
+            if getattr(self, "_ego_bbox", None) is not None:
+                out["bbox"] = self._ego_bbox
+            return out
         except Exception:  # noqa: BLE001
             return None
+
+    def _refresh_preview_ego_pose(self) -> None:
+        """Capture and cache the parked ego pose once for zero-RPC preview polls."""
+        self._cached_preview_ego_pose = self._read_live_ego_pose()
+
+    def _ego_pose(self) -> dict | None:
+        if self.ego is None:
+            return None
+        # In async preview the ego is parked; serve the cached pose so 0.2 s
+        # /sessions/current polls do zero CARLA C++ RPCs and cannot crash if
+        # UE closes or restarts underneath the backend.
+        if self.state == "preview":
+            cached = getattr(self, "_cached_preview_ego_pose", None)
+            if cached is not None:
+                return dict(cached)
+            pose = self._read_live_ego_pose()
+            self._cached_preview_ego_pose = pose
+            return dict(pose) if pose is not None else None
+        return self._read_live_ego_pose()
+
+    def detach_dead_simulator(self, reason: str = "simulator_disconnected") -> None:
+        """Drop all C++ CARLA references without making RPCs to a dead simulator."""
+        self._closing = True
+        self._stop_evt.set()
+        self._recording = False
+        self._running_metrics = False
+        self.ego = None
+        self.world = None
+        self.map = None
+        self.client = None
+        self.traffic = []
+        self.walkers = []
+        self.traffic_manager = None
+        self._grp = None
+        self._cached_preview_ego_pose = None
+        self._fixed_delta = None
+        self._requested_delta = None
+        carla_bridge.clear_tick_watch(self.id)
+        if self.state in ("preview", "running", "stopping"):
+            self.state = "stopped"
+            self.stopped_at = time.time()
+            self.stop_reason = reason
 
     def follow_camera(self, ego: dict | None = None) -> dict | None:
         # Called from two places: status() (which already read the pose for its
@@ -5219,6 +5739,18 @@ class SessionManager:
     def all(self) -> list[dict]:
         with self._lock:
             return [s.status() for s in self._sessions.values()]
+
+    def on_simulator_disconnected(self) -> None:
+        """Detach live CARLA handles from all sessions when UE closes or restarts."""
+        _replace_shared_client(None)
+        with self._lock:
+            sessions = list(self._sessions.values())
+        for session in sessions:
+            try:
+                if session.state in ("preview", "running", "stopping"):
+                    session.detach_dead_simulator("simulator_disconnected")
+            except Exception:  # noqa: BLE001
+                pass
 
 
 manager = SessionManager()

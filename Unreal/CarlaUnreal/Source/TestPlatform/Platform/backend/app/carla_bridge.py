@@ -53,6 +53,14 @@ WATCH_PROBE_INTERVAL_S = 5.0
 _watch_lock = threading.Lock()
 _watch_started = False
 _watch_state: dict = {"last_probe_at": 0.0, "ticks": 0}
+_disconnect_callbacks: list = []
+
+
+def register_disconnect_callback(fn) -> None:
+    """Register a callback invoked when CARLA's RPC port closes after being connected."""
+    with _watch_lock:
+        if fn not in _disconnect_callbacks:
+            _disconnect_callbacks.append(fn)
 # The boot-time "clear a stale synchronous mode" attempt used to run
 # unconditionally at startup, where it could hold the GIL for its own timeout.
 # It now rides on the watchdog: only once a simulator is actually there, at most
@@ -502,9 +510,33 @@ def _watch_loop() -> None:
 
 
 def _watch_tick() -> None:
-    global _boot_reset_attempts
+    global _boot_reset_attempts, _client, _client_target, _status, _status_at
     _watch_state["ticks"] += 1
     if not port_open():
+        # Simulator closed or restarted: immediately invalidate the cached
+        # probe client and notify session_runner so no HTTP poll ever touches
+        # dangling LibCarla C++ handles from a dead UE process.
+        had_connection = False
+        with _lock:
+            was_connected = bool(_status and _status.get("connected"))
+            if was_connected or _client is not None:
+                had_connection = True
+                _client = None
+                _client_target = None
+                if _status is not None:
+                    _status = dict(_status)
+                    _status["connected"] = False
+                    _status["error"] = "模拟器已关闭或正在重启，等待重新连接"
+                    _status_at = time.time()
+        if had_connection:
+            _boot_reset_attempts = 0
+            with _watch_lock:
+                callbacks = list(_disconnect_callbacks)
+            for cb in callbacks:
+                try:
+                    cb()
+                except Exception:  # noqa: BLE001
+                    pass
         return
     last = _last()
     if last is not None and last.get("connected"):

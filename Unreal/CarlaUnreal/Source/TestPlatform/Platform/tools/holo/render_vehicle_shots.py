@@ -67,6 +67,16 @@ DEFAULT_VEHICLES = [
     'vehicle.dodge.charger',
     'vehicle.mini.cooper',
     'vehicle.kia.niro',
+    'vehicle.fuso.mitsubishi',
+    'vehicle.taxi.ford',
+    'vehicle.ue4.ford.mustang',
+    'vehicle.ue4.chevrolet.impala',
+    'vehicle.ue4.ford.crown',
+    'vehicle.sprinter.mercedes',
+    'vehicle.ambulance.ford',
+    'vehicle.dodgecop.charger',
+    'vehicle.carlacola.actors',
+    'vehicle.firetruck.actors',
 ]
 DEFAULT_PORT = 2031
 MAP_NAME = 'Town10HD_Opt'
@@ -100,6 +110,16 @@ VEHICLE_COLORS = {
     'vehicle.dodge.charger':    (196, 198, 208),
     'vehicle.mini.cooper':      (242, 238, 232),
     'vehicle.kia.niro':         (222, 226, 236),
+    'vehicle.fuso.mitsubishi':     (228, 232, 238),
+    'vehicle.taxi.ford':           (240, 206, 64),
+    'vehicle.ue4.ford.mustang':    (206, 72, 64),
+    'vehicle.ue4.chevrolet.impala': (208, 214, 224),
+    'vehicle.ue4.ford.crown':      (222, 226, 232),
+    'vehicle.sprinter.mercedes':   (238, 240, 244),
+    'vehicle.ambulance.ford':      (240, 240, 242),
+    'vehicle.dodgecop.charger':    (224, 228, 236),
+    'vehicle.carlacola.actors':    (208, 64, 52),
+    'vehicle.firetruck.actors':    (214, 62, 54),
 }
 DEFAULT_COLOR = (225, 225, 230)
 # 语义 tag：车辆类。Car=14 Truck=15 Bus=16 Motorcycle=18 Bicycle=19。
@@ -459,6 +479,7 @@ def probe_views(cam_rgb, g_rgb, cam_sem, g_sem, points, center, plan,
     vtag = None
     lums = []
     counts = []
+    full_sweep = idxs is None
     if idxs is None:
         idxs = range(frames)
     for i in idxs:
@@ -512,7 +533,7 @@ def probe_views(cam_rgb, g_rgb, cam_sem, g_sem, points, center, plan,
     # 车身只有左右邻居的一半，树干正好挡在那个角度上。
     # 用相邻两帧的均值做基准（车转一圈是连续的，相邻帧的机位几乎一样），
     # 塌到基准的 78% 以下就算这一帧被挡了。
-    if len(counts) > 3:
+    if full_sweep and len(counts) > 3:
         seq = [c for _i, c in counts]
         n = len(seq)
         for i in range(n):
@@ -534,7 +555,9 @@ def set_bright_weather(world):
         wind_intensity=0.0, sun_azimuth_angle=35.0, sun_altitude_angle=60.0,
         fog_density=0.0, fog_distance=0.0, fog_falloff=0.0, wetness=0.0))
 
-def render_vehicle(world, bp_id, out_dir, fov, frames, log):
+def render_vehicle(world, bp_id, out_dir, fov, frames, log,
+                   survey_limit=26, probe_stride=1,
+                   max_candidates=6, allow_partial=False):
     """渲一台车的 flipbook，返回一条统计记录。"""
     library = world.get_blueprint_library()
     bp = library.find(bp_id)
@@ -588,7 +611,7 @@ def render_vehicle(world, bp_id, out_dir, fov, frames, log):
     # 第一步：每个 spawn 点只拍第 0 帧看一眼——看得见车吗、亮不亮，
     #         然后按亮度排序。拍不清的当场淘汰，别浪费 24 帧的工夫。
     survey = []
-    for attempt in range(min(26, len(spawns))):
+    for attempt in range(min(survey_limit, len(spawns))):
         # 步长取 37（和 spawn 点个数互质）：把候选摊到全地图，
         # 别老在一个停车场里打转（那儿整天在楼影子里）。
         tf = spawns[(attempt * 37 + 3) % len(spawns)]
@@ -614,7 +637,8 @@ def render_vehicle(world, bp_id, out_dir, fov, frames, log):
     # 第二步：从最亮的开始，挨个做完整 24 方位验证。
     #         24 个方位都得看得见车，才算这个机位能用。
     fallback = None
-    for bright, tf in survey[:6]:
+    partial = None
+    for bright, tf in survey[:max_candidates]:
         v = spawn_vehicle(tf)
         if v is None:
             continue
@@ -624,7 +648,8 @@ def render_vehicle(world, bp_id, out_dir, fov, frames, log):
             cand['az0'] = front_az + BASE_OFFSET_DEG
             bad, _vtag, bright2, counts = probe_views(
                 cam_rgb, g_rgb, cam_sem, g_sem, pts, center, cand, frames,
-                actor_vehicle_tags(v))
+                actor_vehicle_tags(v),
+                idxs=range(0, frames, max(1, probe_stride)))
             if counts:
                 # 每帧车身像素数的中间值：拍的时候拿它当"这一帧该有多少像素"的
                 # 基准，明显偏少就是这帧没拍全（传感器错帧或车被挡）。
@@ -632,6 +657,10 @@ def render_vehicle(world, bp_id, out_dir, fov, frames, log):
             if bad:
                 log('  %s 候选点: %d/%d 个方位拍不到车 %s'
                     % (bp_id, len(bad), frames, bad[:8]))
+                if allow_partial:
+                    cand['bright'] = bright2
+                    if partial is None or len(bad) < partial[0]:
+                        partial = (len(bad), cand, tf, bright2)
                 continue
             cand['bright'] = bright2
             if bright2 >= BRIGHT_MIN:
@@ -647,6 +676,12 @@ def render_vehicle(world, bp_id, out_dir, fov, frames, log):
         finally:
             if vehicle is not v and v is not keep:
                 v.destroy()
+    if vehicle is None and partial is not None:
+        vehicle = spawn_vehicle(partial[2])
+        if vehicle is not None:
+            plan = partial[1]
+            log('  %s 没有全角度清晰的机位，接受最佳候选（%d 个抽查方位偏遮挡）'
+                % (bp_id, partial[0]))
     if vehicle is None and fallback is not None:
         # 一处够亮的都没有，就用验证过但偏暗的那处（会记进日志）。
         plan, vehicle = fallback[0], fallback[1]
@@ -805,6 +840,14 @@ def main(argv=None):
     ap.add_argument('--vehicles', nargs='*', default=DEFAULT_VEHICLES,
                     help='车辆蓝图 id，默认 %s' % ' '.join(DEFAULT_VEHICLES))
     ap.add_argument('--frames', type=int, default=FRAMES)
+    ap.add_argument('--survey-limit', type=int, default=26,
+                    help='最多抽查多少个 spawn 点寻找亮处（默认 26）')
+    ap.add_argument('--probe-stride', type=int, default=1,
+                    help='验证机位时每隔多少个方位抽查一次（默认 1 = 全部）')
+    ap.add_argument('--max-candidates', type=int, default=6,
+                    help='第二步最多验证多少个候选机位（默认 6）')
+    ap.add_argument('--allow-partial', action='store_true',
+                    help='所有候选都有个别遮挡方位时，接受遮挡最少的候选')
     ap.add_argument('--out-dir', default=None,
                     help='输出目录，默认 <HOLO_ROOT>/shots/vehicles')
     ap.add_argument('--engine-root', default=None)
@@ -899,7 +942,11 @@ def main(argv=None):
             t0 = time.time()
             try:
                 rec = render_vehicle(world, bp_id, out_dir, args.fov,
-                                     args.frames, log)
+                                     args.frames, log,
+                                     survey_limit=args.survey_limit,
+                                     probe_stride=args.probe_stride,
+                                     max_candidates=args.max_candidates,
+                                     allow_partial=args.allow_partial)
                 results.append(rec)
                 log('  %s: %d 帧 覆盖 %.1f%% 用时 %.1fs'
                     % (bp_id, rec['frames'], rec['cover'] * 100.0, time.time() - t0))

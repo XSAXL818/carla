@@ -29,6 +29,62 @@ void FPreviewCameraRig::SetFollowPose(const FVector& Location, const FRotator& R
 	bHasFollow = true;
 }
 
+void FPreviewCameraRig::SetVehicleInspectTarget(const FVector& EgoLocationCm, float EgoYawDeg)
+{
+	InspectTargetCm = EgoLocationCm;
+	InspectBaseYawDeg = EgoYawDeg;
+	bHasInspectTarget = true;
+}
+
+void FPreviewCameraRig::SetVehicleInspectBounds(const FVector& ExtentCm, float CenterZCm)
+{
+	if (ExtentCm.X > 20.f && ExtentCm.Y > 10.f && ExtentCm.Z > 10.f)
+	{
+		InspectExtentCm = ExtentCm;
+		InspectCenterZCm = FMath::Clamp(CenterZCm, 10.f, 400.f);
+	}
+}
+
+void FPreviewCameraRig::ComputeInspectPose(FVector& OutLocation, FRotator& OutRotation) const
+{
+	// Dynamic bounding-sphere framing so every vehicle (MINI Cooper -> Tesla -> Firetruck)
+	// fills ~60% of the visible 3D window cleanly with zero bumper/roof clipping.
+	const float RadiusCm = FMath::Clamp(InspectExtentCm.Size(), 140.f, 900.f);
+	const float BaseDistanceCm = RadiusCm * 2.95f;
+	const float EffectiveDistCm = FMath::Clamp(BaseDistanceCm * InspectZoomFactor,
+		RadiusCm * 1.50f, RadiusCm * 6.0f);
+
+	const FVector Focus = InspectTargetCm + FVector(0.f, 0.f, InspectCenterZCm);
+	const float WorldYawRad = FMath::DegreesToRadians(InspectBaseYawDeg + InspectOrbitYawDeg);
+	const float ElevRad = FMath::DegreesToRadians(-InspectOrbitPitchDeg);
+	const float Horiz = EffectiveDistCm * FMath::Cos(ElevRad);
+	const float Vert = EffectiveDistCm * FMath::Sin(ElevRad);
+	const FVector Offset(
+		Horiz * FMath::Cos(WorldYawRad),
+		Horiz * FMath::Sin(WorldYawRad),
+		Vert);
+	OutLocation = Focus + Offset;
+	OutRotation = (Focus - OutLocation).Rotation();
+
+	// The visible 3D opening in customizer mode (y = 170..674, center y = 422) sits
+	// ~118 px ABOVE the full 1080p optical center (y = 540). Pitching the look ray down
+	// by 7.0 deg lifts the vehicle dead-center into the upper visible 3D window so the
+	// bottom 02/03 workbench never clips the front bumper or tires.
+	OutRotation.Pitch = FMath::Clamp(OutRotation.Pitch - 7.0f, -85.f, 20.f);
+}
+
+void FPreviewCameraRig::EnterVehicleInspect(float Duration)
+{
+	InspectOrbitYawDeg = 38.f;
+	InspectOrbitPitchDeg = -16.f;
+	InspectZoomFactor = 1.f;
+	TransitionFromLocation = bHasCurrent ? CurrentLocation : PreviewLocation;
+	TransitionFromRotation = bHasCurrent ? CurrentRotation : PreviewRotation;
+	TransitionElapsed = 0.f;
+	TransitionDuration = FMath::Max(0.05f, Duration);
+	Mode = EMode::ToVehicleInspect;
+}
+
 void FPreviewCameraRig::EnterPreview(float Duration)
 {
 	if (!bHasPreview)
@@ -76,6 +132,16 @@ void FPreviewCameraRig::SnapToPreview()
 
 void FPreviewCameraRig::AddUserPan(const FVector2D& ScreenDelta)
 {
+	if (IsVehicleInspectMode())
+	{
+		InspectOrbitYawDeg = FMath::Fmod(InspectOrbitYawDeg + ScreenDelta.X * 0.42f, 360.f);
+		InspectOrbitPitchDeg = FMath::Clamp(InspectOrbitPitchDeg - ScreenDelta.Y * 0.28f, -58.f, -4.f);
+		if (Mode == EMode::VehicleInspect && bHasInspectTarget)
+		{
+			ComputeInspectPose(CurrentLocation, CurrentRotation);
+		}
+		return;
+	}
 	// "grab the map" semantics on both axes: the content follows the cursor, so
 	// dragging right moves the camera left and dragging down moves the camera
 	// up (ScreenDelta is in screen space, Y growing downwards, so the vertical
@@ -100,6 +166,15 @@ void FPreviewCameraRig::AddUserPan(const FVector2D& ScreenDelta)
 
 void FPreviewCameraRig::AddUserZoom(float WheelDelta)
 {
+	if (IsVehicleInspectMode())
+	{
+		InspectZoomFactor = FMath::Clamp(InspectZoomFactor * (1.f - WheelDelta * 0.10f), 0.52f, 2.10f);
+		if (Mode == EMode::VehicleInspect && bHasInspectTarget)
+		{
+			ComputeInspectPose(CurrentLocation, CurrentRotation);
+		}
+		return;
+	}
 	UserZoom = FMath::Clamp(UserZoom * (1.f - WheelDelta * 0.12f), 0.12f, 3.0f);
 	if (Mode == EMode::Preview)
 	{
@@ -110,6 +185,17 @@ void FPreviewCameraRig::AddUserZoom(float WheelDelta)
 
 void FPreviewCameraRig::ResetUserView()
 {
+	if (IsVehicleInspectMode())
+	{
+		InspectOrbitYawDeg = 38.f;
+		InspectOrbitPitchDeg = -16.f;
+		InspectZoomFactor = 1.f;
+		if (Mode == EMode::VehicleInspect && bHasInspectTarget)
+		{
+			ComputeInspectPose(CurrentLocation, CurrentRotation);
+		}
+		return;
+	}
 	UserPan = FVector2D::ZeroVector;
 	UserZoom = 1.f;
 	if (Mode == EMode::Preview)
@@ -141,11 +227,50 @@ void FPreviewCameraRig::Tick(float DeltaSeconds)
 		TransitionElapsed += DeltaSeconds;
 		const float Alpha = FMath::Clamp(TransitionElapsed / TransitionDuration, 0.f, 1.f);
 		const float Eased = EaseInOutCubic(Alpha);
-		CurrentLocation = FMath::Lerp(TransitionFromLocation, PreviewLocation, Eased);
-		CurrentRotation = FMath::Lerp(TransitionFromRotation, PreviewRotation, Eased);
+		const FVector TargetLoc(PreviewLocation.X + UserPan.X,
+			PreviewLocation.Y + UserPan.Y, PreviewLocation.Z * UserZoom);
+		CurrentLocation = FMath::Lerp(TransitionFromLocation, TargetLoc, Eased);
+		CurrentRotation = FQuat::Slerp(
+			TransitionFromRotation.Quaternion(), PreviewRotation.Quaternion(), Eased).Rotator();
 		if (Alpha >= 1.f)
 		{
 			Mode = EMode::Preview;
+		}
+		break;
+	}
+	case EMode::ToVehicleInspect:
+	{
+		if (!bHasInspectTarget)
+		{
+			break;
+		}
+		TransitionElapsed += DeltaSeconds;
+		const float Alpha = FMath::Clamp(TransitionElapsed / TransitionDuration, 0.f, 1.f);
+		const float Eased = EaseInOutCubic(Alpha);
+		FVector TargetLoc;
+		FRotator TargetRot;
+		ComputeInspectPose(TargetLoc, TargetRot);
+		CurrentLocation = FMath::Lerp(TransitionFromLocation, TargetLoc, Eased);
+		CurrentRotation = FQuat::Slerp(
+			TransitionFromRotation.Quaternion(), TargetRot.Quaternion(), Eased).Rotator();
+		if (Alpha >= 1.f)
+		{
+			Mode = EMode::VehicleInspect;
+		}
+		break;
+	}
+	case EMode::VehicleInspect:
+	{
+		if (bHasInspectTarget)
+		{
+			FVector TargetLoc;
+			FRotator TargetRot;
+			ComputeInspectPose(TargetLoc, TargetRot);
+			const float Blend = 1.f - FMath::Pow(1.f - 0.25f, DeltaSeconds * 60.f);
+			CurrentLocation = FMath::Lerp(CurrentLocation, TargetLoc, Blend);
+			CurrentRotation = FQuat::Slerp(
+				CurrentRotation.Quaternion(), TargetRot.Quaternion(), Blend).Rotator();
+			bHasCurrent = true;
 		}
 		break;
 	}
@@ -208,6 +333,8 @@ FString FPreviewCameraRig::DescribeMode() const
 	case EMode::ToFollow: return TEXT("->follow");
 	case EMode::Follow: return TEXT("follow");
 	case EMode::ToPreview: return TEXT("->preview");
+	case EMode::ToVehicleInspect: return TEXT("->inspect");
+	case EMode::VehicleInspect: return TEXT("inspect");
 	default: return TEXT("none");
 	}
 }

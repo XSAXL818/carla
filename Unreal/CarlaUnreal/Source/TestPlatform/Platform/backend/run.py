@@ -26,7 +26,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app import carla_bridge, paths, preflight  # noqa: E402
 
+
+def _acquire_single_instance_mutex(port: int):
+    """Acquire an OS-level per-port single-instance mutex on Windows.
+
+    Returns the handle (which must stay alive for the process lifetime) or None
+    on non-Windows platforms. Returns False if another backend instance already
+    owns the mutex for this port.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    name = f"Local\\CarlaTestPlatformBackend_Run_{port}"
+    handle = kernel32.CreateMutexW(None, True, name)
+    err = ctypes.get_last_error()
+    if not handle:
+        return None
+    # ERROR_ALREADY_EXISTS (183): another backend process already holds this port.
+    if err == 183:
+        kernel32.CloseHandle(handle)
+        return False
+    return handle
+
+
 if __name__ == "__main__":
+    _instance_mutex = _acquire_single_instance_mutex(paths.API_PORT)
+    if _instance_mutex is False:
+        print(
+            f"端口 {paths.API_PORT} 已有 TestPlatform 后端实例正在运行，自动跳过重复启动。",
+            file=sys.stderr,
+        )
+        sys.exit(0)
     print(f"backend     http://{paths.API_HOST}:{paths.API_PORT}")
     print(f"carla probe {paths.CARLA_HOST}:{paths.CARLA_PORT}")
     print(f"maps        {paths.MAPS_DIR}")

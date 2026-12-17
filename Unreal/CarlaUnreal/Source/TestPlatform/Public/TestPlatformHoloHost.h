@@ -7,11 +7,13 @@
 #include "Blueprint/UserWidget.h"
 #include "Engine/Texture2D.h"
 #include "Styling/SlateBrush.h"
+#include "TestPlatformApi.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/SWidget.h"
 
 class SCanvas;
 class SEditableTextBox;
+class SScrollBox;
 class SHoloCardGlow;
 class SHoloSelectionFrame;
 class SHoloTabArt;
@@ -108,6 +110,10 @@ public:
 	// ---- hotspot actions ---------------------------------------------------
 	void OnReloadCatalog();
 	void OnEnterWorld();
+	bool IsConfigCockpitHidden() const;
+	FString GetRunHudStatusLine() const;
+	void OnReturnToConfigFromRun();
+	void OnStopRunFromHud();
 	void OnSelectMap(const FString& MapId);
 	void OnSelectRoutePreset(int32 Index);
 	void OnToggleRouteHint();
@@ -115,12 +121,33 @@ public:
 	void OnCycleRouteRenderer();
 	void OnSetRacingWidthMode(bool bWorldWidth);
 	void OnSelectVehicle(int32 Slot);
+	void BuildGlobalPresetPanel(SCanvas& Canvas);
+	void ToggleGlobalPresetPanel();
+	void CloseGlobalPresetPanel();
+	void CloseEgoPresetMenu();
+	void EnterVehicleCustomizer();
+	void ExitVehicleCustomizer();
+	bool IsVehicleCustomizerOpen() const { return bVehicleCustomizeMode; }
+	void SetVehicleCustomizerTab(int32 TabIndex);
+	void StepVehicleInCustomizer(int32 Delta);
+	void ApplyVehicleTuningPreset(int32 PresetIndex);
+	void ResetVehicleCustomization();
+	void PostEgoCustomization();
+	bool IsLiveVehicleInspectAvailable() const;
+	void BuildVehicleCustomizer(class SCanvas& Canvas);
+	void RebuildVehicleCustomizerContent();
 	void RotateVehicleRing(int32 Delta);
 	int32 MappedVehicleIndex(int32 Slot) const;
+	/** Map list drag scrolling: offset in design pixels. */
+	float GetMapListScrollOffset() const;
+	void SetMapListScrollOffset(float Offset);
+	/** Click without drag inside the map list (screen-space position). */
+	void OnMapListClickAt(const FVector2D& ScreenPosition);
 	void BuildWeatherControls(SCanvas& Canvas);
 	void BuildWeatherPopup(SCanvas& Canvas);
 	FText GetCurrentWeatherLabel() const;
 	bool IsCustomWeatherEditable() const;
+	bool IsCustomWeatherDeletable() const;
 	bool IsWeatherMenuOpen() const { return bWeatherMenuOpen; }
 	void ToggleWeatherMenu();
 	void CloseWeatherMenu();
@@ -130,6 +157,8 @@ public:
 	void OnSelectSavedWeatherPreset(int32 SavedIndex);
 	void OnCustomWeatherNameChanged(const FText& NewText);
 	void OnConfirmCustomWeather();
+	void OnDeleteCustomWeather();
+	void OnDeleteSavedWeatherPreset(int32 SavedIndex);
 	void OnResetWeather();
 	void OnWeatherSliderMoved(int32 Slider, float Fraction);
 	void OnWeatherSliderReleased(int32 Slider);
@@ -146,6 +175,11 @@ public:
 	void SetVehicleSlot(int32 Index, TSharedRef<SHoloVehicleSlot> Slot);
 	/** Stores the badge widget of one pedestal (the shell builds it). */
 	void SetVehicleBadge(int32 Index, TSharedPtr<SWidget> Badge);
+	/** Stores one of the two left/right vehicle ring rotation arrows. */
+	void SetVehicleRingArrow(int32 Index, TSharedPtr<SWidget> Arrow)
+	{
+		if (Index >= 0 && Index < 2) { VehicleRingArrows[Index] = Arrow; }
+	}
 	/** Stores the underline widget of one header tab (the shell builds it). */
 	void SetTabUnderline(int32 Index, TSharedPtr<SWidget> Underline);
 	/** Stores the box widget of one header tab (the shell builds it): the wash
@@ -189,6 +223,14 @@ public:
 
 	/** Live 0..1 position of one of the eight weather sliders. */
 	float GetWeatherSliderFraction(int32 Slider) const;
+	/** Current value of a weather parameter (falls back to DefaultValue when unavailable). */
+	float GetWeatherParamValue(const TCHAR* Key, float DefaultValue) const;
+	/** Current sun azimuth normalized to [-180, 180] for the live solar dome. */
+	float GetSunAzimuthDeg() const;
+	/** Stores the overlay's live sun angle readout text block. */
+	void SetSolarAngleText(TSharedPtr<STextBlock> Widget) { SolarAngleText = Widget; }
+	/** Updates the rounded angle readout below the solar dome. */
+	void SetSunAngleReadout(float Azimuth);
 	/** The status line the shell prints over the 3D viewport. */
 	FString GetStatusLine() const;
 	bool IsStatusWarning() const;
@@ -254,6 +296,9 @@ private:
 	void SetStatusMessage(const FString& Text);
 
 	const FWeatherParam* FindWeatherParam(const TCHAR* Key) const;
+	/** Value shown in the weather panel: the selected built-in preset's
+	 *  parameter, or the custom slider value while in custom mode. */
+	float GetDisplayWeatherValue(const FWeatherParam& Param) const;
 	const FAlgoParam* FindAlgoParam(const FString& Key) const;
 	float ResolvedNumber(const FAlgoParam& Param) const;
 	bool ResolvedBool(const FAlgoParam& Param) const;
@@ -287,10 +332,12 @@ private:
 	 *  sheet, shows the mark that says which vehicle is in force, and takes
 	 *  the click that selects it. */
 	TSharedPtr<SHoloVehicleSlot> VehicleSlots[8];
+	/** The map list scroll box (driven by drag gestures and the mouse wheel). */
+	TSharedPtr<SScrollBox> MapScrollBox;
 	/** The amber "Selected" badge over the vehicle in force. */
 	TSharedPtr<SWidget> VehicleBadges[8];
-	/** The eight turntable sheets, one texture per vehicle. */
-	TStrongObjectPtr<UTexture2D> VehicleTextures[8];
+	/** The eighteen turntable sheets, one texture per catalog vehicle. */
+	TStrongObjectPtr<UTexture2D> VehicleTextures[18];
 	/** The teal underline under the header tab that is in force. */
 	TSharedPtr<SWidget> TabUnderlines[3];
 	/** One box per header tab: the wash and the four edges, drawn by the overlay. */
@@ -337,9 +384,9 @@ private:
 	 */
 	FSlateBrush MapCardFrameIdle;
 	FSlateBrush MapCardFrameActive;
-	FSlateBrush MapCardShotBrush[4];
-	/** Strong references to the six map-card textures (2 frames + 4 screenshots). */
-	TStrongObjectPtr<UTexture2D> MapCardTextures[6];
+	FSlateBrush MapCardShotBrush[6];
+	/** Strong references to the eight map-card textures (2 frames + 6 shots). */
+	TStrongObjectPtr<UTexture2D> MapCardTextures[8];
 	bool bMapCardAssetsLoaded = false;
 
 	/**
@@ -347,19 +394,21 @@ private:
 	 * selected, the level's screenshot, the name and the ACTIVE tag. The cards
 	 * are Slate widgets, because the artwork no longer draws them.
 	 */
-	TSharedPtr<SImage> MapCardFrames[4];
-	TSharedPtr<SImage> MapCardShots[4];
-	TSharedPtr<STextBlock> MapCardNames[4];
-	TSharedPtr<SWidget> MapCardBadges[4];
+	TSharedPtr<SImage> MapCardFrames[6];
+	TSharedPtr<SImage> MapCardShots[6];
+	TSharedPtr<STextBlock> MapCardNames[6];
+	TSharedPtr<STextBlock> MapCardSubtitles[6];
+	TSharedPtr<SBorder> MapCardAccents[6];
+	TSharedPtr<SWidget> MapCardBadges[6];
 	/** The slot each card sits in: the selected one is scaled from its own
 	 *  top-left corner into the room the slot keeps on the right and bottom. */
-	TSharedPtr<SWidget> MapCardBodies[4];
+	TSharedPtr<SWidget> MapCardBodies[6];
 	/** The soft light just inside the selected card's border. */
-	TSharedPtr<SHoloCardGlow> MapCardGlows[4];
+	TSharedPtr<SHoloCardGlow> MapCardGlows[6];
 	/** The card's live scale and the scale its selection asks for. The two
 	 *  differ while the card is growing or shrinking back. */
-	float MapCardScale[4] = { 1.f, 1.f, 1.f, 1.f };
-	float MapCardScaleTarget[4] = { 1.f, 1.f, 1.f, 1.f };
+	float MapCardScale[6] = { 1.f, 1.f, 1.f, 1.f, 1.f, 1.f };
+	float MapCardScaleTarget[6] = { 1.f, 1.f, 1.f, 1.f, 1.f, 1.f };
 
 	/**
 	 * The cyan frame that marks the selected route chip. The four chips share
@@ -397,7 +446,101 @@ private:
 	TSharedPtr<SWidget> WeatherMenuPopup;
 	TSharedPtr<SVerticalBox> WeatherMenuList;
 	TSharedPtr<SEditableTextBox> WeatherNameInput;
+	TSharedPtr<STextBlock> SolarAngleText;
+	struct FVehicleCatalogEntry
+	{
+		FString Id;
+		FString Name;
+		int32 TexIndex = INDEX_NONE;
+	};
+	TArray<FVehicleCatalogEntry> VehicleCatalog;
+	FString VehicleCatalogSignature;
+	void RebuildVehicleCatalog();
+	void RefreshVehicleSlots();
 	void LoadCustomWeatherPresets();
 	void SaveCustomWeatherPresets() const;
 	void RebuildWeatherMenuItems();
+
+	// ---- 02 vehicle customizer workbench (covers 02+03 while active) ----
+	bool bVehicleCustomizeMode = false;
+	int32 VehicleCustomizeTab = 0; // 0=外观与灯光, 1=动力与传动, 2=底盘与轮胎, 3=仿真与接口
+	FSlateBrush VehicleCustomBgBrush;
+	FSlateBrush VehicleInspectBarBrush;
+	TStrongObjectPtr<UTexture2D> VehicleCustomBgTex;
+	TStrongObjectPtr<UTexture2D> VehicleInspectBarTex;
+	FSlateBrush OfflineShowcaseBrush;
+	float OfflineShowcaseFrame = 0.f;
+	TSharedPtr<SWidget> VehicleCustomizeOverlay;
+	TSharedPtr<SWidget> VehicleInspectTopBar;
+	TSharedPtr<SWidget> VehicleOfflineShowcase;
+	TSharedPtr<SWidget> VehicleRingArrows[2];
+	TSharedPtr<SBox> VehicleCustomizeBodyHost;
+	TSharedPtr<STextBlock> VehicleCustomizeTitleText;
+	TSharedPtr<class SButton> VehicleCustomizeTabBtns[4];
+	TSharedPtr<SWidget> VehicleCustomizeTabIndicators[4];
+	TSharedPtr<SWidget> OfflineShowcaseImage;
+
+	// ---- per-vehicle memory + custom ego presets (Saved/holo/ego_custom_profiles.json) ----
+	struct FCustomEgoPreset
+	{
+		FString Name;
+		FEgoCustomConfig Config;
+	};
+	TMap<FString, FEgoCustomConfig> PerVehicleEgoConfigs;
+	TMap<FString, FString> PerVehicleActivePresetName;
+	TArray<FCustomEgoPreset> CustomEgoPresets;
+	bool bEgoProfilesLoaded = false;
+	bool bInitialVehicleConfigRestored = false;
+	bool bEgoPostInFlight = false;
+	bool bEgoPostDirty = false;
+	bool bLastConfigCockpitHidden = false;
+	FString PendingCustomEgoPresetName;
+	TSharedPtr<SEditableTextBox> EgoPresetNameInput;
+	bool bEgoPresetMenuOpen = false;
+	TSharedPtr<SWidget> EgoPresetMenuPopup;
+	TSharedPtr<SVerticalBox> EgoPresetMenuList;
+
+	void LoadEgoCustomProfiles();
+	void SaveEgoCustomProfiles() const;
+	void RestoreVehicleConfigForCurrentBlueprint();
+	void OnSaveCustomEgoPreset();
+	void OnDeleteCustomEgoPreset(const FString& Name);
+	void OnApplyCustomEgoPreset(const FString& Name);
+	FString CurrentVehicleActivePresetName() const;
+	bool HasActiveCustomEgoPreset() const;
+	bool IsEgoPresetMenuOpen() const { return bEgoPresetMenuOpen; }
+	void ToggleEgoPresetMenu();
+	void RebuildEgoPresetMenuItems();
+
+	// ---- global scene presets (top-right 「载入预设」 unified snapshot) ----
+	struct FGlobalScenePreset
+	{
+		FString Name;
+		FString Summary;
+		bool bBuiltIn = false;
+		FString MapId;
+		FString RoutePresetId;
+		FString EgoBlueprint;
+		FEgoCustomConfig EgoCustom;
+		FString WeatherId;
+		TMap<FString, float> WeatherCustomParams;
+		FString TrafficId;
+		FString AlgoId;
+		FString AlgoBehavior;
+		float AlgoTargetSpeed = 50.f;
+	};
+	TArray<FGlobalScenePreset> CustomGlobalPresets;
+	bool bGlobalPresetsLoaded = false;
+	bool bGlobalPresetPanelOpen = false;
+	FString PendingGlobalPresetName;
+	TSharedPtr<SWidget> GlobalPresetOverlay;
+	TSharedPtr<SVerticalBox> GlobalPresetListBox;
+	TSharedPtr<SEditableTextBox> GlobalPresetNameInput;
+
+	void LoadGlobalScenePresets();
+	void SaveGlobalScenePresets() const;
+	void RebuildGlobalPresetList();
+	void OnSaveGlobalScenePreset();
+	void OnDeleteGlobalScenePreset(const FString& Name);
+	void ApplyGlobalScenePreset(const FGlobalScenePreset& Preset);
 };

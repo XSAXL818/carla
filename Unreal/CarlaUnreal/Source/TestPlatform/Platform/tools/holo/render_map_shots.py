@@ -52,7 +52,7 @@ def engine_root():
         '    $env:UE_ENGINE_ROOT = "<你的 UE 引擎根目录>"')
 
 # ------------------------------------------------------------ constants ----
-DEFAULT_MAPS = ['Town10HD', 'Town01', 'Town04', 'Town07']
+DEFAULT_MAPS = ['Town10HD', 'Town01', 'Town02', 'Town04', 'Town06', 'Town07']
 DEFAULT_PORT = 2030
 # 卡片图区 362x92 的 2 倍：宽高比 3.9348，整数取 1448x368，输出 724x184。
 # 卡片图区 350x197 的 2 倍，和游戏窗口同比例（16:9）。

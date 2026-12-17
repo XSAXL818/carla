@@ -1102,6 +1102,124 @@ FString FTestPlatformApi::BuildAlgorithmJson(const FPlatformSelection& Selection
 	return FString::Printf(TEXT("{\"id\":%s,\"params\":%s}"), *JsonString(Algo), *ParamsJson);
 }
 
+FString FTestPlatformApi::BuildEgoJson(const FPlatformSelection& Selection, bool bIncludeSpawn) const
+{
+	const FString Ego = Selection.EgoBlueprint.IsEmpty()
+		? TEXT("vehicle.tesla.model3") : Selection.EgoBlueprint;
+	const FEgoCustomConfig& C = Selection.EgoCustom;
+
+	FString Out = FString::Printf(TEXT("{\"blueprint\":%s"), *JsonString(Ego));
+	if (bIncludeSpawn)
+	{
+		Out += TEXT(",\"spawn\":{\"mode\":\"route_start\"}");
+	}
+	// Always emit "custom" (even when reset to stock / 原厂均衡) so POST /sessions/.../ego
+	// explicitly clears previous paint/lights/doors/physics instead of keeping prev_custom.
+	{
+		static const TCHAR* const LightNames[11] = {
+			TEXT("Position"), TEXT("LowBeam"), TEXT("HighBeam"), TEXT("Brake"),
+			TEXT("LeftBlinker"), TEXT("RightBlinker"), TEXT("Reverse"), TEXT("Fog"),
+			TEXT("Interior"), TEXT("Special1"), TEXT("Special2")
+		};
+		static const TCHAR* const DoorNames[4] = {
+			TEXT("FL"), TEXT("FR"), TEXT("RL"), TEXT("RR")
+		};
+
+		FString Custom = TEXT("{");
+		bool bFirst = true;
+		auto Sep = [&]() -> const TCHAR*
+		{
+			const TCHAR* S = bFirst ? TEXT("") : TEXT(",");
+			bFirst = false;
+			return S;
+		};
+
+		if (C.bUseCustomColor)
+		{
+			const FString Rgb = FString::Printf(TEXT("%d,%d,%d"),
+				C.PaintColor.R, C.PaintColor.G, C.PaintColor.B);
+			Custom += FString::Printf(TEXT("%s\"color\":%s"), Sep(), *JsonString(Rgb));
+		}
+
+		// Always emit lights & doors arrays so turning all off / resetting to stock clears live state
+		{
+			FString LightsArr = TEXT("[");
+			bool bFL = true;
+			for (int32 i = 0; i < 11; ++i)
+			{
+				if ((C.LightMask & (1u << i)) != 0)
+				{
+					LightsArr += FString::Printf(TEXT("%s%s"), bFL ? TEXT("") : TEXT(","), *JsonString(LightNames[i]));
+					bFL = false;
+				}
+			}
+			LightsArr += TEXT("]");
+			Custom += FString::Printf(TEXT("%s\"lights\":%s"), Sep(), *LightsArr);
+		}
+		{
+			FString DoorsArr = TEXT("[");
+			bool bFD = true;
+			for (int32 i = 0; i < 4; ++i)
+			{
+				if ((C.DoorMask & (1u << i)) != 0)
+				{
+					DoorsArr += FString::Printf(TEXT("%s%s"), bFD ? TEXT("") : TEXT(","), *JsonString(DoorNames[i]));
+					bFD = false;
+				}
+			}
+			DoorsArr += TEXT("]");
+			Custom += FString::Printf(TEXT("%s\"doors\":%s"), Sep(), *DoorsArr);
+		}
+
+		Custom += FString::Printf(TEXT("%s\"preview_steer_deg\":%s"), Sep(), *JsonNumber(C.PreviewSteerDeg));
+
+		if (C.bCustomPhysics)
+		{
+			Custom += FString::Printf(
+				TEXT("%s\"physics\":{\"max_torque\":%s,\"max_rpm\":%s,\"differential_type\":%d,")
+				TEXT("\"front_rear_split\":%s,\"use_automatic_gears\":%s,\"final_ratio\":%s,")
+				TEXT("\"gear_change_time\":%s,\"mass\":%s,\"drag_coefficient\":%s,")
+				TEXT("\"downforce_coefficient\":%s,\"center_of_mass_x\":%s,\"center_of_mass_z\":%s,")
+				TEXT("\"friction_multiplier\":%s,\"max_steer_angle\":%s,\"max_brake_torque\":%s,")
+				TEXT("\"abs_enabled\":%s,\"traction_control_enabled\":%s,\"use_sweep_wheel_collision\":%s}"),
+				Sep(),
+				*JsonNumber(C.MaxTorque), *JsonNumber(C.MaxRPM), C.DifferentialType,
+				*JsonNumber(C.FrontRearSplit), C.bUseAutomaticGears ? TEXT("true") : TEXT("false"),
+				*JsonNumber(C.FinalRatio), *JsonNumber(C.GearChangeTime),
+				*JsonNumber(C.Mass), *JsonNumber(C.DragCoefficient),
+				*JsonNumber(C.DownforceCoefficient), *JsonNumber(C.CenterOfMassX), *JsonNumber(C.CenterOfMassZ),
+				*JsonNumber(C.FrictionMultiplier), *JsonNumber(C.MaxSteerAngle), *JsonNumber(C.MaxBrakeTorque),
+				C.bAbsEnabled ? TEXT("true") : TEXT("false"),
+				C.bTractionControlEnabled ? TEXT("true") : TEXT("false"),
+				C.bUseSweepWheelCollision ? TEXT("true") : TEXT("false"));
+		}
+
+		Custom += FString::Printf(
+			TEXT("%s\"attributes\":{\"sticky_control\":%s,\"terramechanics\":%s,")
+			TEXT("\"ros2_ackermann_control\":%s,\"ros2_autoware_control\":%s}"),
+			Sep(),
+			C.bStickyControl ? TEXT("true") : TEXT("false"),
+			C.bTerramechanics ? TEXT("true") : TEXT("false"),
+			C.bRos2Ackermann ? TEXT("true") : TEXT("false"),
+			C.bRos2Autoware ? TEXT("true") : TEXT("false"));
+
+		if (C.bCustomAckermann)
+		{
+			Custom += FString::Printf(
+				TEXT("%s\"ackermann\":{\"speed_kp\":%s,\"speed_ki\":%s,\"speed_kd\":%s,")
+				TEXT("\"accel_kp\":%s,\"accel_ki\":%s,\"accel_kd\":%s}"),
+				Sep(),
+				*JsonNumber(C.SpeedKp), *JsonNumber(C.SpeedKi), *JsonNumber(C.SpeedKd),
+				*JsonNumber(C.AccelKp), *JsonNumber(C.AccelKi), *JsonNumber(C.AccelKd));
+		}
+
+		Custom += TEXT("}");
+		Out += FString::Printf(TEXT(",\"custom\":%s"), *Custom);
+	}
+	Out += TEXT("}");
+	return Out;
+}
+
 FString FTestPlatformApi::BuildConfigJson(const FPlatformSelection& Selection) const
 {
 	const FMapInfo* Map = FindMap(Selection.MapId);
@@ -1117,8 +1235,6 @@ FString FTestPlatformApi::BuildConfigJson(const FPlatformSelection& Selection) c
 			TEXT("{\"source\":\"preset\",\"preset_id\":%s}"), *JsonString(Map->Presets[0].Id));
 	}
 
-	const FString Ego = Selection.EgoBlueprint.IsEmpty()
-		? TEXT("vehicle.tesla.model3") : Selection.EgoBlueprint;
 	const FString Weather = Selection.WeatherId.IsEmpty()
 		? TEXT("ClearNoon") : Selection.WeatherId;
 	const FString Traffic = Selection.TrafficId.IsEmpty()
@@ -1138,7 +1254,7 @@ FString FTestPlatformApi::BuildConfigJson(const FPlatformSelection& Selection) c
 
 	return FString::Printf(
 		TEXT("{\"schema_version\":1,\"map\":%s,")
-		TEXT("\"ego\":{\"blueprint\":%s,\"spawn\":{\"mode\":\"route_start\"}},")
+		TEXT("\"ego\":%s,")
 		TEXT("\"route\":%s,")
 		TEXT("\"weather\":%s,")
 		TEXT("\"traffic\":{\"preset\":%s,\"autopilot\":true,\"seed\":20261126},")
@@ -1147,7 +1263,7 @@ FString FTestPlatformApi::BuildConfigJson(const FPlatformSelection& Selection) c
 		TEXT("\"export\":{\"metrics_csv\":true,\"events_json\":true,\"config_json\":true},")
 		TEXT("\"max_duration_s\":300}}"),
 		*JsonString(Selection.MapId),
-		*JsonString(Ego),
+		*BuildEgoJson(Selection, true),
 		*RouteJson,
 		*WeatherJson,
 		*JsonString(Traffic),
@@ -1373,6 +1489,20 @@ void FTestPlatformApi::SetAlgorithm(const FString& SessionId,
 {
 	PostJson(FString::Printf(TEXT("/sessions/%s/algorithm"), *SessionId),
 		BuildAlgorithmJson(Selection),
+		[Done](bool bOk, const TSharedPtr<FJsonObject>&, const FString& Error)
+		{
+			if (Done)
+			{
+				Done(bOk, Error);
+			}
+		});
+}
+
+void FTestPlatformApi::SetEgo(const FString& SessionId, const FPlatformSelection& Selection,
+	FSimpleCallback Done)
+{
+	PostJson(FString::Printf(TEXT("/sessions/%s/ego"), *SessionId),
+		BuildEgoJson(Selection, false),
 		[Done](bool bOk, const TSharedPtr<FJsonObject>&, const FString& Error)
 		{
 			if (Done)

@@ -25,17 +25,26 @@
 #include "HttpModule.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "MoviePlayer.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "Styling/CoreStyle.h"
 #if PLATFORM_WINDOWS
 #include "Windows/WindowsHWrapper.h"
 #endif
 #include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 #include "UnrealClient.h" // UViewport::GetSizeXY, for the route hint's width rule
+#include "Widgets/Images/SThrobber.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SBoxPanel.h"
 #include "Widgets/SWindow.h"
+#include "Widgets/Text/STextBlock.h"
 
 // Defined in TestPlatformLog.h so the route hint actor logs under the same
 // category as the module that drives it.
@@ -108,6 +117,49 @@ namespace
 	 * allowed to rename it (see --suppressApplicationTitle below).
 	 */
 	const TCHAR* BackendWindowTitle = TEXT("CARLA TestPlatform Backend");
+
+	/**
+	 * Cooldown after opening a backend terminal window.
+	 *
+	 * Windows Terminal (`wt.exe`) and `cmd /c start` are launcher shims that
+	 * exit in milliseconds after handing off to the terminal host, so
+	 * `FPlatformProcess::IsProcRunning(BackendProcess)` is always false.
+	 * Using a wall-clock cooldown plus the OS named-mutex check below stops
+	 * concurrent auto-start / gate-start paths from opening a second backend
+	 * window while pwsh + conda + uvicorn are still coming up.
+	 */
+	constexpr double kBackendSpawnCooldownSeconds = 20.0;
+
+	/**
+	 * True when a TestPlatform backend (launch.ps1 or run.py) already holds
+	 * its per-port OS named mutex on Windows. Checked before spawning a new
+	 * terminal window so we never open a duplicate backend.
+	 */
+	bool IsBackendMutexHeld(int32 Port)
+	{
+#if PLATFORM_WINDOWS
+		if (Port <= 0 || Port > 65535)
+		{
+			return false;
+		}
+		const FString Names[2] = {
+			FString::Printf(TEXT("Local\\CarlaTestPlatformBackend_Launch_%d"), Port),
+			FString::Printf(TEXT("Local\\CarlaTestPlatformBackend_Run_%d"), Port)
+		};
+		for (const FString& Name : Names)
+		{
+			HANDLE Handle = ::OpenMutexW(SYNCHRONIZE, 0, *Name);
+			if (Handle != nullptr)
+			{
+				::CloseHandle(Handle);
+				return true;
+			}
+		}
+#else
+		(void)Port;
+#endif
+		return false;
+	}
 
 	/** cmd.exe, for the console fallback when Windows Terminal cannot be used. */
 	FString ConsoleShell()
@@ -273,6 +325,80 @@ namespace
 		return Name;
 	}
 
+	/**
+	 * Pure, zero-UObject Slate loading screen rendered on UE's dedicated Slate
+	 * loading thread (IGameMoviePlayer) during the final OpenLevel world swap.
+	 * Safe across GameThread stalls: uses only FCoreStyle brushes/fonts.
+	 */
+	TSharedRef<SWidget> BuildHoloLoadingScreenWidget(
+		const FString& Title,
+		const FString& Subtitle,
+		TSharedPtr<STextBlock>* OutSubtitleWidget = nullptr)
+	{
+		const FLinearColor BgColor = FLinearColor::FromSRGBColor(FColor(4, 11, 22, 255));
+		const FLinearColor CardColor = FLinearColor::FromSRGBColor(FColor(7, 19, 36, 245));
+		const FLinearColor BorderColor = FLinearColor::FromSRGBColor(FColor(34, 211, 238, 200));
+		const FLinearColor TitleColor = FLinearColor::FromSRGBColor(FColor(230, 252, 255, 255));
+		const FLinearColor SubColor = FLinearColor::FromSRGBColor(FColor(148, 216, 234, 230));
+		const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+
+		TSharedPtr<STextBlock> SubtitleBlock;
+		TSharedRef<SWidget> Root = SNew(SBorder)
+			.BorderImage(WhiteBrush)
+			.BorderBackgroundColor(BgColor)
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			[
+				SNew(SBorder)
+				.BorderImage(WhiteBrush)
+				.BorderBackgroundColor(BorderColor)
+				.Padding(FMargin(1.5f))
+				[
+					SNew(SBorder)
+					.BorderImage(WhiteBrush)
+					.BorderBackgroundColor(CardColor)
+					.Padding(FMargin(36.f, 26.f))
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot()
+						.AutoHeight()
+						.HAlign(HAlign_Center)
+						.Padding(FMargin(0.f, 0.f, 0.f, 16.f))
+						[
+							SNew(SCircularThrobber)
+							.NumPieces(8)
+							.Period(0.9f)
+							.Radius(22.f)
+						]
+						+ SVerticalBox::Slot()
+						.AutoHeight()
+						.HAlign(HAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(Title))
+							.Font(FCoreStyle::GetDefaultFontStyle("Bold", 18))
+							.ColorAndOpacity(FSlateColor(TitleColor))
+						]
+						+ SVerticalBox::Slot()
+						.AutoHeight()
+						.HAlign(HAlign_Center)
+						.Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+						[
+							SAssignNew(SubtitleBlock, STextBlock)
+							.Text(FText::FromString(Subtitle))
+							.Font(FCoreStyle::GetDefaultFontStyle("Regular", 12))
+							.ColorAndOpacity(FSlateColor(SubColor))
+						]
+					]
+				]
+			];
+		if (OutSubtitleWidget != nullptr)
+		{
+			*OutSubtitleWidget = SubtitleBlock;
+		}
+		return Root;
+	}
+
 	/** The config-driven whitelist, with the shipped entry level as the fallback. */
 	TArray<FString> LoadEntryMaps()
 	{
@@ -301,6 +427,13 @@ void FTestPlatformModule::StartupModule()
 	UE_LOG(LogTestPlatform, Log, TEXT("CARLA test platform runtime module started"));
 	GModuleInstance = this;
 
+	// Bypass any local system HTTP proxy (e.g. 127.0.0.1:11888 VPN/Clash) for
+	// loopback backend requests so GET /sessions/current & POST /ego talk
+	// directly to 127.0.0.1:8765 without proxy hops or empty-reply failures.
+	FPlatformMisc::SetEnvironmentVar(TEXT("NO_PROXY"), TEXT("127.0.0.1,localhost,::1"));
+	FPlatformMisc::SetEnvironmentVar(TEXT("no_proxy"), TEXT("127.0.0.1,localhost,::1"));
+	FHttpModule::Get().SetProxyAddress(TEXT(""));
+
 	// The panel belongs to the entry level, so the map gate is read here once:
 	// this is a launch-time decision, like the backend URL.
 	bForceUI = FParse::Param(FCommandLine::Get(), TEXT("TestPlatformForceUI"));
@@ -320,6 +453,29 @@ void FTestPlatformModule::StartupModule()
 	// the release hangs off the engine's own PIE-ended delegate.
 	PIEEndedHandle = FWorldDelegates::OnPIEEnded.AddRaw(
 		this, &FTestPlatformModule::OnPIEEnded);
+	PreLoadMapHandle = FCoreUObjectDelegates::PreLoadMap.AddRaw(
+		this, &FTestPlatformModule::OnPreLoadMap);
+	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddRaw(
+		this, &FTestPlatformModule::OnPostLoadMapWithWorld);
+
+	// 1. AsyncLoadingScreen / MoviePlayer pattern: show the holographic startup
+	//    loading screen from the very first frame the game window opens.
+	if (!IsRunningDedicatedServer() && !IsRunningCommandlet() && IsMoviePlayerEnabled())
+	{
+		if (IGameMoviePlayer* MoviePlayer = GetMoviePlayer())
+		{
+			PrepareLoadingScreenHandle = MoviePlayer->OnPrepareLoadingScreen().AddRaw(
+				this, &FTestPlatformModule::OnPrepareStartupLoadingScreen);
+		}
+	}
+	// 2. Parallel startup: in -game / packaged client runs, launch the Python
+	//    backend immediately at module startup so it boots in parallel while UE
+	//    loads the default Town10HD_Opt map (~15-20 s saved, zero idle wait).
+	if (!IsRunningDedicatedServer() && !IsRunningCommandlet()
+		&& (!GIsEditor || FParse::Param(FCommandLine::Get(), TEXT("game"))))
+	{
+		TryStartBackend(/*bImmediate=*/true);
+	}
 
 	if (IConsoleManager::Get().FindConsoleObject(TEXT("TestPlatform.Panel")) == nullptr)
 	{
@@ -595,6 +751,18 @@ void FTestPlatformModule::HoloActionFromConsole(const TArray<FString>& Args)
 	{
 		HoloHost->OnViewportReset();
 	}
+	else if (Action == TEXT("OpenVehicleCustomizer"))
+	{
+		HoloHost->EnterVehicleCustomizer();
+	}
+	else if (Action == TEXT("CloseVehicleCustomizer"))
+	{
+		HoloHost->ExitVehicleCustomizer();
+	}
+	else if (Action == TEXT("VehicleCustomizerTab"))
+	{
+		HoloHost->SetVehicleCustomizerTab(I1);
+	}
 	else
 	{
 		UE_LOG(LogTestPlatform, Warning, TEXT("TestPlatform.HoloAction: unknown action '%s'"), *Action);
@@ -639,11 +807,297 @@ void FTestPlatformModule::OnPIEEnded(UGameInstance* EndedInstance)
 		UI->ReleaseWorldObjects();
 	}
 	bPanelAdded = false;
+	if (StartupBarrierOverlay.IsValid() && CachedViewportClient.IsValid())
+	{
+		CachedViewportClient->RemoveViewportWidgetContent(StartupBarrierOverlay.ToSharedRef());
+	}
+	StartupBarrierOverlay.Reset();
+	StartupBarrierStatusText.Reset();
+	bStartupBarrierDismissed = false;
+	StartupBarrierShownAt = 0.0;
 	CachedViewportClient.Reset();
 	LockedWindow.Reset();
+	++MapPreloadSerial;
+	bMapPreloading = false;
+	MapPreloadingId.Reset();
+	MapPreloadingPackagePath.Reset();
+	MapPreloadProgress = 0.f;
+	PreloadedMapPackage.Reset();
 	UE_LOG(LogTestPlatform, Log,
 		TEXT("PIE ended (%s): released the cockpit widget, the panel's world objects and the viewport binding before the session is collected"),
 		*GetNameSafe(EndedInstance));
+	GLog->Flush();
+}
+
+FString FTestPlatformModule::ResolveMapPackagePath(const FString& MapId) const
+{
+	const FString Clean = MapId.TrimStartAndEnd();
+	if (Clean.IsEmpty())
+	{
+		return FString();
+	}
+	if (Clean.StartsWith(TEXT("/Game/")))
+	{
+		return FPackageName::DoesPackageExist(Clean) ? Clean : FString();
+	}
+	const FString Candidates[] = {
+		FString::Printf(TEXT("/Game/Carla/Maps/%s_Opt"), *Clean),
+		FString::Printf(TEXT("/Game/Carla/Maps/%s"), *Clean),
+		FString::Printf(TEXT("/Game/Carla/Maps/%s/%s"), *Clean, *Clean),
+	};
+	for (const FString& Candidate : Candidates)
+	{
+		if (FPackageName::DoesPackageExist(Candidate))
+		{
+			return Candidate;
+		}
+	}
+	return FString();
+}
+
+void FTestPlatformModule::PreloadMapPackageAsync(
+	const FString& MapId, TFunction<void(bool /*bPreloaded*/)> OnDone)
+{
+	const uint64 Serial = ++MapPreloadSerial;
+	PreloadedMapPackage.Reset();
+
+	// Already on the requested map: skip LoadPackageAsync completely.
+	auto NormalizeMapKey = [](const FString& Name) -> FString
+	{
+		FString S = StripPiePrefix(LastMapSegment(Name));
+		if (S.EndsWith(TEXT("_Opt"), ESearchCase::IgnoreCase))
+		{
+			S.LeftChopInline(4);
+		}
+		return S.ToLower();
+	};
+	if (!LastRuntimeMapId.IsEmpty() && NormalizeMapKey(LastRuntimeMapId) == NormalizeMapKey(MapId))
+	{
+		bMapPreloading = false;
+		MapPreloadingId.Reset();
+		MapPreloadingPackagePath.Reset();
+		MapPreloadProgress = 1.f;
+		if (OnDone)
+		{
+			OnDone(false);
+		}
+		return;
+	}
+
+	const FString PkgPath = ResolveMapPackagePath(MapId);
+	if (PkgPath.IsEmpty())
+	{
+		bMapPreloading = false;
+		MapPreloadingId.Reset();
+		MapPreloadingPackagePath.Reset();
+		MapPreloadProgress = 1.f;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("async map preload skipped: no local .umap package resolved for %s"), *MapId);
+		if (OnDone)
+		{
+			OnDone(false);
+		}
+		return;
+	}
+
+	bMapPreloading = true;
+	MapPreloadingId = MapId;
+	MapPreloadingPackagePath = PkgPath;
+	MapPreloadProgress = 0.02f;
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("async map preload started: %s -> %s (serial %llu)"),
+		*MapId, *PkgPath, Serial);
+	GLog->Flush();
+
+	LoadPackageAsync(
+		PkgPath,
+		FLoadPackageAsyncDelegate::CreateLambda(
+			[this, Serial, MapId, PkgPath, OnDone = MoveTemp(OnDone)](
+				const FName& /*PkgName*/, UPackage* LoadedPackage, EAsyncLoadingResult::Type Result) mutable
+			{
+				if (Serial != MapPreloadSerial)
+				{
+					UE_LOG(LogTestPlatform, Log,
+						TEXT("async map preload superseded: %s (serial %llu != %llu)"),
+						*MapId, Serial, MapPreloadSerial);
+					return;
+				}
+				bMapPreloading = false;
+				MapPreloadProgress = 1.f;
+				if (Result == EAsyncLoadingResult::Succeeded && LoadedPackage != nullptr)
+				{
+					// Keep the package warm in memory across the brief HTTP -> RPC
+					// roundtrip; OnPreLoadMap releases it right as OpenLevel starts.
+					PreloadedMapPackage.Reset(LoadedPackage);
+					UE_LOG(LogTestPlatform, Log,
+						TEXT("async map preload complete: %s (%s)"), *MapId, *PkgPath);
+				}
+				else
+				{
+					PreloadedMapPackage.Reset();
+					UE_LOG(LogTestPlatform, Warning,
+						TEXT("async map preload finished with result %d for %s (%s); continuing with load_world"),
+						static_cast<int32>(Result), *MapId, *PkgPath);
+				}
+				GLog->Flush();
+				if (OnDone)
+				{
+					OnDone(Result == EAsyncLoadingResult::Succeeded);
+				}
+			}),
+		/*InPackagePriority=*/100,
+		PKG_ContainsMap);
+}
+
+void FTestPlatformModule::OnPrepareStartupLoadingScreen()
+{
+	if (IsRunningDedicatedServer() || !IsMoviePlayerEnabled())
+	{
+		return;
+	}
+	if (IGameMoviePlayer* MoviePlayer = GetMoviePlayer())
+	{
+		FLoadingScreenAttributes LoadingScreen;
+		LoadingScreen.bAutoCompleteWhenLoadingCompletes = true;
+		LoadingScreen.bMoviesAreSkippable = false;
+		LoadingScreen.MinimumLoadingScreenDisplayTime = 0.0f;
+		LoadingScreen.WidgetLoadingScreen = BuildHoloLoadingScreenWidget(
+			TEXT("CARLA 全息仿真座舱 · 正在启动"),
+			TEXT("正在加载默认场景 Town10HD 并同步初始化仿真后端…"));
+		MoviePlayer->SetupLoadingScreen(LoadingScreen);
+	}
+}
+
+void FTestPlatformModule::OnPreLoadMap(const FString& MapName)
+{
+	// Release strong reference before OpenLevel begins so GC / world teardown
+	// never conflicts with our warm-up pointer.
+	PreloadedMapPackage.Reset();
+
+	if (IsRunningDedicatedServer() || !IsMoviePlayerEnabled())
+	{
+		return;
+	}
+	// Strip URL query suffix (e.g. "/Game/Carla/Maps/Town10HD_Opt?Name=Player").
+	// Skip only empty shell entry maps (L_HoloConfigUi / L_TestPlatformEntry).
+	FString CleanMapName = MapName;
+	int32 QueryIdx = INDEX_NONE;
+	if (CleanMapName.FindChar(TEXT('?'), QueryIdx))
+	{
+		CleanMapName.LeftInline(QueryIdx);
+	}
+	if (IsEmptyEntryMap(CleanMapName))
+	{
+		return;
+	}
+	IGameMoviePlayer* MoviePlayer = GetMoviePlayer();
+	if (MoviePlayer == nullptr)
+	{
+		return;
+	}
+	FString Label = StripPiePrefix(LastMapSegment(CleanMapName));
+	if (Label.EndsWith(TEXT("_Opt"), ESearchCase::IgnoreCase))
+	{
+		Label.LeftChopInline(4);
+	}
+	if (Label.IsEmpty())
+	{
+		Label = TEXT("CARLA");
+	}
+	const bool bIsInitialStartup = !bGateDecided;
+	const FString Title = bIsInitialStartup
+		? FString::Printf(TEXT("CARLA 全息仿真座舱 · 正在加载 %s"), *Label)
+		: FString::Printf(TEXT("正在切换 CARLA 场景 · %s"), *Label);
+	const FString Subtitle = bIsInitialStartup
+		? TEXT("正在并行启动仿真后端与加载默认场景，完成后直接进入座舱…")
+		: TEXT("资产已预加载至内存，正在完成场景实例化与物理注册…");
+
+	FLoadingScreenAttributes LoadingScreen;
+	LoadingScreen.bAutoCompleteWhenLoadingCompletes = true;
+	LoadingScreen.bMoviesAreSkippable = false;
+	LoadingScreen.MinimumLoadingScreenDisplayTime = 0.0f;
+	LoadingScreen.WidgetLoadingScreen = BuildHoloLoadingScreenWidget(Title, Subtitle);
+	MoviePlayer->SetupLoadingScreen(LoadingScreen);
+}
+
+void FTestPlatformModule::OnPostLoadMapWithWorld(UWorld* LoadedWorld)
+{
+	(void)LoadedWorld;
+	PreloadedMapPackage.Reset();
+}
+
+void FTestPlatformModule::EnsureStartupBarrier(UGameViewportClient* ViewportClient)
+{
+	if (bStartupBarrierDismissed || ViewportClient == nullptr || StartupBarrierOverlay.IsValid())
+	{
+		return;
+	}
+	// Lyra CommonLoadingScreen pattern: hold a visually identical top-most
+	// overlay (ZOrder=10000) across the brief post-map backend handshake + ego
+	// spawn window so the user never sees an uninitialized world or partial UI.
+	StartupBarrierShownAt = FPlatformTime::Seconds();
+	StartupBarrierOverlay = BuildHoloLoadingScreenWidget(
+		TEXT("CARLA 全息仿真座舱 · 正在同步仿真世界"),
+		TEXT("场景已就绪，正在等待仿真后端启动与握手…"),
+		&StartupBarrierStatusText);
+	ViewportClient->AddViewportWidgetContent(StartupBarrierOverlay.ToSharedRef(), 10000);
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("startup readiness barrier mounted (ZOrder=10000); waiting for backend + initial preview"));
+}
+
+void FTestPlatformModule::UpdateStartupBarrier(UGameViewportClient* ViewportClient)
+{
+	if (bStartupBarrierDismissed || !StartupBarrierOverlay.IsValid())
+	{
+		return;
+	}
+	if (UI.IsValid() && StartupBarrierStatusText.IsValid())
+	{
+		StartupBarrierStatusText->SetText(FText::FromString(UI->GetStartupBarrierSubtitle()));
+	}
+	if (UI.IsValid() && UI->IsInitialPreviewReady())
+	{
+		DismissStartupBarrier(ViewportClient, TEXT("backend handshake and initial preview ready"));
+		return;
+	}
+	if (UI.IsValid() && UI->IsBackendGateFailed())
+	{
+		DismissStartupBarrier(ViewportClient, TEXT("backend gate reported failure"));
+		return;
+	}
+	// Safety cap (25 s): never trap the user behind the barrier if Python cannot start.
+	constexpr double kStartupBarrierMaxSeconds = 25.0;
+	if (StartupBarrierShownAt > 0.0
+		&& (FPlatformTime::Seconds() - StartupBarrierShownAt) >= kStartupBarrierMaxSeconds)
+	{
+		DismissStartupBarrier(ViewportClient, TEXT("safety timeout reached"));
+	}
+}
+
+void FTestPlatformModule::DismissStartupBarrier(
+	UGameViewportClient* ViewportClient, const TCHAR* Reason)
+{
+	if (bStartupBarrierDismissed)
+	{
+		return;
+	}
+	bStartupBarrierDismissed = true;
+	if (StartupBarrierOverlay.IsValid())
+	{
+		UGameViewportClient* TargetViewport = ViewportClient != nullptr
+			? ViewportClient
+			: CachedViewportClient.Get();
+		if (TargetViewport != nullptr)
+		{
+			TargetViewport->RemoveViewportWidgetContent(StartupBarrierOverlay.ToSharedRef());
+		}
+		StartupBarrierOverlay.Reset();
+	}
+	StartupBarrierStatusText.Reset();
+	UE_LOG(LogTestPlatform, Log,
+		TEXT("startup readiness barrier dismissed (%.1f s): %s"),
+		StartupBarrierShownAt > 0.0 ? (FPlatformTime::Seconds() - StartupBarrierShownAt) : 0.0,
+		Reason);
 	GLog->Flush();
 }
 
@@ -654,6 +1108,28 @@ void FTestPlatformModule::ShutdownModule()
 		FWorldDelegates::OnPIEEnded.Remove(PIEEndedHandle);
 		PIEEndedHandle.Reset();
 	}
+	if (PreLoadMapHandle.IsValid())
+	{
+		FCoreUObjectDelegates::PreLoadMap.Remove(PreLoadMapHandle);
+		PreLoadMapHandle.Reset();
+	}
+	if (PostLoadMapHandle.IsValid())
+	{
+		FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
+		PostLoadMapHandle.Reset();
+	}
+	if (PrepareLoadingScreenHandle.IsValid() && IsMoviePlayerEnabled())
+	{
+		if (IGameMoviePlayer* MoviePlayer = GetMoviePlayer())
+		{
+			MoviePlayer->OnPrepareLoadingScreen().Remove(PrepareLoadingScreenHandle);
+		}
+		PrepareLoadingScreenHandle.Reset();
+	}
+	DismissStartupBarrier(nullptr, TEXT("module shutdown"));
+	++MapPreloadSerial;
+	bMapPreloading = false;
+	PreloadedMapPackage.Reset();
 	for (FTSTicker::FDelegateHandle* Handle : { &RuntimeHandle, &PollHandle })
 	{
 		if (Handle->IsValid())
@@ -725,6 +1201,17 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 		UI->OnPan = [this](FVector2D Delta) { CameraRig.AddUserPan(Delta); };
 		UI->OnZoom = [this](float Delta) { CameraRig.AddUserZoom(Delta); };
 		UI->OnResetView = [this]() { CameraRig.ResetUserView(); };
+		UI->OnVehicleInspectMode = [this](bool bInspecting)
+		{
+			if (bInspecting)
+			{
+				CameraRig.EnterVehicleInspect(0.8f);
+			}
+			else
+			{
+				CameraRig.EnterPreview(0.8f);
+			}
+		};
 		// The panel's own map requests are what may keep an entry run's panel
 		// through a world change; see the map gate in TickRuntime.
 		UI->OnPreviewRequest = [this](const FString& MapId)
@@ -768,6 +1255,15 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 		// module then refuses.
 		UI->IsBackendAutoStartEnabled = [this]() { return BackendAutoStartEnabled(); };
 		UI->GetBackendLogLocation = [this]() { return BackendLogLocation(); };
+		UI->IsOnEntryMap = [this]()
+		{
+			return !LastRuntimeMapId.IsEmpty() && IsEmptyEntryMap(LastRuntimeMapId);
+		};
+		UI->OnPreloadMapAsync = [this](const FString& MapId, TFunction<void(bool)> OnDone)
+		{
+			PreloadMapPackageAsync(MapId, MoveTemp(OnDone));
+		};
+		UI->GetMapPreloadProgress = [this]() { return GetMapPreloadProgress(); };
 		// The panel measured the free 3D area of the configuration screen (the
 		// catcher's own rect). It goes to the backend, which frames the overview
 		// camera inside it -- that is the whole fix for "the route is drawn but
@@ -860,11 +1356,19 @@ void FTestPlatformModule::RemoveUIWidgetFrom(UGameViewportClient* ViewportClient
 
 bool FTestPlatformModule::IsHoloMap(const FString& InMapId) const
 {
-	// Short name, normalised exactly like the gate does: an operator greps
-	// L_HoloConfigUi, not /Game/TestPlatform/Maps/L_HoloConfigUi, and the PIE
-	// instance id is never part of it.
-	return LastMapSegment(StripPiePrefix(InMapId))
-		.Equals(TEXT("L_HoloConfigUi"), ESearchCase::IgnoreCase);
+	// Short name, normalised exactly like the gate does: both the legacy
+	// L_HoloConfigUi shell and direct Town10HD_Opt startup host the holographic cockpit.
+	const FString ShortName = LastMapSegment(StripPiePrefix(InMapId));
+	return ShortName.Equals(TEXT("L_HoloConfigUi"), ESearchCase::IgnoreCase)
+		|| ShortName.Equals(TEXT("Town10HD_Opt"), ESearchCase::IgnoreCase)
+		|| ShortName.Equals(TEXT("Town10HD"), ESearchCase::IgnoreCase);
+}
+
+bool FTestPlatformModule::IsEmptyEntryMap(const FString& InMapId) const
+{
+	const FString ShortName = LastMapSegment(StripPiePrefix(InMapId));
+	return ShortName.Equals(TEXT("L_HoloConfigUi"), ESearchCase::IgnoreCase)
+		|| ShortName.Equals(TEXT("L_TestPlatformEntry"), ESearchCase::IgnoreCase);
 }
 
 #if PLATFORM_WINDOWS
@@ -1222,6 +1726,14 @@ void FTestPlatformModule::ResetGateForNewSession()
 	// The widget belonged to that viewport: forget the binding so the next
 	// session adds it again, and let the gate own its visibility from scratch.
 	bPanelAdded = false;
+	if (StartupBarrierOverlay.IsValid() && CachedViewportClient.IsValid())
+	{
+		CachedViewportClient->RemoveViewportWidgetContent(StartupBarrierOverlay.ToSharedRef());
+	}
+	StartupBarrierOverlay.Reset();
+	StartupBarrierStatusText.Reset();
+	bStartupBarrierDismissed = false;
+	StartupBarrierShownAt = 0.0;
 	CachedViewportClient.Reset();
 	// The next run decides its own front end from the map it starts on.
 	bHoloMode = false;
@@ -2023,6 +2535,22 @@ bool FTestPlatformModule::StartBackendNow(FString& OutError)
 		OutError = TEXT("无法启动后端：找不到 PowerShell 7（pwsh.exe），launch.ps1 需要它");
 		return false;
 	}
+	if (IsBackendMutexHeld(Port))
+	{
+		bBackendSpawnAttempted = true;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend start: OS single-instance mutex for port %d is already held; adopting existing backend"),
+			Port);
+		return true;
+	}
+	if (LastBackendAttempt > 0.0
+		&& (FPlatformTime::Seconds() - LastBackendAttempt) < kBackendSpawnCooldownSeconds)
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend start: a launch was issued %.1f s ago (cooldown %.0f s); waiting for it instead of spawning another"),
+			FPlatformTime::Seconds() - LastBackendAttempt, kBackendSpawnCooldownSeconds);
+		return true;
+	}
 	if (bBackendProbeInFlight)
 	{
 		// A probe is already on its way, and its answer is the one this call needs.
@@ -2103,7 +2631,7 @@ FString FTestPlatformModule::BackendLogLocation() const
 	return Where;
 }
 
-void FTestPlatformModule::TryStartBackend()
+void FTestPlatformModule::TryStartBackend(bool bImmediate)
 {
 	// The automatic spawn runs only while BOTH switches are on:
 	//   * UTestPlatformSettings::BackendAutoStart -- the project setting, written
@@ -2134,9 +2662,9 @@ void FTestPlatformModule::TryStartBackend()
 			CVarBackendAutoStart.GetValueOnGameThread() != 0 ? 1 : 0);
 	}
 
-	// Give the page/API a grace period to answer on its own, and never spawn a
-	// second backend: the first one only needs a moment to bind the port.
-	if (RuntimeSeconds < 10.0 || bBackendSpawnAttempted)
+	// Parallel startup (bImmediate=true in StartupModule) launches immediately
+	// without waiting 10 s; PIE/runtime fallback uses a short 1 s grace period.
+	if ((!bImmediate && RuntimeSeconds < 1.0) || bBackendSpawnAttempted)
 	{
 		return;
 	}
@@ -2157,6 +2685,14 @@ void FTestPlatformModule::TryStartBackend()
 		bBackendSpawnAttempted = true;
 		UE_LOG(LogTestPlatform, Log,
 			TEXT("backend URL %s is not local; not spawning run.py"), *GetPanelUrl());
+		return;
+	}
+	if (IsBackendMutexHeld(Port))
+	{
+		bBackendSpawnAttempted = true;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend auto-start skipped: OS single-instance mutex for port %d is already held; adopting existing backend"),
+			Port);
 		return;
 	}
 	if (bBackendProbeInFlight)
@@ -2288,27 +2824,31 @@ FString FTestPlatformModule::TerminalLauncher() const
 
 bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bExplicit)
 {
-	// An explicit start (button / console command / the panel gate) still must not
-	// duplicate a launch that is already in flight: the automatic path can have
-	// opened a window a second or two earlier, and run.py needs a few seconds to
-	// bind the port, so the /health probe this path has just made still gets no
-	// answer. Without this the gate opened a second window whose run.py could not
-	// bind 8765 and whose cmd /k window then sat there at a prompt.
-	//
-	// The window we opened is the evidence, not the clock alone: a window the
-	// operator closed is not in flight any more, and a retry has to be able to open
-	// a new one. Ten seconds is far longer than the observed ~2 s race and far
-	// shorter than the panel's own 45 s gate timeout.
-	if (bExplicit)
+	// 1. OS-level single-instance guard: if launch.ps1 or run.py already holds
+	//    the per-port named mutex, a backend is already starting or running.
+	//    Adopt it instead of opening a second terminal window.
+	if (IsBackendMutexHeld(Port))
 	{
-		const double SecondsSinceAttempt = FPlatformTime::Seconds() - LastBackendAttempt;
-		if (SecondsSinceAttempt < 10.0 && FPlatformProcess::IsProcRunning(BackendProcess))
-		{
-			UE_LOG(LogTestPlatform, Log,
-				TEXT("explicit backend start skipped: a backend window opened %.1f s ago is still starting; adopting it instead of opening a second one"),
-				SecondsSinceAttempt);
-			return true;
-		}
+		bBackendSpawnAttempted = true;
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("backend start skipped (%s): OS single-instance mutex for port %d is already held; adopting existing backend"),
+			bExplicit ? TEXT("explicit") : TEXT("automatic"), Port);
+		return true;
+	}
+
+	// 2. Wall-clock cooldown: wt.exe / cmd /c start exit immediately after
+	//    spawning the terminal window, so IsProcRunning(BackendProcess) cannot
+	//    detect an in-flight launch. Hold off for kBackendSpawnCooldownSeconds
+	//    while pwsh + launch.ps1 + python + uvicorn come up.
+	const double Now = FPlatformTime::Seconds();
+	const double SecondsSinceAttempt = Now - LastBackendAttempt;
+	if (LastBackendAttempt > 0.0 && SecondsSinceAttempt < kBackendSpawnCooldownSeconds)
+	{
+		UE_LOG(LogTestPlatform, Log,
+			TEXT("%s backend start skipped: a backend launch was issued %.1f s ago (cooldown %.0f s); adopting it instead of opening a second window"),
+			bExplicit ? TEXT("explicit") : TEXT("automatic"),
+			SecondsSinceAttempt, kBackendSpawnCooldownSeconds);
+		return bExplicit;
 	}
 
 	if (!bExplicit)
@@ -2317,20 +2857,11 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 		{
 			return false;
 		}
-		const double Now = FPlatformTime::Seconds();
-		if (Now - LastBackendAttempt < 8.0)
-		{
-			return false; // rate limit only: the poller comes back in a moment
-		}
-		if (FPlatformProcess::IsProcRunning(BackendProcess))
-		{
-			return false;
-		}
 	}
 	// An explicit start (button / console command) bypasses the one-shot latch
-	// and the rate limit, but the caller has already probed /health: a backend
-	// that answers is never duplicated.
-	LastBackendAttempt = FPlatformTime::Seconds();
+	// after the cooldown, and the caller has already probed /health + mutex so
+	// a running or starting backend is never duplicated.
+	LastBackendAttempt = Now;
 
 	// Resolve every layer here, then hand the result to launch.ps1. The client no
 	// longer decides how the backend starts: it does not build a "python run.py"
@@ -2508,6 +3039,15 @@ bool FTestPlatformModule::SpawnBackend(const FString& Host, int32 Port, bool bEx
 // ---------------------------------------------------------------------- //
 bool FTestPlatformModule::TickRuntime(float DeltaTime)
 {
+	if (bMapPreloading && !MapPreloadingPackagePath.IsEmpty())
+	{
+		const float Pct = GetAsyncLoadPercentage(FName(*MapPreloadingPackagePath));
+		if (Pct >= 0.f)
+		{
+			MapPreloadProgress = FMath::Clamp(Pct / 100.f, MapPreloadProgress, 0.99f);
+		}
+	}
+
 	// Frame rate first, before any early return: the readout has to describe the
 	// process's real frame interval, and most of the returns below are exactly the
 	// states (idle editor, no viewport, /Temp world, a map that is not the entry
@@ -2714,10 +3254,17 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 			RemoveUIWidgetFrom(CachedViewportClient.Get());
 			bPanelAdded = false;
 		}
+		if (StartupBarrierOverlay.IsValid() && CachedViewportClient.IsValid())
+		{
+			CachedViewportClient->RemoveViewportWidgetContent(StartupBarrierOverlay.ToSharedRef());
+			StartupBarrierOverlay.Reset();
+			StartupBarrierStatusText.Reset();
+		}
 		CachedViewportClient = ViewportClient;
 		bRebind = true;
 	}
 	EnsureUI(ViewportClient);
+	EnsureStartupBarrier(ViewportClient);
 	if (bHoloMode && HoloHost.IsValid())
 	{
 		// The panel is headless, so nothing else drives its refresh; and the window
@@ -2726,6 +3273,7 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 		HoloHost->Tick(DeltaTime);
 		LockViewportWindow(ViewportClient);
 	}
+	UpdateStartupBarrier(ViewportClient);
 
 	APlayerController* PlayerController = World->GetFirstPlayerController();
 	if (PlayerController == nullptr)
@@ -3339,6 +3887,16 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 	{
 		return;
 	}
+	// Never render a stale/ghost route floating in an empty shell entry map sky.
+	if (!LastRuntimeMapId.IsEmpty() && IsEmptyEntryMap(LastRuntimeMapId))
+	{
+		Actor->SetHintVisible(false);
+		if (ARacingLineActor* Racing = RacingLineActor.Get())
+		{
+			Racing->SetActorHiddenInGame(true);
+		}
+		return;
+	}
 
 	// The backend's show_route is the identity of this switch: the panel button
 	// posts to it, tools can post to it, and it is what the run config remembers.
@@ -3818,9 +4376,26 @@ void FTestPlatformModule::ApplySessionRouteState(const TSharedPtr<FJsonObject>& 
 		if (bHasX && bHasY)
 		{
 			(*Ego)->TryGetNumberField(TEXT("z"), Z);
+			double Yaw = 0.0;
+			(*Ego)->TryGetNumberField(TEXT("yaw"), Yaw);
 			// CARLA metres -> world centimetres.
 			PolledEgoCm = FVector(X * 100.0, Y * 100.0, Z * 100.0);
 			bPolledEgoValid = true;
+			CameraRig.SetVehicleInspectTarget(PolledEgoCm, static_cast<float>(Yaw));
+			const TSharedPtr<FJsonObject>* BBox = nullptr;
+			if ((*Ego)->TryGetObjectField(TEXT("bbox"), BBox) && BBox && BBox->IsValid())
+			{
+				double Ex = 0.0, Ey = 0.0, Ez = 0.0, Cz = 0.0;
+				if ((*BBox)->TryGetNumberField(TEXT("ex"), Ex)
+					&& (*BBox)->TryGetNumberField(TEXT("ey"), Ey)
+					&& (*BBox)->TryGetNumberField(TEXT("ez"), Ez))
+				{
+					(*BBox)->TryGetNumberField(TEXT("cz"), Cz);
+					CameraRig.SetVehicleInspectBounds(
+						FVector(Ex * 100.0, Ey * 100.0, Ez * 100.0),
+						static_cast<float>(Cz * 100.0));
+				}
+			}
 			return;
 		}
 	}

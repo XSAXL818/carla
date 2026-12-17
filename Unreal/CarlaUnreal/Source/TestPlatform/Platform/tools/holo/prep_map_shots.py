@@ -42,7 +42,7 @@ OUT_DIR = os.path.abspath(os.environ.get('HOLO_SHOTS_OUT')
 # 与座舱卡片图区 350x89 同一比例；输出 2 倍。
 TARGET_RATIO = 350.0 / 197.0
 OUT_W, OUT_H = 704, 396
-MAP_IDS = ['Town10HD', 'Town01', 'Town04', 'Town07']
+MAP_IDS = ['Town10HD', 'Town01', 'Town02', 'Town04', 'Town06', 'Town07']
 EXTS = ('.png', '.jpg', '.jpeg', '.bmp', '.webp')
 
 

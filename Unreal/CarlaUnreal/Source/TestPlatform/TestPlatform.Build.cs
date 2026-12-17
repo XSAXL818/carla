@@ -32,7 +32,10 @@ public class TestPlatform : ModuleRules
 			// UConfigPageWidget (phase B of Docs/UI-MIGRATION-BRIEF.md): the C++
 			// base of the weather cards. UMG is a runtime module, so the cards
 			// work in packaged builds exactly as the Slate panel does.
-			"UMG"
+			"UMG",
+			// IGameMoviePlayer: renders a lightweight holographic loading overlay
+			// on the dedicated Slate loading thread while OpenLevel swaps worlds.
+			"MoviePlayer"
 		});
 
 		if (Target.bBuildEditor)

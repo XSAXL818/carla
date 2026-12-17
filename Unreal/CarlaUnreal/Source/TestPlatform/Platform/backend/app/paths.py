@@ -78,14 +78,11 @@ EXCLUDED_MAPS = {"Town11", "Town12", "Town13", "EmptyMap"}
 # comment line: uncommenting one line brings that map back to the picker.
 ALLOWED_MAPS = [
     "Town01",
-    # "Town02",
-    # "Town03",  # xodr 369 条路 vs Town03_Opt.umap 248 条：点进去失败在「路线计划为空」
-    # "Town04",
-    # "Town05",
-    # "Town06",
-    # "Town07",
+    "Town02",
+    "Town04",
+    "Town06",
+    "Town07",
     "Town10HD",
-    # "Town_C",
 ]
 
 CARLA_HOST = os.environ.get("CARLA_HOST", "127.0.0.1")

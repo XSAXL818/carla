@@ -151,12 +151,71 @@ struct FAlgoInfo
 	TArray<FAlgoParam> Params;
 };
 
+/** Custom vehicle configuration applied on spawn and live during preview. */
+struct FEgoCustomConfig
+{
+	// ---- Appearance & Lights ----
+	bool bUseCustomColor = false;
+	FColor PaintColor = FColor(28, 178, 224, 255);
+	/** Bitmask of the 11 VehicleLightState flags (indexed 0..10). */
+	uint32 LightMask = 0;
+	/** Bitmask of open doors: bit0=FL, bit1=FR, bit2=RL, bit3=RR. */
+	uint32 DoorMask = 0;
+	/** Preview-only front-wheel steering showcase angle in degrees (-35..+35). */
+	float PreviewSteerDeg = 0.f;
+
+	// ---- Powertrain & Chassis & Tires (verified UE 5.8 Chaos fields) ----
+	bool bCustomPhysics = false;
+	float MaxTorque = 360.f;           // Nm (100..1200)
+	float MaxRPM = 6000.f;             // rpm (3000..10000)
+	int32 DifferentialType = 1;        // 1=AWD, 2=FWD, 3=RWD (EVehicleDifferential)
+	float FrontRearSplit = 0.5f;       // 0..1
+	bool bUseAutomaticGears = true;
+	float FinalRatio = 4.0f;           // 2.0..6.5
+	float GearChangeTime = 0.35f;      // 0.05..1.20 s
+	float Mass = 1650.f;               // kg (600..4000)
+	float DragCoefficient = 0.28f;     // 0.15..0.80
+	float DownforceCoefficient = 0.30f;// 0.00..1.50
+	float CenterOfMassX = 0.f;         // -0.80..+0.80 m
+	float CenterOfMassZ = 0.f;         // -0.50..+0.50 m
+	float FrictionMultiplier = 1.0f;   // 0.30..2.50
+	float MaxSteerAngle = 60.f;        // 25..75 deg
+	float MaxBrakeTorque = 1800.f;     // 400..4000 Nm
+	bool bAbsEnabled = true;
+	bool bTractionControlEnabled = true;
+	bool bUseSweepWheelCollision = false;
+
+	// ---- Blueprint & Interface Attributes ----
+	bool bStickyControl = true;
+	bool bTerramechanics = false;
+	bool bRos2Ackermann = false;
+	bool bRos2Autoware = false;
+
+	// ---- Ackermann PID ----
+	bool bCustomAckermann = false;
+	float SpeedKp = 0.15f;
+	float SpeedKi = 0.00f;
+	float SpeedKd = 0.00f;
+	float AccelKp = 0.01f;
+	float AccelKi = 0.00f;
+	float AccelKd = 0.00f;
+
+	bool HasAnyCustomization() const
+	{
+		return bUseCustomColor || LightMask != 0 || DoorMask != 0
+			|| !FMath::IsNearlyZero(PreviewSteerDeg, 0.25f)
+			|| bCustomPhysics || bCustomAckermann
+			|| !bStickyControl || bTerramechanics || bRos2Ackermann || bRos2Autoware;
+	}
+};
+
 /** What the UI currently has selected. */
 struct FPlatformSelection
 {
 	FString MapId;
 	FString RoutePresetId;
 	FString EgoBlueprint;
+	FEgoCustomConfig EgoCustom;
 	FString WeatherId;
 	FString TrafficId;
 	FString AlgoId;
@@ -477,6 +536,9 @@ public:
 	 */
 	void SetAlgorithm(const FString& SessionId, const FPlatformSelection& Selection,
 		FSimpleCallback Done);
+	/** Push ego blueprint & custom paint/lights/doors/physics live during preview. */
+	void SetEgo(const FString& SessionId, const FPlatformSelection& Selection,
+		FSimpleCallback Done);
 	void SetRoute(const FString& SessionId, bool bVisible, bool bApplyVisible,
 		const FString& PresetId, FSimpleCallback Done);
 	/**
@@ -529,6 +591,8 @@ private:
 	FString BuildConfigJson(const FPlatformSelection& Selection) const;
 	/** {"id":..., "params":{...}} straight from the selected algorithm's schema. */
 	FString BuildAlgorithmJson(const FPlatformSelection& Selection) const;
+	/** {"blueprint":..., "spawn":..., "custom":{...}} for config and live /ego updates. */
+	FString BuildEgoJson(const FPlatformSelection& Selection, bool bIncludeSpawn) const;
 	static FSessionStatus ParseStatus(const TSharedPtr<class FJsonObject>& Root);
 
 	TArray<FMapInfo> MapsCache;

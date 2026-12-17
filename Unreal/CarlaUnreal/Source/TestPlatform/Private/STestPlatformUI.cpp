@@ -2756,6 +2756,7 @@ TSharedRef<SWidget> STestPlatformUI::MakeLoadingOverlay()
 // ---------------------------------------------------------------------- //
 void STestPlatformUI::OnSelectMap(const FString& MapId)
 {
+	bInitialMapLoaded = true;
 	Config.MapId = MapId;
 	const TArray<FMapPreset>& Presets = Api.IsValid() ? Api->PresetsFor(MapId) : TArray<FMapPreset>();
 	if (Presets.Num() > 0)
@@ -2796,14 +2797,73 @@ void STestPlatformUI::LoadSelectedMap(TFunction<void(bool)> Done)
 {
 	if (!Api.IsValid() || Config.MapId.IsEmpty())
 	{
-		Done(false);
+		if (Done)
+		{
+			Done(false);
+		}
 		return;
 	}
 	if (bLoadingMap)
 	{
-		// remember the latest request; it starts as soon as the current load ends
+		// Backend load_world / OpenLevel is already in flight: queue the latest request.
 		QueuedMapId = Config.MapId;
-		Done(false);
+		if (Done)
+		{
+			Done(false);
+		}
+		return;
+	}
+
+	// Stage 1: Non-blocking background preload via LoadPackageAsync.
+	// Clicking another map during this stage immediately supersedes the old
+	// preload (no OpenLevel has started yet).
+	const uint64 Serial = ++LoadMapRequestSerial;
+	if (OnPreloadMapAsync)
+	{
+		bPreloadingMap = true;
+		PreloadingMapId = Config.MapId;
+		if (LoadingBox.IsValid())
+		{
+			LoadingBox->SetVisibility(EVisibility::Visible);
+		}
+		if (LoadingText.IsValid())
+		{
+			LoadingText->SetText(FText::FromString(
+				FString::Printf(TEXT("正在后台异步预加载 %s …"), *PreloadingMapId)));
+		}
+		SetStatus(FString::Printf(
+			TEXT("正在后台异步预加载 %s …（界面可正常操作）"), *PreloadingMapId));
+
+		TWeakPtr<STestPlatformUI> WeakSelf = SharedThis(this);
+		OnPreloadMapAsync(PreloadingMapId, [WeakSelf, Serial, Done = MoveTemp(Done)](bool /*bPreloaded*/) mutable
+		{
+			TSharedPtr<STestPlatformUI> Self = WeakSelf.Pin();
+			if (!Self.IsValid() || Serial != Self->LoadMapRequestSerial)
+			{
+				if (Done)
+				{
+					Done(false);
+				}
+				return;
+			}
+			Self->bPreloadingMap = false;
+			Self->PreloadingMapId.Reset();
+			Self->BeginBackendPreviewMap(MoveTemp(Done));
+		});
+		return;
+	}
+
+	BeginBackendPreviewMap(MoveTemp(Done));
+}
+
+void STestPlatformUI::BeginBackendPreviewMap(TFunction<void(bool)> Done)
+{
+	if (!Api.IsValid() || Config.MapId.IsEmpty())
+	{
+		if (Done)
+		{
+			Done(false);
+		}
 		return;
 	}
 	bLoadingMap = true;
@@ -2821,9 +2881,9 @@ void STestPlatformUI::LoadSelectedMap(TFunction<void(bool)> Done)
 	if (LoadingText.IsValid())
 	{
 		LoadingText->SetText(FText::FromString(
-			FString::Printf(TEXT("正在加载地图 %s …"), *Config.MapId)));
+			FString::Printf(TEXT("资产已预热，正在切换场景 %s …"), *Config.MapId)));
 	}
-	SetStatus(FString::Printf(TEXT("正在加载地图 %s …"), *Config.MapId));
+	SetStatus(FString::Printf(TEXT("资产已预热，正在切换场景 %s …"), *Config.MapId));
 
 	// The module's map gate records which load was requested by this panel:
 	// that is the only world change an entry run keeps its panel through.
@@ -3147,6 +3207,20 @@ void STestPlatformUI::SetSessionStatus(const FSessionStatus& Status)
 		// preview_loading: still loading, keep waiting. This answer is the
 		// contact that keeps the TickRefresh deadline pushed out.
 		LastPendingLoadContactAt = FPlatformTime::Seconds();
+	}
+	else if (!PendingLoadSessionId.IsEmpty() && Status.bValid
+		&& (Status.State == TEXT("none")
+			|| (!Status.Id.IsEmpty() && Status.Id != PendingLoadSessionId)))
+	{
+		// The backend restarted (state=none) or moved on to a different session
+		// while we were waiting on PendingLoadSessionId. Release bLoadingMap/bBusy
+		// immediately instead of sitting wedged until the 300 s timeout so
+		// startup auto-load or user clicks can recover right away.
+		UE_LOG(LogTestPlatformUI, Warning,
+			TEXT("pending load %s vanished on backend (current=%s state=%s); clearing stale load lock"),
+			*PendingLoadSessionId, *Status.Id, *Status.State);
+		GLog->Flush();
+		CompletePendingLoad(Status, false, TEXT("后端已重启，正在重新加载地图"));
 	}
 	if (bBusy || bLoadingMap)
 	{
@@ -3910,6 +3984,12 @@ void STestPlatformUI::UpdateChrome()
 				}
 			}
 		}
+		else if (Session.IsActive() && !Session.bSyncMode)
+		{
+			SyncText = TEXT("异步模式");
+			SyncColor = Ui().Accent;
+			SyncTip = TEXT("配置预览默认采用异步模式，UE 自由帧率渲染；开始运行后自动切入同步模式");
+		}
 		SyncChipText->SetText(FText::FromString(SyncText));
 		SyncChipText->SetColorAndOpacity(FSlateColor(SyncColor));
 		SyncChipText->SetToolTipText(FText::FromString(SyncTip));
@@ -4142,6 +4222,10 @@ void STestPlatformUI::UpdateTimestepText()
 			TimestepText->SetText(FText::FromString(
 				FString::Printf(TEXT("%.2f s · %d Hz"), Session.FixedDelta, Hz)));
 		}
+		else if (Session.IsActive() && !Session.bSyncMode)
+		{
+			TimestepText->SetText(FText::FromString(TEXT("异步（运行时 0.05 s）")));
+		}
 		else
 		{
 			TimestepText->SetText(FText::FromString(TEXT("—")));
@@ -4225,13 +4309,9 @@ void STestPlatformUI::RebuildAll()
 	RebuildAgent();
 	RebuildRunSettings();
 	RebuildSummary();
-
-	// open on the overview: the default map is already loaded by the simulator,
-	// so this is cheap and the panel starts with the whole map in view
-	if (SessionId.IsEmpty())
-	{
-		LoadSelectedMap(nullptr);
-	}
+	// Initial default map preview (Town10HD) is driven by TickRefresh once
+	// backend + catalog + CARLA RPC are all ready, so it never fires before
+	// CARLA is connected and never gets skipped by a stale SessionId.
 }
 
 EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime)
@@ -4357,6 +4437,76 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		LastCatalogRevision = Api->CatalogRevision();
 		RebuildAll();
 	}
+	// Startup default map reconciliation (Town10HD): wait until backend + catalog
+	// + CARLA RPC are all ready, and reconcile against the actual UE world so a
+	// stale backend session from a previous UE run never leaves UE stuck on the
+	// empty entry map, and transient startup errors retry cleanly.
+	if (bPreloadingMap && GetMapPreloadProgress)
+	{
+		const int32 Pct = FMath::Clamp(FMath::RoundToInt(GetMapPreloadProgress() * 100.f), 1, 99);
+		const FString ProgressText = FString::Printf(
+			TEXT("正在后台异步预加载 %s … %d%%（界面可正常操作）"), *PreloadingMapId, Pct);
+		if (LoadingText.IsValid())
+		{
+			LoadingText->SetText(FText::FromString(ProgressText));
+		}
+		SetStatus(ProgressText);
+	}
+	// If the backend restarted and now reports state="none" while UE is already
+	// on a town map in config mode, re-arm auto-attach so UE immediately creates
+	// a lightweight preview session (get_world(), zero map reload) and restores
+	// live 3D vehicle inspection & weather control automatically.
+	if (bInitialMapLoaded && !bRunMode && bReachable && bReady && Api->IsCarlaConnected()
+		&& Session.bValid && Session.State == TEXT("none")
+		&& !bPreloadingMap && !bLoadingMap && !bBusy)
+	{
+		UE_LOG(LogTestPlatformUI, Log,
+			TEXT("backend restarted with state=none; re-arming automatic preview attach for %s"),
+			*Config.MapId);
+		bInitialMapLoaded = false;
+		InitialAutoLoadAttempts = 0;
+		LastInitialAutoLoadAt = 0.0;
+	}
+	if (!bInitialMapLoaded && !bRunMode && bReachable && bReady && !Config.MapId.IsEmpty())
+	{
+		const bool bStillOnEntry = !IsOnEntryMap || IsOnEntryMap();
+		const bool bHasLivePreview = Session.bValid && Session.State == TEXT("preview");
+		if (!bStillOnEntry && bHasLivePreview)
+		{
+			bInitialMapLoaded = true;
+		}
+		else
+		{
+			const bool bNeedPreview = bStillOnEntry
+				|| !Session.bValid
+				|| Session.State == TEXT("none")
+				|| Session.State == TEXT("stopped")
+				|| Session.State == TEXT("error");
+			const bool bBackendLoading = Session.bValid && Session.State == TEXT("preview_loading");
+			if (bNeedPreview && Api->IsCarlaConnected() && !bPreloadingMap && !bLoadingMap && !bBusy && !bBackendLoading
+				&& InitialAutoLoadAttempts < MaxInitialAutoLoadAttempts
+				&& (LastInitialAutoLoadAt <= 0.0
+					|| (Now - LastInitialAutoLoadAt) >= InitialAutoLoadRetrySeconds))
+			{
+				++InitialAutoLoadAttempts;
+				LastInitialAutoLoadAt = Now;
+				UE_LOG(LogTestPlatformUI, Log,
+					TEXT("initial map auto-load attempt %d/%d: loading %s (onEntry=%s, prevSession=%s, prevState=%s)"),
+					InitialAutoLoadAttempts, MaxInitialAutoLoadAttempts,
+					*Config.MapId,
+					bStillOnEntry ? TEXT("true") : TEXT("false"),
+					*SessionId, *Session.State);
+				GLog->Flush();
+				LoadSelectedMap([this](bool bOk)
+				{
+					if (bOk)
+					{
+						bInitialMapLoaded = true;
+					}
+				});
+			}
+		}
+	}
 	// The backend may come up after Construct: the module spawns it at ~10 s, or
 	// the operator starts it with the button / by hand. Adopt it without a
 	// click: retry the catalog while /health answers, never overlap attempts,
@@ -4400,6 +4550,20 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 		GateOpenedAt = Now;
 		bGateLaunchIssued = false;
 		bShowGateLog = false;
+		// Backend dropped out: once it comes back up, allow automatic re-attach
+		// of the preview session to the currently loaded UE map.
+		bInitialMapLoaded = false;
+		InitialAutoLoadAttempts = 0;
+		LastInitialAutoLoadAt = 0.0;
+		// If the backend dropped out while a map load was pending, clear the
+		// stale load lock so once the backend comes back, auto-load can retry.
+		if (bLoadingMap && !PendingLoadSessionId.IsEmpty())
+		{
+			UE_LOG(LogTestPlatformUI, Warning,
+				TEXT("backend gate opened while waiting on pending load %s; clearing stale load lock"),
+				*PendingLoadSessionId);
+			CompletePendingLoad(FSessionStatus(), false, TEXT("后端断开，等待恢复后重试加载地图"));
+		}
 		UE_LOG(LogTestPlatformUI, Log,
 			TEXT("backend gate: opened %.1f s after panel construction (health=%s catalog=%s auto-start=%s); the config page stays hidden until both answer"),
 			Now - ConstructedAt,
@@ -4416,6 +4580,19 @@ EActiveTimerReturnType STestPlatformUI::TickRefresh(double Time, float DeltaTime
 	// be starting. Once per episode, and only after the first /health has come
 	// back -- a backend that is merely slow to bind must be adopted, not
 	// duplicated (the second instance could not bind the port anyway).
+	// If the backend process exited while the gate is open (port closed), retry
+	// launching periodically (every 3 s) so a 50 ms pwsh mutex-release window
+	// right after a crash never leaves the gate wedged. TestPlatformModule's OS
+	// mutex + 20 s cooldown still strictly prevent duplicate windows.
+	static double LastClosedPortRetryAt = 0.0;
+	if (bGateUp && !bReachable && bPortClosed && BackendAutoStartEnabled()
+		&& (bPortStateChanged || (Now - LastClosedPortRetryAt) >= 3.0))
+	{
+		LastClosedPortRetryAt = Now;
+		bGateLaunchIssued = false;
+		bBackendStartPending = false;
+	}
+
 	if (bGateUp && !bReachable && !bGateLaunchIssued && !bBackendStartPending
 		&& BackendAutoStartEnabled() && Api->HasBackendAnswer())
 	{

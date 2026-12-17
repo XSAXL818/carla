@@ -162,3 +162,10 @@ packaged builds. See [`Docs/agent_skills.md`](Docs/agent_skills.md#unreal-mcp-in
   gate's contract and the evidence index. `Unreal/CarlaUnreal/.gitignore`
   already ignores the evidence directories; keep it that way.
 - **源码构建必须由用户手动完成**：以后凡是需要编译/构建源码（如 C++ 修改后需要运行 `Build.bat` / Rider 编译等），**不要擅自执行构建**；必须先暂停并明确告知用户需要构建源码，等用户自行构建完成并通知后，再继续后续工作（如刷新资产、跑测试或截屏验证）。
+- **省额度分工（脏活优先外包给 DeepSeek Harness 无头模式 / 轻量子 Agent）**：
+  - 凡是**不需要高智力或重文本输出的脏活**（如地毯式检索代码库、翻查大日志、批量机械替换、按既定模板生成重复 UI/样板代码、同步更新 `HOLO_UI_DESIGN_SPEC.md` / `CHANGELOG.md`、补写标准单测、串跑脚本与验收前预处理），**优先调用本机 DeepSeek Harness 无头模式**（零消耗主订阅额度），或派发内置 `flash` / `flash_lite` 子 Agent；主模型聚焦于方案设计、复杂排错、核心改动与多模态看图审美把关。
+  - **DeepSeek Harness 无头调用约定**（`headless` profile 已默认绑定 `dsh-opencode-go` 插件的 `deepseek-v4.1-flash` 模型）：
+    - 可执行文件：`C:\Users\LoongTory\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`
+    - 只读搜查/翻日志：`& "...\dsh.cmd" headless --permission-mode read-only --approval-policy never "<任务说明>"`
+    - 工作区改文件/写文档：`"<详细任务与约束>" | & "...\dsh.cmd" headless --permission-mode workspace-write --approval-policy never -`（复杂多行指令用 stdin `-` 传入，避免 PowerShell 转义问题；严禁在无头任务里自行执行源码编译）。
+    - 如需显式覆盖模型，可通过 `--patch <tmp.yml>` 指定 `@deepseek-ai/dsh-agent-default-model` 的 `provider: dsh-opencode-go`、`model: deepseek-v4.1-flash`。

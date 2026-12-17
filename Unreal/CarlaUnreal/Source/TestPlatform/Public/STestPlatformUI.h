@@ -168,10 +168,37 @@ public:
 
 	FPlatformSelection& Selection() { return Config; }
 
+	/** True when the backend is reachable, catalog is loaded, and initial Town10HD preview is ready. */
+	bool IsInitialPreviewReady() const
+	{
+		return bInitialMapLoaded && Session.bValid && Session.State == TEXT("preview");
+	}
+	/** True when the backend startup gate has entered its red failure state. */
+	bool IsBackendGateFailed() const { return bGateFailed; }
+	/** Live status line shown on the startup readiness barrier while waiting for handshake. */
+	FString GetStartupBarrierSubtitle() const
+	{
+		if (!Api.IsValid() || !IsBackendReachable())
+		{
+			return TEXT("场景已就绪，正在等待仿真后端启动与握手…");
+		}
+		if (!Api->IsReady())
+		{
+			return TEXT("后端已连接，正在同步地图与车辆目录…");
+		}
+		if (!Api->IsCarlaConnected())
+		{
+			return TEXT("后端已连接，正在建立 CARLA RPC 通道…");
+		}
+		return TEXT("正在附着当前世界、生成主车与计算俯视镜头…");
+	}
+
 	/** Overview camera control, bound by the module to the camera rig. */
 	TFunction<void(FVector2D)> OnPan;
 	TFunction<void(float)> OnZoom;
 	TFunction<void()> OnResetView;
+	/** Called when the vehicle customizer enters/exits 360° ego orbit mode. */
+	TFunction<void(bool /*bInspecting*/)> OnVehicleInspectMode;
 	/**
 	 * Called just before the panel asks the backend to load this map
 	 * (POST /sessions/.../preview_map, i.e. client.load_world). The module uses
@@ -216,6 +243,20 @@ public:
 	 * to run by hand), not a path the panel could hand to Explorer.
 	 */
 	TFunction<FString()> GetBackendLogLocation;
+	/**
+	 * True when the runtime UE world is still on an entry map (e.g. L_HoloConfigUi
+	 * or L_Entry). Used by startup default-map reconciliation so a stale backend
+	 * session from a previous UE run never stops Town10HD from loading.
+	 */
+	TFunction<bool()> IsOnEntryMap;
+	/**
+	 * Asynchronously preloads the target CARLA map package via LoadPackageAsync
+	 * before issuing POST /sessions/preview_map. Keeps UI 60 FPS responsive
+	 * during disk I/O and allows instant cancellation if the user picks another map.
+	 */
+	TFunction<void(const FString& /*MapId*/, TFunction<void(bool)> /*OnDone*/)> OnPreloadMapAsync;
+	/** Current async map preload progress in [0..1]. */
+	TFunction<float()> GetMapPreloadProgress;
 	/**
 	 * The 3D area the operator can actually SEE, in normalized screen space, plus
 	 * the viewport it was measured in.
@@ -447,6 +488,7 @@ private:
 	void OnPrimaryClicked();
 	void BeginLoadAndStart();
 	void LoadSelectedMap(TFunction<void(bool)> Done);
+	void BeginBackendPreviewMap(TFunction<void(bool)> Done);
 	/**
 	 * Finish a load the click is waiting on. POST /sessions/preview_map answers
 	 * while the world load is still running in the backend (`preview_loading`),
@@ -778,6 +820,22 @@ private:
 	 * report "load failed" for a load that is simply still streaming.
 	 */
 	double LastPendingLoadContactAt = 0.0;
+
+	// ---- startup default map reconciliation (Town10HD) ----
+	/** True once this run has loaded an initial map preview (or the user picked a map). */
+	bool bInitialMapLoaded = false;
+	/** True while LoadPackageAsync is warming the target map package on the async loading thread. */
+	bool bPreloadingMap = false;
+	/** Map id currently being preloaded asynchronously. */
+	FString PreloadingMapId;
+	/** Monotonic serial for LoadSelectedMap so clicking a new map cancels any in-flight preload. */
+	uint64 LoadMapRequestSerial = 0;
+	/** Bounded automatic retry counter for initial Town10HD load after startup. */
+	int32 InitialAutoLoadAttempts = 0;
+	/** Timestamp (FPlatformTime::Seconds) of the last automatic initial map load attempt. */
+	double LastInitialAutoLoadAt = 0.0;
+	static constexpr int32 MaxInitialAutoLoadAttempts = 3;
+	static constexpr double InitialAutoLoadRetrySeconds = 4.0;
 
 	// ---- run mode (the minimal visible state a running session keeps) ----
 	/** A session is running: config is collapsed (or read-only when re-shown). */

@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     The one and only way to start the test-platform backend.
@@ -481,6 +481,27 @@ Write-Host ''
 Write-Host "starting: `"$pythonExe`" run.py  (cwd $BackendRoot, endpoint $HostName`:$PortNumber)" -ForegroundColor Cyan
 Write-Host ''
 
+# OS-level single-instance guard per port: prevents a second terminal window
+# (e.g. a concurrent auto-start or accidental double launch) from racing the
+# first backend while Python / preflight / uvicorn is still binding the port.
+$launchMutexName = "Local\CarlaTestPlatformBackend_Launch_$PortNumber"
+$createdNewMutex = $false
+$launchMutex = [System.Threading.Mutex]::new($true, $launchMutexName, [ref]$createdNewMutex)
+if (-not $createdNewMutex) {
+    $acquired = $false
+    try {
+        $acquired = $launchMutex.WaitOne(0)
+    } catch [System.Threading.AbandonedMutexException] {
+        # Previous holder crashed without releasing; we now own the mutex.
+        $acquired = $true
+    }
+    if (-not $acquired) {
+        Write-Host "已有另一个 TestPlatform 后端正在端口 $PortNumber 启动或运行（$launchMutexName），自动跳过重复启动。" -ForegroundColor Yellow
+        $launchMutex.Dispose()
+        exit 0
+    }
+}
+
 Push-Location -LiteralPath $BackendRoot
 try {
     # Foreground, no redirection: the log has to be readable in this window,
@@ -489,5 +510,10 @@ try {
     $code = $LASTEXITCODE
 } finally {
     Pop-Location
+    try {
+        $launchMutex.ReleaseMutex()
+    } catch {
+    }
+    $launchMutex.Dispose()
 }
 exit $code

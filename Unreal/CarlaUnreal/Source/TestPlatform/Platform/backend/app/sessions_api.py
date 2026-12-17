@@ -166,6 +166,16 @@ def set_algorithm(session_id: str, body: dict = Body(default={})):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/{session_id}/ego")
+def set_ego(session_id: str, body: dict = Body(default={})):
+    """Update the ego blueprint and/or custom vehicle setup live during preview."""
+    try:
+        session = session_runner.manager.get(session_id)
+        return session.set_ego(body.get("blueprint"), body.get("custom"))
+    except session_runner.SessionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/{session_id}/preview")
 def preview_session(session_id: str):
     """Load the map and park the car: the 'select a map' step."""

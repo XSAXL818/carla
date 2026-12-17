@@ -8,6 +8,7 @@
 #include "Modules/ModuleInterface.h"
 #include "PreviewCameraRig.h"
 #include "TestPlatformApi.h"
+#include "UObject/StrongObjectPtr.h"
 
 class STestPlatformUI;
 class FTestPlatformHoloHost;
@@ -42,6 +43,16 @@ public:
 	 * has to be released here -- no ticker runs in between.
 	 */
 	void OnPIEEnded(UGameInstance* EndedInstance);
+
+	/**
+	 * Asynchronously preloads the target CARLA map package (.umap + hard
+	 * dependencies) via LoadPackageAsync on UE's async loading thread before
+	 * asking Python to call client.load_world(). Keeps the UI responsive
+	 * during disk I/O and shortens the final OpenLevel hitch.
+	 */
+	void PreloadMapPackageAsync(const FString& MapId, TFunction<void(bool /*bPreloaded*/)> OnDone);
+	float GetMapPreloadProgress() const { return MapPreloadProgress; }
+	bool IsMapPreloading() const { return bMapPreloading; }
 
 	void ShowPanel();
 	void HidePanel();
@@ -87,6 +98,8 @@ private:
 	void RemoveUIWidgetFrom(UGameViewportClient* ViewportClient);
 	/** Is this the map that hosts the holographic cockpit? Short name, PIE prefix stripped. */
 	bool IsHoloMap(const FString& InMapId) const;
+	/** True only for empty shell entry maps (L_HoloConfigUi / L_TestPlatformEntry), not real towns. */
+	bool IsEmptyEntryMap(const FString& InMapId) const;
 	/**
 	 * Pins the game viewport's own window to its current size.
 	 *
@@ -136,7 +149,7 @@ private:
 	/** Forgets the per-run gate state when the game/PIE session is gone. */
 	void ResetGateForNewSession();
 
-	void TryStartBackend();
+	void TryStartBackend(bool bImmediate = false);
 
 	/**
 	 * Is the unattended backend start allowed? Both switches, as one answer: the
@@ -346,6 +359,32 @@ private:
 	FTSTicker::FDelegateHandle PollHandle;
 	/** FWorldDelegates::OnPIEEnded, unbound in ShutdownModule. */
 	FDelegateHandle PIEEndedHandle;
+	/** FCoreUObjectDelegates::PreLoadMap / PostLoadMapWithWorld for MoviePlayer & preload cleanup. */
+	FDelegateHandle PreLoadMapHandle;
+	FDelegateHandle PostLoadMapHandle;
+	FDelegateHandle PrepareLoadingScreenHandle;
+
+	FString ResolveMapPackagePath(const FString& MapId) const;
+	void OnPrepareStartupLoadingScreen();
+	void OnPreLoadMap(const FString& MapName);
+	void OnPostLoadMapWithWorld(UWorld* LoadedWorld);
+	void EnsureStartupBarrier(UGameViewportClient* ViewportClient);
+	void UpdateStartupBarrier(UGameViewportClient* ViewportClient);
+	void DismissStartupBarrier(UGameViewportClient* ViewportClient, const TCHAR* Reason);
+
+	uint64 MapPreloadSerial = 0;
+	bool bMapPreloading = false;
+	FString MapPreloadingId;
+	FString MapPreloadingPackagePath;
+	float MapPreloadProgress = 0.f;
+	TStrongObjectPtr<UPackage> PreloadedMapPackage;
+
+	// ---- Lyra CommonLoadingScreen-style startup readiness barrier ----
+	/** Top-most ZOrder=10000 overlay holding the loading screen until backend + preview are ready. */
+	TSharedPtr<SWidget> StartupBarrierOverlay;
+	TSharedPtr<class STextBlock> StartupBarrierStatusText;
+	bool bStartupBarrierDismissed = false;
+	double StartupBarrierShownAt = 0.0;
 
 	FPreviewCameraRig CameraRig;
 	FString LastSessionState = TEXT("none");

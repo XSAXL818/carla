@@ -21,8 +21,8 @@ from fastapi.testclient import TestClient
 from app import catalog, paths
 from app.main import app
 
-# Ids the picker offers, in order. Town01 first, Town10HD second.
-EXPECTED_MAPS = ["Town01", "Town10HD"]
+# Ids the picker offers, in order: the six four-wheel town maps with card art.
+EXPECTED_MAPS = ["Town01", "Town02", "Town04", "Town06", "Town07", "Town10HD"]
 # Town01's presets and how many waypoints each one carries (data/routes/Town01.json).
 TOWN01_PRESETS = {"loop": 18, "arterial": 36, "cross": 38, "turns": 48}
 
@@ -60,9 +60,8 @@ class MapsCatalogTest(unittest.TestCase):
 
     def test_a_map_outside_the_allow_list_is_not_served(self):
         # Town03 is the one that looks importable and is not (xodr 369 roads vs
-        # 248 in Town03_Opt.umap); Town02 simply is not offered. Both used to
-        # answer 200 on every one of these routes.
-        for map_name in ("Town03", "Town02", "Town11", "Town15", "no_such_map"):
+        # 248 in Town03_Opt.umap). It and the large/excluded maps must stay out.
+        for map_name in ("Town03", "Town11", "Town15", "no_such_map"):
             for path in ("routes",
                          "thumb.png?w=64&h=48",
                          "preview.svg?width=200&height=120"):

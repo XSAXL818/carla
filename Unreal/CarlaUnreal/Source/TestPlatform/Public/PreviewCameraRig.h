@@ -23,7 +23,9 @@ public:
 		Preview,
 		ToFollow,
 		Follow,
-		ToPreview
+		ToPreview,
+		ToVehicleInspect,
+		VehicleInspect
 	};
 
 	/** Overview pose for the loaded map (from /sessions/current cameras.preview). */
@@ -32,11 +34,26 @@ public:
 	/** Live ego pose (from /sessions/current cameras.follow). */
 	void SetFollowPose(const FVector& Location, const FRotator& Rotation);
 
+	/** Live ego world location (cm) and yaw (deg) for the 360° vehicle inspection orbit. */
+	void SetVehicleInspectTarget(const FVector& EgoLocationCm, float EgoYawDeg);
+
+	/** Live ego bounding box half-extents & vertical center offset (cm) for dynamic framing. */
+	void SetVehicleInspectBounds(const FVector& ExtentCm, float CenterZCm);
+
 	/** Ease from wherever the camera is now to the stored overview pose. */
 	void EnterPreview(float Duration = 1.0f);
 
 	/** Ease from wherever the camera is now to the current follow pose. */
 	void EnterFollow(float Duration = 0.9f);
+
+	/** Ease from wherever the camera is now to the 3/4 orbit view around the ego vehicle. */
+	void EnterVehicleInspect(float Duration = 0.8f);
+
+	/** True when orbiting or flying to the vehicle inspection pose. */
+	bool IsVehicleInspectMode() const
+	{
+		return Mode == EMode::VehicleInspect || Mode == EMode::ToVehicleInspect;
+	}
 
 	/** Jump straight to the overview pose (first frame, or after a map change). */
 	void SnapToPreview();
@@ -61,6 +78,7 @@ public:
 
 private:
 	static float EaseInOutCubic(float Alpha);
+	void ComputeInspectPose(FVector& OutLocation, FRotator& OutRotation) const;
 
 	FVector PreviewLocation = FVector::ZeroVector;
 	FRotator PreviewRotation = FRotator::ZeroRotator;
@@ -69,6 +87,17 @@ private:
 	FVector FollowLocation = FVector::ZeroVector;
 	FRotator FollowRotation = FRotator::ZeroRotator;
 	bool bHasFollow = false;
+
+	FVector InspectTargetCm = FVector::ZeroVector;
+	float InspectBaseYawDeg = 0.f;
+	bool bHasInspectTarget = false;
+	/** Vehicle half-extents (cm) and bbox center Z offset (cm); defaults match a mid-size sedan. */
+	FVector InspectExtentCm = FVector(240.f, 105.f, 75.f);
+	float InspectCenterZCm = 75.f;
+	float InspectOrbitYawDeg = 38.f;
+	float InspectOrbitPitchDeg = -16.f;
+	/** Multiplier on the dynamically computed bounding-sphere framing distance (1.0 = ideal fit). */
+	float InspectZoomFactor = 1.f;
 
 	FVector CurrentLocation = FVector::ZeroVector;
 	FRotator CurrentRotation = FRotator::ZeroRotator;
