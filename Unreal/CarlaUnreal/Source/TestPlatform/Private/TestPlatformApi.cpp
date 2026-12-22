@@ -1288,7 +1288,23 @@ FSessionStatus FTestPlatformApi::ParseStatus(const TSharedPtr<FJsonObject>& Root
 	Status.MapId = StringField(Root, TEXT("map"));
 	Status.Tick = static_cast<int32>(NumberField(Root, TEXT("tick")));
 	Status.Events = static_cast<int32>(NumberField(Root, TEXT("events")));
+	Status.TrafficCount = static_cast<int32>(NumberField(Root, TEXT("traffic")));
+	Status.WalkerCount = static_cast<int32>(NumberField(Root, TEXT("walkers")));
 	Status.SimTime = static_cast<float>(NumberField(Root, TEXT("sim_time")));
+	Status.MaxDurationS = static_cast<float>(NumberField(Root, TEXT("max_duration_s")));
+	bool bArrivedFlag = false;
+	Status.bArrived = Root->TryGetBoolField(TEXT("arrived"), bArrivedFlag) && bArrivedFlag;
+	Status.StopReason = StringField(Root, TEXT("stop_reason"));
+	Status.OutputDir = StringField(Root, TEXT("output_dir"));
+	const TSharedPtr<FJsonObject>* RouteObj = nullptr;
+	if (Root->TryGetObjectField(TEXT("route"), RouteObj) && RouteObj && RouteObj->IsValid())
+	{
+		const TSharedPtr<FJsonObject>* PlanObj = nullptr;
+		if ((*RouteObj)->TryGetObjectField(TEXT("plan"), PlanObj) && PlanObj && PlanObj->IsValid())
+		{
+			Status.PlanLengthM = static_cast<float>(NumberField(*PlanObj, TEXT("length_m")));
+		}
+	}
 
 	// The clock the session is really running at (see FSessionStatus): parsed
 	// here too so every caller sees the same truth as the /sessions/current poll.
@@ -1322,6 +1338,14 @@ FSessionStatus FTestPlatformApi::ParseStatus(const TSharedPtr<FJsonObject>& Root
 	if (Root->TryGetObjectField(TEXT("ego"), Ego) && Ego && Ego->IsValid())
 	{
 		Status.SpeedKmh = static_cast<float>(NumberField(*Ego, TEXT("speed_kmh")));
+		const TSharedPtr<FJsonObject>* Ctrl = nullptr;
+		if ((*Ego)->TryGetObjectField(TEXT("control"), Ctrl) && Ctrl && Ctrl->IsValid())
+		{
+			Status.Throttle = static_cast<float>(NumberField(*Ctrl, TEXT("throttle")));
+			Status.Brake = static_cast<float>(NumberField(*Ctrl, TEXT("brake")));
+			Status.Steer = static_cast<float>(NumberField(*Ctrl, TEXT("steer")));
+			Status.Gear = static_cast<int32>(NumberField(*Ctrl, TEXT("gear")));
+		}
 	}
 	return Status;
 }
@@ -1381,6 +1405,42 @@ void FTestPlatformApi::StartSession(const FString& SessionId, FStatusCallback Do
 		});
 }
 
+void FTestPlatformApi::PauseSession(const FString& SessionId, FStatusCallback Done)
+{
+	TWeakPtr<FTestPlatformApi> Weak = AsShared();
+	PostJson(FString::Printf(TEXT("/sessions/%s/pause"), *SessionId), FString(),
+		[Weak, Done](bool bOk, const TSharedPtr<FJsonObject>& Root, const FString& Error)
+		{
+			TSharedPtr<FTestPlatformApi> This = Weak.Pin();
+			if (This.IsValid() && !bOk)
+			{
+				This->LastError = Error;
+			}
+			if (Done)
+			{
+				Done(bOk, ParseStatus(Root), Error);
+			}
+		});
+}
+
+void FTestPlatformApi::ResumeSession(const FString& SessionId, FStatusCallback Done)
+{
+	TWeakPtr<FTestPlatformApi> Weak = AsShared();
+	PostJson(FString::Printf(TEXT("/sessions/%s/resume"), *SessionId), FString(),
+		[Weak, Done](bool bOk, const TSharedPtr<FJsonObject>& Root, const FString& Error)
+		{
+			TSharedPtr<FTestPlatformApi> This = Weak.Pin();
+			if (This.IsValid() && !bOk)
+			{
+				This->LastError = Error;
+			}
+			if (Done)
+			{
+				Done(bOk, ParseStatus(Root), Error);
+			}
+		});
+}
+
 void FTestPlatformApi::StopSession(const FString& SessionId, FStatusCallback Done)
 {
 	TWeakPtr<FTestPlatformApi> Weak = AsShared();
@@ -1395,6 +1455,48 @@ void FTestPlatformApi::StopSession(const FString& SessionId, FStatusCallback Don
 			if (Done)
 			{
 				Done(bOk, ParseStatus(Root), Error);
+			}
+		});
+}
+
+void FTestPlatformApi::FetchEvents(const FString& SessionId, FEventsCallback Done)
+{
+	if (SessionId.IsEmpty())
+	{
+		if (Done) { Done(false, TArray<FSessionEventItem>(), TEXT("empty session id")); }
+		return;
+	}
+	GetJson(FString::Printf(TEXT("/sessions/%s/events.json"), *SessionId),
+		[Done](bool bOk, const TSharedPtr<FJsonObject>& Root)
+		{
+			TArray<FSessionEventItem> Items;
+			if (bOk && Root.IsValid())
+			{
+				const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+				if (Root->TryGetArrayField(TEXT("events"), Arr) && Arr != nullptr)
+				{
+					Items.Reserve(Arr->Num());
+					for (const TSharedPtr<FJsonValue>& Val : *Arr)
+					{
+						if (!Val.IsValid() || Val->Type != EJson::Object) { continue; }
+						const TSharedPtr<FJsonObject> Obj = Val->AsObject();
+						if (!Obj.IsValid()) { continue; }
+						FSessionEventItem Item;
+						Item.Type = StringField(Obj, TEXT("type"));
+						if (Item.Type.IsEmpty()) { Item.Type = StringField(Obj, TEXT("kind")); }
+						Item.SimTime = static_cast<float>(NumberField(Obj, TEXT("sim_time")));
+						if (Item.SimTime <= 0.f) { Item.SimTime = static_cast<float>(NumberField(Obj, TEXT("t"))); }
+						Item.Severity = StringField(Obj, TEXT("severity"));
+						Item.Detail = StringField(Obj, TEXT("detail"));
+						if (Item.Detail.IsEmpty()) { Item.Detail = StringField(Obj, TEXT("message")); }
+						if (Item.Detail.IsEmpty()) { Item.Detail = StringField(Obj, TEXT("other_actor")); }
+						Items.Add(MoveTemp(Item));
+					}
+				}
+			}
+			if (Done)
+			{
+				Done(bOk, Items, bOk ? FString() : TEXT("failed to fetch events"));
 			}
 		});
 }

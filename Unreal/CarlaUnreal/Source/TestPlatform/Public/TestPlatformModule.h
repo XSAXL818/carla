@@ -16,6 +16,7 @@ class SWindow;
 class FJsonObject;
 class ACameraActor;
 class APlayerController;
+class APawn;
 class ARouteHintActor;
 class ARacingLineActor;
 class UGameViewportClient;
@@ -668,6 +669,7 @@ private:
 	float PolledRouteLaneWidthCm = 350.f;
 	FVector PolledEgoCm = FVector::ZeroVector;
 	bool bPolledEgoValid = false;
+	TWeakObjectPtr<APawn> CachedLiveEgoPawn;
 	/** Geometry length of what the actor holds, for the log line (cm). */
 	float RouteHintLengthCm = 0.f;
 	double LastRouteHintLogTime = -100.0;

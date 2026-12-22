@@ -17,6 +17,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Components/WrapBox.h"
 #include "ConfigPageWidget.h"
+#include "RuntimeHudWidget.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/PackageName.h"
@@ -208,7 +209,8 @@ namespace
 		Tree->RootWidget = CardSizeBox;
 	}
 
-	UWidgetBlueprint* CreateOrLoad(const FString& PackageName, const FString& AssetName, FString& OutError)
+	UWidgetBlueprint* CreateOrLoad(const FString& PackageName, const FString& AssetName,
+		UClass* ExpectedParentClass, FString& OutError)
 	{
 		UPackage* Package = CreatePackage(*PackageName);
 		if (Package == nullptr)
@@ -222,7 +224,7 @@ namespace
 		if (Blueprint == nullptr)
 		{
 			UWidgetBlueprintFactory* Factory = NewObject<UWidgetBlueprintFactory>();
-			Factory->ParentClass = UConfigPageWidget::StaticClass();
+			Factory->ParentClass = ExpectedParentClass;
 			Blueprint = Cast<UWidgetBlueprint>(Factory->FactoryCreateNew(
 				UWidgetBlueprint::StaticClass(), Package, *AssetName,
 				RF_Public | RF_Standalone, nullptr, GWarn));
@@ -234,12 +236,13 @@ namespace
 			FAssetRegistryModule::AssetCreated(Blueprint);
 		}
 		else if (Blueprint->ParentClass == nullptr
-			|| !Blueprint->ParentClass->IsChildOf(UConfigPageWidget::StaticClass()))
+			|| !Blueprint->ParentClass->IsChildOf(ExpectedParentClass))
 		{
 			OutError = FString::Printf(
-				TEXT("%s exists with parent %s, expected a UConfigPageWidget subclass"),
+				TEXT("%s exists with parent %s, expected a %s subclass"),
 				*PackageName,
-				Blueprint->ParentClass ? *Blueprint->ParentClass->GetName() : TEXT("(none)"));
+				Blueprint->ParentClass ? *Blueprint->ParentClass->GetName() : TEXT("(none)"),
+				*ExpectedParentClass->GetName());
 			return nullptr;
 		}
 
@@ -250,12 +253,13 @@ namespace
 		return Blueprint;
 	}
 
-	/** Rebuild one card's tree, compile the blueprint and save the package. */
-	bool RebuildCard(const FString& PackagePath, const FString& AssetName, TFunctionRef<void(UWidgetTree*)> BuildTree)
+	/** Rebuild one widget blueprint's tree, compile and save the package. */
+	bool RebuildCard(const FString& PackagePath, const FString& AssetName,
+		UClass* ExpectedParentClass, TFunctionRef<void(UWidgetTree*)> BuildTree)
 	{
 		const FString PackageName = PackagePath / AssetName;
 		FString Error;
-		UWidgetBlueprint* Blueprint = CreateOrLoad(PackageName, AssetName, Error);
+		UWidgetBlueprint* Blueprint = CreateOrLoad(PackageName, AssetName, ExpectedParentClass, Error);
 		if (Blueprint == nullptr)
 		{
 			UE_LOG(LogTestPlatformWidgetBuilder, Error, TEXT("%s"), *Error);
@@ -266,9 +270,20 @@ namespace
 		Tree->Modify();
 		if (Tree->RootWidget != nullptr)
 		{
-			// A regenerated tree must not leave the previous root (or a factory
-			// default) behind in the package.
-			Tree->RemoveWidget(Tree->RootWidget);
+			// Move previous subobjects to the transient package with unique names so
+			// rebuilding with a different UWidget class for an existing name (e.g.
+			// Border -> SizeBox) never hits StaticAllocateObject's class-mismatch check.
+			TArray<UWidget*> OldWidgets;
+			Tree->GetAllWidgets(OldWidgets);
+			for (UWidget* OldW : OldWidgets)
+			{
+				if (OldW != nullptr)
+				{
+					OldW->Rename(nullptr, GetTransientPackage(),
+						REN_DontCreateRedirectors | REN_NonTransactional | REN_ForceNoResetLoaders);
+					OldW->MarkAsGarbage();
+				}
+			}
 			Tree->RootWidget = nullptr;
 		}
 		BuildTree(Tree);
@@ -308,14 +323,31 @@ bool UTestPlatformWidgetBuilder::BuildWeatherWidgets(const FString& PackagePath)
 	FModuleManager::LoadModuleChecked<IModuleInterface>(TEXT("UMGEditor"));
 
 	const FString Path = PackagePath.IsEmpty() ? TEXT("/Game/TestPlatform/UI") : PackagePath;
-	const bool bPresets = RebuildCard(Path, TEXT("WBP_WeatherPresets"), BuildPresetsTree);
-	const bool bCustom = RebuildCard(Path, TEXT("WBP_WeatherCustom"), BuildCustomTree);
+	const bool bPresets = RebuildCard(Path, TEXT("WBP_WeatherPresets"), UConfigPageWidget::StaticClass(), BuildPresetsTree);
+	const bool bCustom = RebuildCard(Path, TEXT("WBP_WeatherCustom"), UConfigPageWidget::StaticClass(), BuildCustomTree);
 	return bPresets && bCustom;
+}
+
+bool UTestPlatformWidgetBuilder::BuildRuntimeHudWidget(const FString& PackagePath)
+{
+	FModuleManager::LoadModuleChecked<IModuleInterface>(TEXT("UMGEditor"));
+
+	const FString Path = PackagePath.IsEmpty() ? TEXT("/Game/TestPlatform/UI/Holo") : PackagePath;
+	return RebuildCard(Path, TEXT("WBP_CarlaRuntimeHud"), URuntimeHudWidget::StaticClass(),
+		[](UWidgetTree* Tree) { URuntimeHudWidget::PopulateDefaultWidgetTree(Tree); });
 }
 
 #else // WITH_EDITOR
 
 bool UTestPlatformWidgetBuilder::BuildWeatherWidgets(const FString& PackagePath)
+{
+	UE_LOG(LogTemp, Warning,
+		TEXT("TestPlatformWidgetBuilder: Widget Blueprints can only be built in an editor build (ignored %s)"),
+		*PackagePath);
+	return false;
+}
+
+bool UTestPlatformWidgetBuilder::BuildRuntimeHudWidget(const FString& PackagePath)
 {
 	UE_LOG(LogTemp, Warning,
 		TEXT("TestPlatformWidgetBuilder: Widget Blueprints can only be built in an editor build (ignored %s)"),

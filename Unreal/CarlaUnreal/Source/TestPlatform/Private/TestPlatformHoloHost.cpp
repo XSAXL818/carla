@@ -2730,6 +2730,7 @@ public:
 	SLATE_BEGIN_ARGS(STestPlatformHoloShell) {}
 		SLATE_ARGUMENT(TWeakPtr<FTestPlatformHoloHost>, Host)
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, Cockpit)
+		SLATE_ARGUMENT(TSharedPtr<SWidget>, RuntimeHud)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs)
@@ -2738,6 +2739,7 @@ public:
 		const TSharedRef<SWidget> CockpitWidget = InArgs._Cockpit.IsValid()
 			? InArgs._Cockpit.ToSharedRef()
 			: SNullWidget::NullWidget;
+		const TSharedPtr<SWidget> RuntimeHudSlate = InArgs._RuntimeHud;
 
 		const TWeakPtr<FTestPlatformHoloHost> HostWeak = Host;
 		ChildSlot
@@ -2789,14 +2791,39 @@ public:
 					]
 				]
 			]
-			// Layer 1: Minimal floating top-center run bar shown only while driving in CARLA world,
-			// so the operator can monitor speed/time and click 「返回配置」 or 「停止」 at any time.
+			// Layer 0.5: Read-only shield + floating return banner when inspecting
+			// current configuration during an active run (blocks all edits cleanly).
 			+ SOverlay::Slot()
-			.HAlign(HAlign_Center)
-			.VAlign(VAlign_Top)
-			.Padding(FMargin(0.f, 12.f, 0.f, 0.f))
+			.HAlign(HAlign_Fill)
+			.VAlign(VAlign_Fill)
 			[
-				BuildRunHudPill(HostWeak)
+				BuildReadOnlyConfigOverlay(HostWeak)
+			]
+			// Layer 1: Full-screen C++ + UMG Runtime HUD (WBP_CarlaRuntimeHud) that takes over
+			// once the configuration cockpit collapses on entering the live CARLA world.
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Fill)
+			.VAlign(VAlign_Fill)
+			[
+				RuntimeHudSlate.IsValid()
+					? StaticCastSharedRef<SWidget>(SNew(SBox)
+						.Visibility_Lambda([HostWeak]()
+						{
+							const TSharedPtr<FTestPlatformHoloHost> H = HostWeak.Pin();
+							return (H.IsValid() && H->IsRuntimeHudVisible())
+								? EVisibility::SelfHitTestInvisible
+								: EVisibility::Collapsed;
+						})
+						[
+							RuntimeHudSlate.ToSharedRef()
+						])
+					: StaticCastSharedRef<SWidget>(SNew(SBox)
+						.HAlign(HAlign_Center)
+						.VAlign(VAlign_Top)
+						.Padding(FMargin(0.f, 12.f, 0.f, 0.f))
+						[
+							BuildRunHudPill(HostWeak)
+						])
 			]
 		];
 	}
@@ -2834,9 +2861,30 @@ public:
 		{
 			if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
 			{
+				if (Pinned->IsConfigReadOnlyView())
+				{
+					Pinned->OnResumeRunView();
+					return FReply::Handled();
+				}
 				if (Pinned->IsVehicleCustomizerOpen())
 				{
 					Pinned->ExitVehicleCustomizer();
+					return FReply::Handled();
+				}
+				if (Pinned->IsConfigCockpitHidden())
+				{
+					Pinned->OnReturnToConfigFromRun();
+					return FReply::Handled();
+				}
+			}
+		}
+		else if (Event.GetKey() == EKeys::SpaceBar)
+		{
+			if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+			{
+				if (Pinned->IsRuntimeHudVisible())
+				{
+					Pinned->OnTogglePauseFromHud();
 					return FReply::Handled();
 				}
 			}
@@ -2845,6 +2893,92 @@ public:
 	}
 
 private:
+	TSharedRef<SWidget> BuildReadOnlyConfigOverlay(const TWeakPtr<FTestPlatformHoloHost>& HostWeak)
+	{
+		static const TSharedRef<FSlateBrush> BannerBg = MakeShared<FSlateRoundedBoxBrush>(
+			FLinearColor::FromSRGBColor(FColor(6, 17, 31, 240)), 6.f,
+			FLinearColor::FromSRGBColor(FColor(245, 158, 11, 210)), 1.2f);
+		static const FButtonStyle ReturnLiveBtnStyle = []()
+		{
+			FButtonStyle S = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("Button");
+			S.SetNormal(FSlateRoundedBoxBrush(
+				FLinearColor::FromSRGBColor(FColor(10, 68, 92, 235)), 4.f,
+				FLinearColor::FromSRGBColor(FColor(34, 211, 238, 225)), 1.1f));
+			S.SetHovered(FSlateRoundedBoxBrush(
+				FLinearColor::FromSRGBColor(FColor(16, 94, 124, 245)), 4.f,
+				FLinearColor::FromSRGBColor(FColor(103, 232, 249, 255)), 1.1f));
+			S.SetPressed(FSlateRoundedBoxBrush(
+				FLinearColor::FromSRGBColor(FColor(8, 52, 72, 245)), 4.f,
+				FLinearColor::FromSRGBColor(FColor(34, 211, 238, 225)), 1.1f));
+			return S;
+		}();
+
+		return SNew(SOverlay)
+			.Visibility_Lambda([HostWeak]()
+			{
+				const TSharedPtr<FTestPlatformHoloHost> H = HostWeak.Pin();
+				return (H.IsValid() && H->IsConfigReadOnlyView())
+					? EVisibility::SelfHitTestInvisible
+					: EVisibility::Collapsed;
+			})
+			// Transparent full-screen hit-blocker: makes every control on the
+			// underlying config cockpit strictly read-only without dimming visuals.
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Fill)
+			.VAlign(VAlign_Fill)
+			[
+				SNew(SBorder)
+				.Visibility(EVisibility::Visible)
+				.BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
+				.Padding(FMargin(0.f))
+			]
+			// Floating top-center banner: tells operator this is read-only + 1-click return
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Top)
+			.Padding(FMargin(0.f, 92.f, 0.f, 0.f))
+			[
+				SNew(SBorder)
+				.BorderImage(&BannerBg.Get())
+				.Padding(FMargin(16.f, 7.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(FMargin(0.f, 0.f, 14.f, 0.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TEXT("只读查看当前配置 · 仿真运行中（参数已锁定，按 Esc 或点击返回）")))
+						.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Medium"), 11.f))
+						.ColorAndOpacity(FLinearColor::FromSRGBColor(FColor(251, 191, 36, 255)))
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					[
+						SNew(SButton)
+						.ButtonStyle(&ReturnLiveBtnStyle)
+						.ContentPadding(FMargin(14.f, 4.f))
+						.Cursor(EMouseCursor::Hand)
+						.OnClicked_Lambda([HostWeak]()
+						{
+							if (TSharedPtr<FTestPlatformHoloHost> H = HostWeak.Pin())
+							{
+								H->OnResumeRunView();
+							}
+							return FReply::Handled();
+						})
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(TEXT("返回运行画面")))
+							.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Bold"), 10.5f))
+							.ColorAndOpacity(FLinearColor::FromSRGBColor(FColor(240, 252, 255, 255)))
+						]
+					]
+				]
+			];
+	}
 	TSharedRef<SWidget> BuildRunHudPill(const TWeakPtr<FTestPlatformHoloHost>& HostWeak)
 	{
 		static const TSharedRef<FSlateBrush> PillBg = MakeShared<FSlateRoundedBoxBrush>(
@@ -3055,9 +3189,56 @@ private:
 		AddHotspot(HoloGeo::HeaderReload,
 			[](FTestPlatformHoloHost& H) { H.ToggleGlobalPresetPanel(); },
 			HoloGeo::HeaderButtonAngle);
-		AddHotspot(HoloGeo::HeaderEnterWorld,
-			[](FTestPlatformHoloHost& H) { H.OnEnterWorld(); },
-			HoloGeo::HeaderButtonAngle);
+		{
+			const FHoloRect EnterRect = HoloGeo::HeaderEnterWorld;
+			TSharedRef<SButton> EnterBtn = SNew(SButton)
+				.ButtonStyle(&HoloHotspotStyle())
+				.ContentPadding(FMargin(0.f))
+				.IsEnabled_Lambda([HostWeak]()
+				{
+					TSharedPtr<FTestPlatformHoloHost> P = HostWeak.Pin();
+					return P.IsValid() && !P->IsEnterWorldBusy();
+				})
+				.Cursor_Lambda([HostWeak]()
+				{
+					TSharedPtr<FTestPlatformHoloHost> P = HostWeak.Pin();
+					return (P.IsValid() && P->IsEnterWorldBusy()) ? EMouseCursor::Default : EMouseCursor::Hand;
+				})
+				.OnClicked_Lambda([HostWeak]()
+				{
+					if (TSharedPtr<FTestPlatformHoloHost> P = HostWeak.Pin())
+					{
+						P->OnEnterWorld();
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(SBorder)
+					.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+					.Padding(0.f)
+					.BorderBackgroundColor_Lambda([HostWeak]()
+					{
+						TSharedPtr<FTestPlatformHoloHost> P = HostWeak.Pin();
+						return (P.IsValid() && P->IsEnterWorldBusy())
+							? FLinearColor(0.01f, 0.04f, 0.08f, 0.56f)
+							: FLinearColor::Transparent;
+					})
+					[
+						SNullWidget::NullWidget
+					]
+				];
+			if (!FMath::IsNearlyZero(HoloGeo::HeaderButtonAngle))
+			{
+				EnterBtn->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+				EnterBtn->SetRenderTransform(FSlateRenderTransform(FQuat2D(FMath::DegreesToRadians(HoloGeo::HeaderButtonAngle))));
+			}
+			Canvas->AddSlot()
+				.Position(FVector2D(EnterRect.X, EnterRect.Y))
+				.Size(FVector2D(EnterRect.W, EnterRect.H))
+				[
+					EnterBtn
+				];
+		}
 
 		// ---- the three header tabs --------------------------------------------
 		// The page that exists and two reserved ones. The underline under the
@@ -3486,14 +3667,21 @@ TSharedRef<SWidget> FTestPlatformHoloHost::EnsureShell()
 	if (!Shell.IsValid())
 	{
 		BuildWidget();
+		BuildRuntimeHudWidget();
 		TSharedPtr<SWidget> Cockpit;
 		if (HoloWidget.IsValid())
 		{
 			Cockpit = HoloWidget->TakeWidget();
 		}
+		TSharedPtr<SWidget> RuntimeHud;
+		if (RuntimeHudWidget.IsValid())
+		{
+			RuntimeHud = RuntimeHudWidget->TakeWidget();
+		}
 		SAssignNew(Shell, STestPlatformHoloShell)
 			.Host(SharedThis(this))
-			.Cockpit(Cockpit);
+			.Cockpit(Cockpit)
+			.RuntimeHud(RuntimeHud);
 	}
 	return Shell.ToSharedRef();
 }
@@ -3540,15 +3728,13 @@ void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 	if (P->Api.IsValid())
 	{
 		const FString Current = P->RendererValue;
-		if (Current != TEXT("racing") && Current != TEXT("debug")
-			&& Now - LastRendererPulledAt >= 1.0)
+		if (Current != TEXT("racing") && Now - LastRendererPulledAt >= 1.0)
 		{
 			LastRendererPulledAt = Now;
 			P->RendererValue = TEXT("racing");
 			P->Api->SetRouteRenderer(P->RendererValue, nullptr);
 			UE_LOG(LogTestPlatformHolo, Log,
-				TEXT("cockpit: renderer '%s' is not one of the two this cockpit offers; switched to 'racing'"),
-				*Current);
+				TEXT("cockpit: renderer '%s' normalized to 'racing'"), *Current);
 		}
 	}
 	// The panel is headless, so its catcher never measures the free 3D area
@@ -3577,6 +3763,7 @@ void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 			LastViewRectReportAt = 0.0;
 		}
 	}
+	RefreshRuntimeHud(Now);
 	if (P->OnViewRectChanged && !bHiddenNow)
 	{
 		FIntPoint ViewportSize = FIntPoint::ZeroValue;
@@ -3641,6 +3828,11 @@ void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 				OfflineShowcaseImage->Invalidate(EInvalidateWidgetReason::Paint);
 			}
 		}
+	}
+	if (bHiddenNow)
+	{
+		// Skip refreshing/animating the hidden config cockpit during live driving.
+		return;
 	}
 	RefreshTexts();
 	// The animations run after the refresh: the refresh says what is selected,
@@ -3710,6 +3902,11 @@ void FTestPlatformHoloHost::Detach()
 	EmphasisCache.Reset();
 	VisibilityCache.Reset();
 	HoloWidget.Reset();
+	RuntimeHudWidget.Reset();
+	bWasInRunMode = false;
+	RuntimeCameraMode = 0;
+	LastFetchedEventCount = INDEX_NONE;
+	LastEventSessionId.Reset();
 	Shell.Reset();
 	VehicleCustomizeOverlay.Reset();
 	VehicleInspectTopBar.Reset();
@@ -3872,6 +4069,17 @@ void FTestPlatformHoloHost::CacheTextBlocks()
 		{
 			Block->SetRenderTransformPivot(FVector2D(0.5, 0.5));
 			Block->SetRenderTransformAngle(HoloGeo::HeaderButtonAngle);
+			if (Idx == Text::HeaderEnterWorld)
+			{
+				FSlateFontInfo Font = Block->GetFont();
+				Font.TypefaceFontName = FName("Bold");
+				Font.Size = FMath::Max(Font.Size, 13.f);
+				Font.OutlineSettings.OutlineSize = 1;
+				Font.OutlineSettings.OutlineColor = FLinearColor(0.008f, 0.035f, 0.08f, 0.90f);
+				Block->SetFont(Font);
+				Block->SetShadowOffset(FVector2D(0.f, 1.5f));
+				Block->SetShadowColorAndOpacity(FLinearColor(0.005f, 0.02f, 0.05f, 0.95f));
+			}
 		}
 	}
 }
@@ -5073,6 +5281,21 @@ void FTestPlatformHoloHost::RefreshTexts()
 	{
 		SetText(Text::Tab0 + i, TabNames[i]);
 	}
+	if (IsEnterWorldBusy())
+	{
+		SetText(Text::HeaderEnterWorld, TEXT("正在进入…"));
+		SetEmphasis(Text::HeaderEnterWorld, EEmphasis::Warn);
+	}
+	else if (P->IsRunMode())
+	{
+		SetText(Text::HeaderEnterWorld, TEXT("返回运行界面 →"));
+		SetEmphasis(Text::HeaderEnterWorld, EEmphasis::Active);
+	}
+	else
+	{
+		SetText(Text::HeaderEnterWorld, TEXT("进入 CARLA 世界 →"));
+		SetEmphasis(Text::HeaderEnterWorld, EEmphasis::Active);
+	}
 	// Label tone, wash, edges and the 2px bar all come from the same two
 	// comparisons, so a tab can never show one state in its box and another
 	// in its label.
@@ -5365,8 +5588,23 @@ void FTestPlatformHoloHost::OnReloadCatalog()
 	}
 }
 
+bool FTestPlatformHoloHost::IsEnterWorldBusy() const
+{
+	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
+	{
+		return P->bBusy || P->bLoadingMap
+			|| P->Session.State == TEXT("starting")
+			|| P->Session.State == TEXT("loading");
+	}
+	return false;
+}
+
 void FTestPlatformHoloHost::OnEnterWorld()
 {
+	if (IsEnterWorldBusy())
+	{
+		return;
+	}
 	ExitVehicleCustomizer();
 	CloseWeatherMenu();
 	CloseEgoPresetMenu();
@@ -5386,6 +5624,24 @@ bool FTestPlatformHoloHost::IsConfigCockpitHidden() const
 	return false;
 }
 
+bool FTestPlatformHoloHost::IsConfigReadOnlyView() const
+{
+	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
+	{
+		return P->IsRunMode() && P->IsRunExpanded();
+	}
+	return false;
+}
+
+bool FTestPlatformHoloHost::IsRuntimeHudVisible() const
+{
+	if (IsConfigCockpitHidden())
+	{
+		return true;
+	}
+	return RuntimeHudWidget.IsValid() && RuntimeHudWidget->IsFinishedModalVisible();
+}
+
 FString FTestPlatformHoloHost::GetRunHudStatusLine() const
 {
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
@@ -5397,17 +5653,289 @@ FString FTestPlatformHoloHost::GetRunHudStatusLine() const
 
 void FTestPlatformHoloHost::OnReturnToConfigFromRun()
 {
+	if (RuntimeHudWidget.IsValid())
+	{
+		RuntimeHudWidget->HideFinishedModal();
+		RuntimeHudWidget->HideStopConfirmModal();
+	}
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
 	{
 		P->SetRunExpanded(true);
 	}
 }
 
-void FTestPlatformHoloHost::OnStopRunFromHud()
+void FTestPlatformHoloHost::OnResumeRunView()
 {
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
 	{
+		P->SetRunExpanded(false);
+	}
+}
+
+void FTestPlatformHoloHost::OnTogglePauseFromHud()
+{
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	if (!P.IsValid() || !P->Api.IsValid() || P->SessionId.IsEmpty())
+	{
+		return;
+	}
+	const bool bIsPaused = P->Session.IsPaused();
+	TWeakPtr<FTestPlatformHoloHost> WeakSelf = AsShared();
+	auto OnDone = [WeakSelf](bool bOk, const FSessionStatus& Status, const FString& Error)
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin())
+		{
+			if (TSharedPtr<STestPlatformUI> Pn = Self->Panel.Pin())
+			{
+				if (bOk && Status.bValid)
+				{
+					Pn->Session = Status;
+				}
+				else if (!Error.IsEmpty())
+				{
+					Pn->SetStatus(FString::Printf(TEXT("暂停/继续失败：%s"), *Error), true);
+				}
+			}
+		}
+	};
+	if (bIsPaused)
+	{
+		P->Api->ResumeSession(P->SessionId, OnDone);
+	}
+	else if (P->Session.State == TEXT("running"))
+	{
+		P->Api->PauseSession(P->SessionId, OnDone);
+	}
+}
+
+void FTestPlatformHoloHost::OnStopRunFromHud()
+{
+	bSkipFinishedModalOnStop = false;
+	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
+	{
 		P->StopSessionNow();
+	}
+}
+
+void FTestPlatformHoloHost::OnStopAndReturnConfigFromHud()
+{
+	bSkipFinishedModalOnStop = true;
+	if (RuntimeHudWidget.IsValid())
+	{
+		RuntimeHudWidget->HideFinishedModal();
+		RuntimeHudWidget->HideStopConfirmModal();
+	}
+	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
+	{
+		P->StopSessionNow();
+	}
+}
+
+void FTestPlatformHoloHost::OnCycleRuntimeCamera()
+{
+	OnSelectRuntimeCamera((RuntimeCameraMode + 1) % 7);
+}
+
+void FTestPlatformHoloHost::OnSelectRuntimeCamera(int32 CameraMode)
+{
+	RuntimeCameraMode = FMath::Clamp(CameraMode, 0, 6);
+	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
+	{
+		if (P->OnRuntimeCameraMode)
+		{
+			P->OnRuntimeCameraMode(RuntimeCameraMode);
+		}
+	}
+}
+
+void FTestPlatformHoloHost::OnSelectRuntimeWeather(const FString& WeatherId)
+{
+	if (WeatherId.IsEmpty())
+	{
+		return;
+	}
+	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
+	{
+		P->SelectWeather(WeatherId);
+	}
+}
+
+void FTestPlatformHoloHost::BuildRuntimeHudWidget()
+{
+	if (RuntimeHudWidget.IsValid())
+	{
+		return;
+	}
+	UGameInstance* GameInstance = nullptr;
+	if (GEngine != nullptr)
+	{
+		if (UGameViewportClient* ViewportClient = GEngine->GameViewport)
+		{
+			GameInstance = ViewportClient->GetGameInstance();
+		}
+		if (GameInstance == nullptr)
+		{
+			for (const FWorldContext& Context : GEngine->GetWorldContexts())
+			{
+				UWorld* World = Context.World();
+				if (World != nullptr && World->IsGameWorld())
+				{
+					GameInstance = World->GetGameInstance();
+					if (GameInstance != nullptr) { break; }
+				}
+			}
+		}
+	}
+	if (GameInstance == nullptr)
+	{
+		return;
+	}
+	UClass* HudClass = LoadClass<URuntimeHudWidget>(nullptr,
+		TEXT("/Game/TestPlatform/UI/Holo/WBP_CarlaRuntimeHud.WBP_CarlaRuntimeHud_C"));
+	if (HudClass == nullptr)
+	{
+		HudClass = URuntimeHudWidget::StaticClass();
+		UE_LOG(LogTestPlatformHolo, Log,
+			TEXT("runtime hud: WBP_CarlaRuntimeHud not found yet; using URuntimeHudWidget C++ default layout"));
+	}
+	URuntimeHudWidget* Hud = CreateWidget<URuntimeHudWidget>(GameInstance, HudClass);
+	if (Hud == nullptr)
+	{
+		UE_LOG(LogTestPlatformHolo, Warning, TEXT("runtime hud: could not create URuntimeHudWidget"));
+		return;
+	}
+	TWeakPtr<FTestPlatformHoloHost> WeakSelf = AsShared();
+	Hud->OnTogglePause.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnTogglePauseFromHud(); }
+	});
+	Hud->OnReturnToConfig.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnReturnToConfigFromRun(); }
+	});
+	Hud->OnStopRun.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnStopRunFromHud(); }
+	});
+	Hud->OnStopAndReturnConfig.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnStopAndReturnConfigFromHud(); }
+	});
+	Hud->OnToggleRouteHint.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnToggleRouteHint(); }
+	});
+	Hud->OnCycleRenderer.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnCycleRouteRenderer(); }
+	});
+	Hud->OnCycleCamera.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnCycleRuntimeCamera(); }
+	});
+	Hud->OnSelectCameraMode.BindLambda([WeakSelf](int32 CameraMode)
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnSelectRuntimeCamera(CameraMode); }
+	});
+	Hud->OnSelectWeather.BindLambda([WeakSelf](const FString& WeatherId)
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnSelectRuntimeWeather(WeatherId); }
+	});
+	Hud->OnFinishedReturnConfig.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnReturnToConfigFromRun(); }
+	});
+	Hud->OnFinishedDismiss.BindLambda([WeakSelf]()
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnReturnToConfigFromRun(); }
+	});
+	RuntimeHudWidget.Reset(Hud);
+}
+
+void FTestPlatformHoloHost::RefreshRuntimeHud(double Now)
+{
+	if (!RuntimeHudWidget.IsValid())
+	{
+		return;
+	}
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	if (!P.IsValid())
+	{
+		return;
+	}
+
+	const bool bNowInRun = P->IsRunMode();
+	if (bNowInRun && !bWasInRunMode)
+	{
+		// Fresh run started: reset camera to Follow, clear finished modal and stale events.
+		RuntimeCameraMode = 0;
+		LastFetchedEventCount = INDEX_NONE;
+		LastEventSessionId = P->SessionId;
+		bSkipFinishedModalOnStop = false;
+		RuntimeHudWidget->HideFinishedModal();
+		RuntimeHudWidget->HideStopConfirmModal();
+		RuntimeHudWidget->UpdateEvents(TArray<FSessionEventItem>());
+	}
+	else if (!bNowInRun && bWasInRunMode)
+	{
+		// Run transitioned to stopped / finished / error -> show simple test-finished modal
+		// unless the operator explicitly chose "停止并返回配置".
+		const bool bSkipModal = bSkipFinishedModalOnStop;
+		bSkipFinishedModalOnStop = false;
+		RuntimeHudWidget->HideStopConfirmModal();
+		if (!bSkipModal && (P->Session.State == TEXT("stopped") || P->Session.State == TEXT("finished") || P->Session.State == TEXT("error")))
+		{
+			RuntimeHudWidget->ShowFinishedModal(P->Session);
+		}
+	}
+	bWasInRunMode = bNowInRun;
+
+	if (!IsRuntimeHudVisible())
+	{
+		return;
+	}
+
+	FRuntimeHudSnapshot Snap;
+	Snap.Status = P->Session;
+	Snap.ActiveWeatherId = P->Config.WeatherId;
+	Snap.bShowRoute = P->IsRouteHintVisible();
+	Snap.RendererId = P->GetRouteRenderer();
+	Snap.CameraMode = RuntimeCameraMode;
+	Snap.bStopping = (P->Session.State == TEXT("stopping"));
+	if (P->Api.IsValid())
+	{
+		if (const FAlgoInfo* Algo = P->Api->SelectedAlgorithm(P->Config.AlgoId))
+		{
+			Snap.AlgoName = Algo->Name.IsEmpty() ? Algo->Id : Algo->Name;
+		}
+		RuntimeHudWidget->SetWeatherCatalog(P->Api->Weather(), P->Config.WeatherId);
+	}
+	RuntimeHudWidget->UpdateLiveState(Snap);
+
+	// Poll live event details from /sessions/{id}/events.json whenever count changes.
+	if (P->Api.IsValid() && !P->SessionId.IsEmpty())
+	{
+		const bool bSessionChanged = (P->SessionId != LastEventSessionId);
+		const bool bCountChanged = (P->Session.Events != LastFetchedEventCount);
+		if ((bSessionChanged || bCountChanged) && (Now - LastEventsPollAt >= 0.6))
+		{
+			LastEventsPollAt = Now;
+			LastEventSessionId = P->SessionId;
+			LastFetchedEventCount = P->Session.Events;
+			TWeakPtr<FTestPlatformHoloHost> WeakSelf = AsShared();
+			P->Api->FetchEvents(P->SessionId,
+				[WeakSelf](bool bOk, const TArray<FSessionEventItem>& Events, const FString&)
+				{
+					if (!bOk) { return; }
+					if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin())
+					{
+						if (Self->RuntimeHudWidget.IsValid())
+						{
+							Self->RuntimeHudWidget->UpdateEvents(Events);
+						}
+					}
+				});
+		}
 	}
 }
 
@@ -5460,6 +5988,7 @@ void FTestPlatformHoloHost::OnToggleRouteHint()
 		return;
 	}
 	P->bShowRoute = !P->bShowRoute;
+	P->MarkRouteHintLocalChange(1.5);
 	if (!P->SessionId.IsEmpty())
 	{
 		P->Api->SetRoute(P->SessionId, P->bShowRoute, true, FString(), nullptr);
@@ -5492,23 +6021,15 @@ void FTestPlatformHoloHost::OnCycleRacingWidth()
 
 void FTestPlatformHoloHost::OnCycleRouteRenderer()
 {
+	// Only the racing line renderer is kept; clicking toggles racing-line visibility.
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
-	if (!P.IsValid() || !P->Api.IsValid())
+	if (P.IsValid() && P->Api.IsValid() && P->RendererValue != TEXT("racing"))
 	{
-		return;
+		P->RendererValue = TEXT("racing");
+		P->MarkRouteRendererLocalChange(1.5);
+		P->Api->SetRouteRenderer(P->RendererValue, nullptr);
 	}
-	int32 Next = 0;
-	for (int32 i = 0; i < UE_ARRAY_COUNT(RendererIds); ++i)
-	{
-		if (P->RendererValue == RendererIds[i])
-		{
-			Next = (i + 1) % UE_ARRAY_COUNT(RendererIds);
-			break;
-		}
-	}
-	P->RendererValue = RendererIds[Next];
-	P->Api->SetRouteRenderer(P->RendererValue, nullptr);
-	P->RebuildRouteChips();
+	OnToggleRouteHint();
 }
 
 void FTestPlatformHoloHost::OnSetRacingWidthMode(bool bWorldWidth)
@@ -6670,6 +7191,17 @@ namespace
 		FLinearColor C = FLinearColor::FromSRGBColor(FColor(R, G, B, 255));
 		C.A = A;
 		return C;
+	}
+
+	/** Standard drop shadow for runtime text over dark frosted glass (#020812 α 0.85, offset 0,1.5). */
+	static FLinearColor HoloTextShadowColor()
+	{
+		return HoloHex(2, 8, 18, 0.85f);
+	}
+
+	static FVector2D HoloTextShadowOffset()
+	{
+		return FVector2D(0.f, 1.5f);
 	}
 
 	/** Sleek holographic parameter slider matching 03/环境与气象控制仓's glowing ring knob. */
@@ -8047,6 +8579,8 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 					.Text(FText::FromString(TEXT("← 返回地图鸟瞰")))
 					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Bold"), 10.5f))
 					.ColorAndOpacity(HoloHex(241, 249, 255))
+					.ShadowOffset(HoloTextShadowOffset())
+					.ShadowColorAndOpacity(HoloTextShadowColor())
 				]
 			]
 			+ SHorizontalBox::Slot()
@@ -8064,6 +8598,8 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 				.Text(FText::FromString(TEXT("3D 主车特写预览 · 拖拽 360° 环绕 · 滚轮缩放 · Esc 返回")))
 				.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Regular"), 10.f))
 				.ColorAndOpacity(HoloHex(156, 206, 228, 0.92f))
+				.ShadowOffset(HoloTextShadowOffset())
+				.ShadowColorAndOpacity(HoloTextShadowColor())
 			]
 			+ SHorizontalBox::Slot()
 			.FillWidth(1.f)
@@ -8097,8 +8633,10 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(TEXT("正午")))
-					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Regular"), 9.5f))
+					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Medium"), 9.5f))
 					.ColorAndOpacity(HoloHex(212, 236, 248))
+					.ShadowOffset(HoloTextShadowOffset())
+					.ShadowColorAndOpacity(HoloTextShadowColor())
 				]
 			]
 			+ SHorizontalBox::Slot()
@@ -8118,8 +8656,10 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(TEXT("黄昏")))
-					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Regular"), 9.5f))
+					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Medium"), 9.5f))
 					.ColorAndOpacity(HoloHex(252, 211, 108))
+					.ShadowOffset(HoloTextShadowOffset())
+					.ShadowColorAndOpacity(HoloTextShadowColor())
 				]
 			]
 			+ SHorizontalBox::Slot()
@@ -8138,8 +8678,10 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(TEXT("暴雨")))
-					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Regular"), 9.5f))
+					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Medium"), 9.5f))
 					.ColorAndOpacity(HoloHex(125, 224, 248))
+					.ShadowOffset(HoloTextShadowOffset())
+					.ShadowColorAndOpacity(HoloTextShadowColor())
 				]
 			]
 		];
@@ -8255,7 +8797,9 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(TabTitles[t]))
-						.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Bold"), 10.5f))
+						.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Bold"), 11.f))
+						.ShadowOffset(HoloTextShadowOffset())
+						.ShadowColorAndOpacity(HoloTextShadowColor())
 						.ColorAndOpacity_Lambda([HostWeak, t]() -> FSlateColor
 						{
 							const TSharedPtr<FTestPlatformHoloHost> H = HostWeak.Pin();
@@ -8284,8 +8828,10 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 
 	SAssignNew(VehicleCustomizeTitleText, STextBlock)
 		.Text(FText::FromString(TEXT("Tesla Model 3")))
-		.Font(MakeHoloFont(EHoloFontRole::Display, FName("Bold"), 11.5f))
-		.ColorAndOpacity(HoloHex(236, 248, 255));
+		.Font(MakeHoloFont(EHoloFontRole::Display, FName("Bold"), 12.f))
+		.ColorAndOpacity(HoloHex(236, 248, 255))
+		.ShadowOffset(HoloTextShadowOffset())
+		.ShadowColorAndOpacity(HoloTextShadowColor());
 
 	SAssignNew(VehicleCustomizeBodyHost, SBox)
 		.Padding(FMargin(14.f, 10.f, 14.f, 11.f));
@@ -8403,8 +8949,10 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 						[
 							SNew(STextBlock)
 							.Text(FText::FromString(TEXT("重置")))
-							.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Regular"), 9.5f))
+							.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Medium"), 10.f))
 							.ColorAndOpacity(HoloHex(196, 218, 232))
+							.ShadowOffset(HoloTextShadowOffset())
+							.ShadowColorAndOpacity(HoloTextShadowColor())
 						]
 					]
 					+ SHorizontalBox::Slot()
@@ -8423,8 +8971,10 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 						[
 							SNew(STextBlock)
 							.Text(FText::FromString(TEXT("完成")))
-							.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Bold"), 10.f))
+							.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Bold"), 10.5f))
 							.ColorAndOpacity(HoloHex(244, 252, 255))
+							.ShadowOffset(HoloTextShadowOffset())
+							.ShadowColorAndOpacity(HoloTextShadowColor())
 						]
 					]
 				]
@@ -8603,8 +9153,10 @@ void FTestPlatformHoloHost::BuildVehicleCustomizer(SCanvas& Canvas)
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(TEXT("每辆车独立记忆 · 自动持久化")))
-						.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Regular"), 8.5f))
+						.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Regular"), 9.f))
 						.ColorAndOpacity(HoloHex(116, 174, 198, 0.85f))
+						.ShadowOffset(HoloTextShadowOffset())
+						.ShadowColorAndOpacity(HoloTextShadowColor())
 					]
 				]
 			]
@@ -8740,8 +9292,10 @@ void FTestPlatformHoloHost::RebuildVehicleCustomizerContent()
 			[
 				SNew(STextBlock)
 				.Text(FText::FromString(Title))
-				.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Bold"), 11.f))
+				.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Bold"), 11.5f))
 				.ColorAndOpacity(HoloHex(232, 246, 255))
+				.ShadowOffset(HoloTextShadowOffset())
+				.ShadowColorAndOpacity(HoloTextShadowColor())
 			];
 		if (Sub != nullptr && Sub[0] != 0)
 		{
@@ -8754,6 +9308,8 @@ void FTestPlatformHoloHost::RebuildVehicleCustomizerContent()
 					.Text(FText::FromString(Sub))
 					.Font(MakeHoloFont(EHoloFontRole::Mono, FName("Regular"), 9.f))
 					.ColorAndOpacity(HoloHex(102, 158, 186, 0.86f))
+					.ShadowOffset(HoloTextShadowOffset())
+					.ShadowColorAndOpacity(HoloTextShadowColor())
 				];
 		}
 		return Row;
@@ -8804,8 +9360,10 @@ void FTestPlatformHoloHost::RebuildVehicleCustomizerContent()
 			[
 				SNew(STextBlock)
 				.Text(FText::FromString(Label))
-				.Font(MakeHoloFont(EHoloFontRole::Sans, bOn ? FName("Bold") : FName("Regular"), 10.f))
+				.Font(MakeHoloFont(EHoloFontRole::Sans, bOn ? FName("Bold") : FName("Medium"), 10.f))
 				.ColorAndOpacity(LabelCol)
+				.ShadowOffset(HoloTextShadowOffset())
+				.ShadowColorAndOpacity(HoloTextShadowColor())
 			];
 		if (StateTag != nullptr && StateTag[0] != 0)
 		{
@@ -8816,8 +9374,10 @@ void FTestPlatformHoloHost::RebuildVehicleCustomizerContent()
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(StateTag))
-					.Font(MakeHoloFont(EHoloFontRole::Mono, FName("Bold"), 8.5f))
+					.Font(MakeHoloFont(EHoloFontRole::Mono, FName("Regular"), 9.f))
 					.ColorAndOpacity(TagCol)
+					.ShadowOffset(HoloTextShadowOffset())
+					.ShadowColorAndOpacity(HoloTextShadowColor())
 				];
 		}
 
@@ -8853,8 +9413,10 @@ void FTestPlatformHoloHost::RebuildVehicleCustomizerContent()
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(Label))
-					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Regular"), 10.f))
+					.Font(MakeHoloFont(EHoloFontRole::Sans, FName("Medium"), 10.5f))
 					.ColorAndOpacity(HoloHex(184, 214, 234))
+					.ShadowOffset(HoloTextShadowOffset())
+					.ShadowColorAndOpacity(HoloTextShadowColor())
 				]
 			]
 			+ SHorizontalBox::Slot()
@@ -8897,8 +9459,10 @@ void FTestPlatformHoloHost::RebuildVehicleCustomizerContent()
 				.HAlign(HAlign_Right)
 				[
 					SNew(STextBlock)
-					.Font(MakeHoloFont(EHoloFontRole::Mono, FName("Bold"), 10.f))
+					.Font(MakeHoloFont(EHoloFontRole::Mono, FName("Regular"), 10.5f))
 					.ColorAndOpacity(HoloHex(116, 232, 248))
+					.ShadowOffset(HoloTextShadowOffset())
+					.ShadowColorAndOpacity(HoloTextShadowColor())
 					.Text_Lambda([HostWeak, Getter, Formatter]() -> FText
 					{
 						const TSharedPtr<FTestPlatformHoloHost> H = HostWeak.Pin();

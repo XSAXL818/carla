@@ -6,6 +6,7 @@
 // here, not just forward declared.
 #include "Blueprint/UserWidget.h"
 #include "Engine/Texture2D.h"
+#include "RuntimeHudWidget.h"
 #include "Styling/SlateBrush.h"
 #include "TestPlatformApi.h"
 #include "UObject/StrongObjectPtr.h"
@@ -25,10 +26,10 @@ class STestPlatformUI;
 class STestPlatformHoloShell;
 class STextBlock;
 class SVerticalBox;
+class URuntimeHudWidget;
 class UTextBlock;
 struct FWeatherParam;
 struct FAlgoParam;
-class SImage;
 
 /**
  * Hosts the holographic cockpit (WBP_CarlaHoloCockpit) on the game viewport and
@@ -110,10 +111,19 @@ public:
 	// ---- hotspot actions ---------------------------------------------------
 	void OnReloadCatalog();
 	void OnEnterWorld();
+	bool IsEnterWorldBusy() const;
 	bool IsConfigCockpitHidden() const;
+	bool IsConfigReadOnlyView() const;
+	bool IsRuntimeHudVisible() const;
 	FString GetRunHudStatusLine() const;
 	void OnReturnToConfigFromRun();
+	void OnResumeRunView();
+	void OnTogglePauseFromHud();
 	void OnStopRunFromHud();
+	void OnStopAndReturnConfigFromHud();
+	void OnCycleRuntimeCamera();
+	void OnSelectRuntimeCamera(int32 CameraMode);
+	void OnSelectRuntimeWeather(const FString& WeatherId);
 	void OnSelectMap(const FString& MapId);
 	void OnSelectRoutePreset(int32 Index);
 	void OnToggleRouteHint();
@@ -263,6 +273,8 @@ private:
 	};
 
 	void BuildWidget();
+	void BuildRuntimeHudWidget();
+	void RefreshRuntimeHud(double Now);
 	void CacheTextBlocks();
 	void RefreshTexts();
 	/** Shows the cyan frame on the chosen route chip and hides it on the rest.
@@ -310,6 +322,13 @@ private:
 	TSharedPtr<STestPlatformHoloShell> Shell;
 	TWeakPtr<STestPlatformUI> Panel;
 	TStrongObjectPtr<UUserWidget> HoloWidget;
+	TStrongObjectPtr<URuntimeHudWidget> RuntimeHudWidget;
+	int32 RuntimeCameraMode = 0; // 0=Follow, 1=Overview, 2=Orbit
+	bool bWasInRunMode = false;
+	bool bSkipFinishedModalOnStop = false;
+	int32 LastFetchedEventCount = INDEX_NONE;
+	double LastEventsPollAt = 0.0;
+	FString LastEventSessionId;
 	/** T### text blocks of the WBP, keyed by their index in layout.json. */
 	TMap<int32, TWeakObjectPtr<UTextBlock>> TextBlocks;
 	TMap<int32, FString> TextCache;

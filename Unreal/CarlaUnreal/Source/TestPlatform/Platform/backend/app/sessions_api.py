@@ -193,6 +193,22 @@ def start_session(session_id: str):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/{session_id}/pause")
+def pause_session(session_id: str):
+    try:
+        return session_runner.manager.get(session_id).pause()
+    except session_runner.SessionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{session_id}/resume")
+def resume_session(session_id: str):
+    try:
+        return session_runner.manager.get(session_id).resume()
+    except session_runner.SessionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/{session_id}/stop")
 def stop_session(session_id: str):
     try:

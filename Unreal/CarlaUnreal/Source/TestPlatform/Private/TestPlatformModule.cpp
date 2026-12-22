@@ -15,9 +15,13 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GenericPlatform/GenericWindow.h"
 #include "Framework/Application/SlateApplication.h"
+#include "GameFramework/DefaultPawn.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/SpectatorPawn.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
@@ -1212,6 +1216,22 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 				CameraRig.EnterPreview(0.8f);
 			}
 		};
+		UI->OnRuntimeCameraMode = [this](int32 CameraMode)
+		{
+			// 0=3RD, 1=1ST, 2=BEV, 3=AD-120, 4=3CH PIP, 5=LiDAR, 6=SEG
+			if (CameraMode == 2)
+			{
+				CameraRig.EnterPreview(0.6f);
+			}
+			else if (CameraMode == 4)
+			{
+				CameraRig.EnterVehicleInspect(0.6f);
+			}
+			else
+			{
+				CameraRig.EnterFollow(0.6f);
+			}
+		};
 		// The panel's own map requests are what may keep an entry run's panel
 		// through a world change; see the map gate in TickRuntime.
 		UI->OnPreviewRequest = [this](const FString& MapId)
@@ -1723,6 +1743,7 @@ void FTestPlatformModule::ResetGateForNewSession()
 	bRunLayoutActive = false;
 	RunLayoutState.Reset();
 	LastSessionState = TEXT("none");
+	CachedLiveEgoPawn.Reset();
 	// The widget belonged to that viewport: forget the binding so the next
 	// session adds it again, and let the gate own its visibility from scratch.
 	bPanelAdded = false;
@@ -3654,9 +3675,9 @@ void FTestPlatformModule::HandleSessionState(
 		// minimal state (top bar + run bar); `stopping` is still a run -- the
 		// backend sets it before it joins the tick thread, so treating it as
 		// "not running" is exactly the gap that used to lose the panel (F2 #1).
-		const bool bInRun = State == TEXT("running") || State == TEXT("stopping");
+		const bool bInRun = State == TEXT("running") || State == TEXT("paused") || State == TEXT("stopping");
 		SetPanelRunMode(bInRun);
-		if (State == TEXT("running") || State == TEXT("stopping"))
+		if (State == TEXT("running") || State == TEXT("paused") || State == TEXT("stopping"))
 		{
 			CameraRig.EnterFollow(0.9f);
 		}
@@ -3683,10 +3704,30 @@ void FTestPlatformModule::HandleSessionState(
 		Root->TryGetStringField(TEXT("state"), Status.State);
 		Root->TryGetStringField(TEXT("error"), Status.Error);
 		Root->TryGetStringField(TEXT("map"), Status.MapId);
-		double Tick = 0.0, Events = 0.0, SimTime = 0.0;
+		double Tick = 0.0, Events = 0.0, SimTime = 0.0, TrafficN = 0.0, WalkersN = 0.0, MaxDur = 0.0;
 		if (Root->TryGetNumberField(TEXT("tick"), Tick)) { Status.Tick = static_cast<int32>(Tick); }
 		if (Root->TryGetNumberField(TEXT("events"), Events)) { Status.Events = static_cast<int32>(Events); }
+		if (Root->TryGetNumberField(TEXT("traffic"), TrafficN)) { Status.TrafficCount = static_cast<int32>(TrafficN); }
+		if (Root->TryGetNumberField(TEXT("walkers"), WalkersN)) { Status.WalkerCount = static_cast<int32>(WalkersN); }
 		if (Root->TryGetNumberField(TEXT("sim_time"), SimTime)) { Status.SimTime = static_cast<float>(SimTime); }
+		if (Root->TryGetNumberField(TEXT("max_duration_s"), MaxDur)) { Status.MaxDurationS = static_cast<float>(MaxDur); }
+		bool bArrivedFlag = false;
+		Status.bArrived = Root->TryGetBoolField(TEXT("arrived"), bArrivedFlag) && bArrivedFlag;
+		Root->TryGetStringField(TEXT("stop_reason"), Status.StopReason);
+		Root->TryGetStringField(TEXT("output_dir"), Status.OutputDir);
+		const TSharedPtr<FJsonObject>* RouteObj = nullptr;
+		if (Root->TryGetObjectField(TEXT("route"), RouteObj) && RouteObj && RouteObj->IsValid())
+		{
+			const TSharedPtr<FJsonObject>* PlanObj = nullptr;
+			if ((*RouteObj)->TryGetObjectField(TEXT("plan"), PlanObj) && PlanObj && PlanObj->IsValid())
+			{
+				double PlanLen = 0.0;
+				if ((*PlanObj)->TryGetNumberField(TEXT("length_m"), PlanLen))
+				{
+					Status.PlanLengthM = static_cast<float>(PlanLen);
+				}
+			}
+		}
 		// The clock the session is really running at: the sync chip is painted
 		// from this, so it cannot keep claiming a fixed delta the simulator has
 		// dropped.
@@ -3848,6 +3889,7 @@ void FTestPlatformModule::EnsureRacingLine(UWorld* World)
 	// A new world: the actor died with the last one and its geometry is
 	// meaningless here. The route points are re-pushed by the plan fetch.
 	RacingLineActor = nullptr;
+	CachedLiveEgoPawn.Reset();
 
 	FActorSpawnParameters Params;
 	Params.Name = TEXT("TestPlatformRacingLine");
@@ -4010,11 +4052,14 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 	const float LiftCm = FMath::Clamp(10.f + DepthCm * 0.0008f, 10.f, 60.f);
 	Actor->SetLiftCm(LiftCm);
 
-	// Pac-man: the eaten part is only hidden while the ego is really driving. A
+	// Pac-man: the eaten part is only hidden while the ego is really driving
+	// (or paused mid-run — pausing must NOT wipe ProgressCm back to 0). A
 	// preview leaves the whole line on screen -- the ego exists there too, parked
 	// at the route start, and cutting at that point would look like a bug.
 	const bool bRunning =
-		PolledSessionState == TEXT("running") || PolledSessionState == TEXT("stopping");
+		PolledSessionState == TEXT("running")
+		|| PolledSessionState == TEXT("paused")
+		|| PolledSessionState == TEXT("stopping");
 
 	// A *new run* starts with an un-eaten line. Progress is monotonic inside a
 	// run (a hairpin projection must not un-eat the band), so the actor cannot
@@ -4035,6 +4080,7 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 		const bool bRunEnded = !bRunning && bRouteWasRunning;
 		if (bNewRun || bRunEnded)
 		{
+			CachedLiveEgoPawn.Reset();
 			if (bNewRun)
 			{
 				RouteProgressSessionId = LastPolledSessionId;
@@ -4047,7 +4093,47 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 		bRouteWasRunning = bRunning;
 	}
 
-	Actor->SetEgoPose(PolledEgoCm, bPolledEgoValid && bRunning);
+	// Prefer the live 60 FPS UE vehicle APawn position matched to PolledEgoCm so
+	// the pac-man cut hugs the car cleanly instead of lagging behind HTTP polls.
+	FVector LiveEgoCm = PolledEgoCm;
+	if (bPolledEgoValid && bRunning)
+	{
+		const APawn* PlayerPawn = PlayerControllerPtr.IsValid() ? PlayerControllerPtr->GetPawn() : nullptr;
+		if (CachedLiveEgoPawn.IsValid()
+			&& CachedLiveEgoPawn->GetWorld() == World
+			&& FVector::DistSquared2D(CachedLiveEgoPawn->GetActorLocation(), PolledEgoCm) < FMath::Square(2500.f))
+		{
+			LiveEgoCm = CachedLiveEgoPawn->GetActorLocation();
+		}
+		else
+		{
+			CachedLiveEgoPawn.Reset();
+			APawn* BestPawn = nullptr;
+			float BestDistSq = FMath::Square(1500.f);
+			for (TActorIterator<APawn> It(World); It; ++It)
+			{
+				APawn* Candidate = *It;
+				if (!IsValid(Candidate) || Candidate == PlayerPawn
+					|| Candidate->IsA<ASpectatorPawn>() || Candidate->IsA<ADefaultPawn>())
+				{
+					continue;
+				}
+				const float DistSq = FVector::DistSquared2D(Candidate->GetActorLocation(), PolledEgoCm);
+				if (DistSq < BestDistSq)
+				{
+					BestDistSq = DistSq;
+					BestPawn = Candidate;
+				}
+			}
+			if (BestPawn != nullptr)
+			{
+				CachedLiveEgoPawn = BestPawn;
+				LiveEgoCm = BestPawn->GetActorLocation();
+			}
+		}
+	}
+
+	Actor->SetEgoPose(LiveEgoCm, bPolledEgoValid && bRunning);
 
 	// Three renderers, one switch each: the backend draws the debug overlay
 	// itself when it is told "debug", this actor draws the hint mesh when it is
@@ -4128,7 +4214,7 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 		// into noise, so keep them at least 14 screen pixels apart (~4 m at that
 		// depth) and never below the material's 4 m floor.
 		Racing->SetChevronSpacingCm(FMath::Max(400.f, 14.f / FMath::Max(PixelsPerCm, 1.e-4f)));
-		Racing->SetEgoPose(PolledEgoCm, bPolledEgoValid && bRunning);
+		Racing->SetEgoPose(LiveEgoCm, bPolledEgoValid && bRunning);
 		Racing->SetHintVisible(bRouteHintVisible && bRendererIsRacing);
 		if (!PolledRouteMaterial.IsEmpty())
 		{

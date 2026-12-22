@@ -36,4 +36,12 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "TestPlatform|UI")
 	static bool BuildWeatherWidgets(const FString& PackagePath);
+
+	/**
+	 * Create (or rebuild) WBP_CarlaRuntimeHud under PackagePath (default
+	 * /Game/TestPlatform/UI/Holo), parented to URuntimeHudWidget, compile it
+	 * and save. Designers can then freely edit layout/colors/anchors in UMG.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TestPlatform|UI")
+	static bool BuildRuntimeHudWidget(const FString& PackagePath);
 };

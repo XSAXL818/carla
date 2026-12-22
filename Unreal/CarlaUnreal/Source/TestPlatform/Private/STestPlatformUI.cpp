@@ -1848,11 +1848,26 @@ void STestPlatformUI::SetRacingLineWidth(float WidthM, const FString& Mode)
 	}
 }
 
+void STestPlatformUI::MarkRouteHintLocalChange(double GuardSeconds)
+{
+	RouteHintGuardUntil = FPlatformTime::Seconds() + FMath::Max(0.0, GuardSeconds);
+}
+
+void STestPlatformUI::MarkRouteRendererLocalChange(double GuardSeconds)
+{
+	RouteRendererGuardUntil = FPlatformTime::Seconds() + FMath::Max(0.0, GuardSeconds);
+}
+
 void STestPlatformUI::SetRouteHintVisible(bool bVisible)
 {
 	if (bShowRoute == bVisible)
 	{
+		RouteHintGuardUntil = 0.0;
 		return;
+	}
+	if (FPlatformTime::Seconds() < RouteHintGuardUntil)
+	{
+		return; // Ignore stale in-flight poll right after a local toggle
 	}
 	bShowRoute = bVisible;
 	RebuildRouteChips();
@@ -1873,7 +1888,12 @@ void STestPlatformUI::SetRouteRenderer(const FString& Renderer)
 		: RendererValue;
 	if (RendererValue == Wanted)
 	{
+		RouteRendererGuardUntil = 0.0;
 		return;
+	}
+	if (FPlatformTime::Seconds() < RouteRendererGuardUntil)
+	{
+		return; // Ignore stale in-flight poll right after a local switch
 	}
 	RendererValue = Wanted;
 	RebuildRouteChips();

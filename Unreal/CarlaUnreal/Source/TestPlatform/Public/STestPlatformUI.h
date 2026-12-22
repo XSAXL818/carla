@@ -61,6 +61,8 @@ public:
 	 * bar and the backend cannot disagree.
 	 */
 	void SetRouteHintVisible(bool bVisible);
+	void MarkRouteHintLocalChange(double GuardSeconds = 1.5);
+	void MarkRouteRendererLocalChange(double GuardSeconds = 1.5);
 	/**
 	 * Which renderer the backend says is painting: "mesh", "racing" or "debug".
 	 *
@@ -199,6 +201,8 @@ public:
 	TFunction<void()> OnResetView;
 	/** Called when the vehicle customizer enters/exits 360° ego orbit mode. */
 	TFunction<void(bool /*bInspecting*/)> OnVehicleInspectMode;
+	/** Runtime camera switch from the HUD: 0=Follow, 1=Overview, 2=Orbit. */
+	TFunction<void(int32 /*CameraMode*/)> OnRuntimeCameraMode;
 	/**
 	 * Called just before the panel asks the backend to load this map
 	 * (POST /sessions/.../preview_map, i.e. client.load_world). The module uses
@@ -789,6 +793,8 @@ private:
 	TFunction<void(bool)> PendingLoadDone;
 	bool IsDraggingView = false;
 	bool bShowRoute = true;
+	double RouteHintGuardUntil = 0.0;
+	double RouteRendererGuardUntil = 0.0;
 	/**
 	 * Which renderer the backend says is painting. Three values, mirroring
 	 * /route/width's `renderer`: "mesh" = ARouteHintActor, "racing" =

@@ -1917,6 +1917,7 @@ class Session:
         self.run_degraded = False
         self._preview_overruns = 0
         self._run_overruns = 0
+        self._paused = False
         self.last_error: str | None = None
         # Full traceback behind last_error (not exposed over HTTP: the one-line
         # summary above says which step and how many seconds, which is what the
@@ -4545,9 +4546,134 @@ class Session:
         # currently holds) lives on for the next session.
         self.client = None
 
+    def pause(self) -> dict:
+        """Freeze CARLA simulation actors & clock while keeping UE5 UI responsive.
+
+        Important: In CARLA synchronous mode, stopping world.tick() while leaving
+        synchronous_mode=True blocks UE5's Game Thread and freezes the entire Slate
+        UI. So pausing freezes ego/traffic/walker physics first, then temporarily
+        switches the world to async mode so UE5 renders UI & camera controls at 60 FPS
+        while every actor and sim_time remain frozen in place.
+        """
+        if self.state == "paused":
+            return self.status()
+        if self.state != "running":
+            raise SessionError(f"当前状态 {self.state} 无法暂停")
+        self._paused = True
+        self.state = "paused"
+        carla_bridge.note_state(self.id, self.state, None)
+
+        lock = getattr(self, "_carla_lock", None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            self._paused_ego_vel = None
+            self._paused_ego_ang_vel = None
+            if self.ego is not None:
+                try:
+                    self._paused_ego_vel = self.ego.get_velocity()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    self._paused_ego_ang_vel = self.ego.get_angular_velocity()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    self.ego.set_simulate_physics(False)
+                except Exception:  # noqa: BLE001
+                    pass
+            for v in list(self.traffic or []):
+                try:
+                    v.set_autopilot(False, self._tm_port)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    v.set_simulate_physics(False)
+                except Exception:  # noqa: BLE001
+                    pass
+            for w in list(self.walkers or []):
+                stop_fn = getattr(w, "stop", None)
+                if callable(stop_fn):
+                    try:
+                        stop_fn()
+                    except Exception:  # noqa: BLE001
+                        pass
+            # Switch to async mode so UE5 Game Thread & Slate UI stay 100% responsive!
+            if self.world is not None:
+                try:
+                    self._run_async()
+                except Exception:  # noqa: BLE001
+                    pass
+        finally:
+            if lock is not None:
+                lock.release()
+        return self.status()
+
+    def resume(self) -> dict:
+        """Resume a paused simulation from the exact frozen frame."""
+        if self.state == "running":
+            return self.status()
+        if self.state != "paused":
+            raise SessionError(f"当前状态 {self.state} 无法继续")
+
+        lock = getattr(self, "_carla_lock", None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            run = self.config.get("run", {})
+            want_sync = bool(run.get("sync_mode", True))
+            if self.world is not None and want_sync:
+                try:
+                    self._set_settings(self._target_hz)
+                except Exception:  # noqa: BLE001
+                    pass
+            if self.ego is not None:
+                try:
+                    self.ego.set_simulate_physics(True)
+                except Exception:  # noqa: BLE001
+                    pass
+                if getattr(self, "_paused_ego_vel", None) is not None:
+                    try:
+                        self.ego.set_target_velocity(self._paused_ego_vel)
+                    except Exception:  # noqa: BLE001
+                        pass
+                if getattr(self, "_paused_ego_ang_vel", None) is not None:
+                    try:
+                        self.ego.set_target_angular_velocity(self._paused_ego_ang_vel)
+                    except Exception:  # noqa: BLE001
+                        pass
+            autopilot = bool((self.config.get("traffic") or {}).get("autopilot", True))
+            for v in list(self.traffic or []):
+                try:
+                    v.set_simulate_physics(True)
+                except Exception:  # noqa: BLE001
+                    pass
+                if autopilot:
+                    try:
+                        v.set_autopilot(True, self._tm_port)
+                    except Exception:  # noqa: BLE001
+                        pass
+            for w in list(self.walkers or []):
+                start_fn = getattr(w, "start", None)
+                if callable(start_fn):
+                    try:
+                        start_fn()
+                    except Exception:  # noqa: BLE001
+                        pass
+        finally:
+            if lock is not None:
+                lock.release()
+
+        self._paused = False
+        self.state = "running"
+        self._reset_tick_pace()
+        carla_bridge.note_state(self.id, self.state, self._tick_period())
+        return self.status()
+
     def stop(self) -> dict:
         if self.state in ("stopped", "finished"):
             return self.status()
+        self._paused = False
         self.state = "stopping"
         self._stop_tick_thread()
         # A stop that races an automatic ending (arrival / max duration) is not an
@@ -4681,6 +4807,9 @@ class Session:
     def _loop(self) -> None:
         budget = 1.0 / self._target_hz
         while not self._stop_evt.is_set():
+            if getattr(self, "_paused", False):
+                self._stop_evt.wait(0.05)
+                continue
             t0 = time.perf_counter()
             try:
                 # Feed the /health liveness/health counters: a normal tick is a

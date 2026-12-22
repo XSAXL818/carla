@@ -252,6 +252,15 @@ enum class ETestPlatformTickRate : uint8
 	Measured,
 };
 
+/** One event row returned by GET /sessions/{id}/events.json. */
+struct FSessionEventItem
+{
+	FString Type;
+	float SimTime = 0.f;
+	FString Severity;
+	FString Detail;
+};
+
 /** Live session state polled from the backend. */
 struct FSessionStatus
 {
@@ -262,8 +271,19 @@ struct FSessionStatus
 	FString MapId;
 	int32 Tick = 0;
 	int32 Events = 0;
+	int32 TrafficCount = 0;
+	int32 WalkerCount = 0;
 	float SimTime = 0.f;
+	float MaxDurationS = 0.f;
+	float PlanLengthM = 0.f;
 	float SpeedKmh = 0.f;
+	float Throttle = 0.f;
+	float Brake = 0.f;
+	float Steer = 0.f;
+	int32 Gear = 0;
+	bool bArrived = false;
+	FString StopReason;
+	FString OutputDir;
 	/**
 	 * The clock the backend says the session is really running at. The simulator
 	 * can drop synchronous mode under a live session (the engine's
@@ -300,7 +320,8 @@ struct FSessionStatus
 	ETestPlatformTickRate TickRate = ETestPlatformTickRate::Unknown;
 	FString SyncLostDetail;
 
-	bool IsRunning() const { return State == TEXT("running"); }
+	bool IsRunning() const { return State == TEXT("running") || State == TEXT("paused"); }
+	bool IsPaused() const { return State == TEXT("paused"); }
 	bool IsPreviewing() const { return State == TEXT("preview") || State == TEXT("preview_loading"); }
 	bool IsActive() const { return IsRunning() || IsPreviewing(); }
 };
@@ -577,8 +598,13 @@ public:
 	using FPlanCallback = TFunction<void(bool /*bOk*/,
 		const TArray<FVector>& /*PointsCm*/, const FString& /*Error*/)>;
 	void FetchPlan(const FString& SessionId, FPlanCallback Done);
+	using FEventsCallback = TFunction<void(bool /*bOk*/,
+		const TArray<FSessionEventItem>& /*Events*/, const FString& /*Error*/)>;
+	void FetchEvents(const FString& SessionId, FEventsCallback Done);
 	void PreviewSession(const FString& SessionId, FStatusCallback Done);
 	void StartSession(const FString& SessionId, FStatusCallback Done);
+	void PauseSession(const FString& SessionId, FStatusCallback Done);
+	void ResumeSession(const FString& SessionId, FStatusCallback Done);
 	void StopSession(const FString& SessionId, FStatusCallback Done);
 	void FetchCurrent(FStatusCallback Done);
 

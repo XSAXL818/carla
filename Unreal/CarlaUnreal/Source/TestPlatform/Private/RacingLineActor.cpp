@@ -633,28 +633,56 @@ float ARacingLineActor::ProjectOntoRoute(const FVector& InPoint, float* OutDista
 		return 0.f;
 	}
 
+	// Search a local forward window [ProgressCm - 5 m, ProgressCm + 40 m] first
+	// so two-way loops (return leg ~3.5 m across the centre line) cannot jump
+	// progress onto the opposite leg on a slight lateral drift. Fall back to the
+	// full route only if the ego is more than 15 m away from the local window.
+	auto SearchRange = [this, &InPoint](float MinArcCm, float MaxArcCm, bool bUseWindow,
+		float& OutBestAlongCm, float& OutBestDistSq)
+	{
+		OutBestAlongCm = 0.f;
+		OutBestDistSq = TNumericLimits<float>::Max();
+		for (int32 Index = 1; Index < RouteCm.Num(); ++Index)
+		{
+			if (bUseWindow)
+			{
+				const float SegStart = ArcLengthCm[Index - 1];
+				const float SegEnd = ArcLengthCm[Index];
+				if (SegEnd < MinArcCm || SegStart > MaxArcCm)
+				{
+					continue;
+				}
+			}
+			const FVector& A = RouteCm[Index - 1];
+			const FVector& B = RouteCm[Index];
+			const FVector Segment = B - A;
+			const float SegmentLengthSq = Segment.SizeSquared();
+			if (SegmentLengthSq <= KINDA_SMALL_NUMBER)
+			{
+				continue;
+			}
+			const float Alpha = FMath::Clamp(
+				static_cast<float>(FVector::DotProduct(InPoint - A, Segment) / SegmentLengthSq),
+				0.f, 1.f);
+			const FVector Closest = A + Segment * Alpha;
+			const float DistanceSq = static_cast<float>((InPoint - Closest).SizeSquared());
+			if (DistanceSq < OutBestDistSq)
+			{
+				OutBestDistSq = DistanceSq;
+				OutBestAlongCm = ArcLengthCm[Index - 1] + FMath::Sqrt(SegmentLengthSq) * Alpha;
+			}
+		}
+	};
+
 	float BestAlongCm = 0.f;
 	float BestDistanceSq = TNumericLimits<float>::Max();
-	for (int32 Index = 1; Index < RouteCm.Num(); ++Index)
+	const float WindowStartCm = FMath::Max(0.f, ProgressCm - 500.f);
+	const float WindowEndCm = ProgressCm + 4000.f;
+	SearchRange(WindowStartCm, WindowEndCm, /*bUseWindow=*/true, BestAlongCm, BestDistanceSq);
+
+	if (BestDistanceSq > FMath::Square(1500.f))
 	{
-		const FVector& A = RouteCm[Index - 1];
-		const FVector& B = RouteCm[Index];
-		const FVector Segment = B - A;
-		const float SegmentLengthSq = Segment.SizeSquared();
-		if (SegmentLengthSq <= KINDA_SMALL_NUMBER)
-		{
-			continue;
-		}
-		const float Alpha = FMath::Clamp(
-			static_cast<float>(FVector::DotProduct(InPoint - A, Segment) / SegmentLengthSq),
-			0.f, 1.f);
-		const FVector Closest = A + Segment * Alpha;
-		const float DistanceSq = static_cast<float>((InPoint - Closest).SizeSquared());
-		if (DistanceSq < BestDistanceSq)
-		{
-			BestDistanceSq = DistanceSq;
-			BestAlongCm = ArcLengthCm[Index - 1] + FMath::Sqrt(SegmentLengthSq) * Alpha;
-		}
+		SearchRange(0.f, TotalLengthCm, /*bUseWindow=*/false, BestAlongCm, BestDistanceSq);
 	}
 
 	if (OutDistanceCm != nullptr)
