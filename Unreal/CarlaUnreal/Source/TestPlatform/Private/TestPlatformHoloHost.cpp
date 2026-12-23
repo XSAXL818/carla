@@ -1,4 +1,10 @@
 #include "TestPlatformHoloHost.h"
+#include "SEvaluationReportView.h"
+#include "GameFramework/GameUserSettings.h"
+#include "HAL/PlatformProcess.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "UnrealEngine.h"
+#include "Widgets/SWindow.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanelSlot.h"
@@ -317,7 +323,7 @@ namespace
 	const TCHAR* const MapCardIds[6] = {
 		TEXT("Town10HD"), TEXT("Town01"), TEXT("Town02"), TEXT("Town04"), TEXT("Town06"), TEXT("Town07") };
 	const TCHAR* const MapCardDesc[6] = {
-		TEXT("城市环线 · 122 路"),
+		TEXT("城市环线 · 高密街区"),
 		TEXT("经典小镇 · 双向单道"),
 		TEXT("住宅街区 · 密集路口"),
 		TEXT("高速环道 · 多车道"),
@@ -353,6 +359,7 @@ namespace
 		constexpr float SlotW = 364.f;
 		constexpr float SlotH = 212.f;
 		constexpr float ActiveScale = 1.04f;
+		constexpr float HoverScale = 1.022f;
 
 		constexpr float ShotX = 9.f;
 		constexpr float ShotY = 7.f;
@@ -458,6 +465,15 @@ namespace
 			Style.SetPressedPadding(FMargin(0.f));
 		}
 		return Style;
+	}
+
+	/** Converts an sRGB hex color + linear alpha into Slate's linear color space
+	 *  so dark obsidian UI surfaces never wash out under sRGB gamma encoding. */
+	FLinearColor HoloHex(uint8 R, uint8 G, uint8 B, float A = 1.f)
+	{
+		FLinearColor C = FLinearColor::FromSRGBColor(FColor(R, G, B, 255));
+		C.A = A;
+		return C;
 	}
 
 	/** The art spec gives its colours as sRGB hex, and Slate wants linear.
@@ -819,19 +835,21 @@ public:
 	virtual FReply OnMouseMove(const FGeometry& MyGeometry,
 		const FPointerEvent& MouseEvent) override
 	{
-		if (!bPressed || !HasMouseCapture())
-		{
-			return FReply::Unhandled();
-		}
 		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
 		if (!Pinned.IsValid())
 		{
+			return FReply::Unhandled();
+		}
+		if (!bPressed || !HasMouseCapture())
+		{
+			Pinned->OnMapListHoverAt(MouseEvent.GetScreenSpacePosition());
 			return FReply::Unhandled();
 		}
 		const FVector2D Cur = MyGeometry.AbsoluteToLocal(MouseEvent.GetScreenSpacePosition());
 		if (!bDragging && FMath::Abs(Cur.Y - StartLocal.Y) >= 6.f)
 		{
 			bDragging = true;
+			Pinned->ClearMapListHover();
 		}
 		if (bDragging)
 		{
@@ -842,7 +860,42 @@ public:
 		return FReply::Handled();
 	}
 
-	virtual FReply OnMouseButtonUp(const FGeometry&,
+	virtual void OnMouseEnter(const FGeometry&, const FPointerEvent& MouseEvent) override
+	{
+		if (const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+		{
+			Pinned->OnMapListHoverAt(MouseEvent.GetScreenSpacePosition());
+		}
+	}
+
+	virtual void OnMouseLeave(const FPointerEvent&) override
+	{
+		if (!bDragging)
+		{
+			if (const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+			{
+				Pinned->ClearMapListHover();
+			}
+		}
+	}
+
+	virtual FCursorReply OnCursorQuery(const FGeometry&, const FPointerEvent&) const override
+	{
+		if (bDragging)
+		{
+			return FCursorReply::Cursor(EMouseCursor::GrabHand);
+		}
+		if (const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+		{
+			if (Pinned->IsMapCardHovered())
+			{
+				return FCursorReply::Cursor(EMouseCursor::Hand);
+			}
+		}
+		return FCursorReply::Unhandled();
+	}
+
+	virtual FReply OnMouseButtonUp(const FGeometry& MyGeometry,
 		const FPointerEvent& MouseEvent) override
 	{
 		if (!bPressed)
@@ -852,11 +905,19 @@ public:
 		const bool bWasDrag = bDragging;
 		bPressed = false;
 		bDragging = false;
-		if (!bWasDrag)
+		if (const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
 		{
-			if (const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+			if (!bWasDrag)
 			{
 				Pinned->OnMapListClickAt(MouseEvent.GetScreenSpacePosition());
+			}
+			if (MyGeometry.IsUnderLocation(MouseEvent.GetScreenSpacePosition()))
+			{
+				Pinned->OnMapListHoverAt(MouseEvent.GetScreenSpacePosition());
+			}
+			else
+			{
+				Pinned->ClearMapListHover();
 			}
 		}
 		return FReply::Handled().ReleaseMouseCapture();
@@ -869,6 +930,7 @@ public:
 		{
 			Pinned->SetMapListScrollOffset(
 				Pinned->GetMapListScrollOffset() - MouseEvent.GetWheelDelta() * 64.f);
+			Pinned->RequestMapListHoverRefresh(MouseEvent.GetScreenSpacePosition());
 			return FReply::Handled();
 		}
 		return FReply::Unhandled();
@@ -972,17 +1034,18 @@ public:
 		const bool bHovered = Pinned.IsValid() && Pinned->IsVehicleHovered(Index);
 		const bool bSelected = Pinned.IsValid() && Pinned->IsVehicleSelected(Index);
 		const float TargetWash = bHovered ? 0.12f : 0.f;
+		const float TargetSelect = bSelected ? 1.f : 0.f;
 		const float NextWash = HoloFadeStep(WashAlpha, TargetWash, DeltaSeconds, 14.f);
-		const float NextSelectAlpha = HoloFadeStep(SelectAlpha, bSelected ? 1.f : 0.f, DeltaSeconds, 14.f);
-		const float TargetBright = bSelected
-			? 0.75f + 0.25f * (Pinned.IsValid() ? Pinned->HoloBreath(2.2f) : 0.5f)
-			: 0.75f;
+		const float NextSelectAlpha = HoloFadeStep(SelectAlpha, TargetSelect, DeltaSeconds, 14.f);
 		bool bChanged = !FMath::IsNearlyEqual(NextWash, WashAlpha, 0.002f)
-			|| !FMath::IsNearlyEqual(NextSelectAlpha, SelectAlpha, 0.002f)
-			|| !FMath::IsNearlyEqual(TargetBright, SelectBrightness, 0.002f);
+			|| !FMath::IsNearlyEqual(NextSelectAlpha, SelectAlpha, 0.002f);
 		WashAlpha = NextWash;
 		SelectAlpha = NextSelectAlpha;
-		SelectBrightness = TargetBright;
+		if (!bSelected && !FMath::IsNearlyEqual(SelectBrightness, 0.75f, 0.002f))
+		{
+			SelectBrightness = 0.75f;
+			bChanged = true;
+		}
 
 		constexpr float RotateDuration = 0.14f;
 		if (RotateAnimElapsed < RotateDelay + RotateDuration)
@@ -1004,9 +1067,25 @@ public:
 		{
 			bRotateSettled = false;
 		}
-		if (bChanged || bSelected || SelectAlpha > 0.002f)
+		if (bChanged || (SelectAlpha > 0.002f && !FMath::IsNearlyEqual(SelectAlpha, TargetSelect, 0.002f)))
 		{
+			if (bSelected)
+			{
+				SelectBrightness = 0.75f + 0.25f * (Pinned.IsValid() ? Pinned->HoloBreath(2.2f) : 0.5f);
+			}
+			BreathAccum = 0.f;
 			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+		else if (bSelected)
+		{
+			// Steady-state selected halo breath runs smoothly at 20 Hz instead of 60 Hz.
+			BreathAccum += DeltaSeconds;
+			if (BreathAccum >= 0.05f)
+			{
+				BreathAccum = 0.f;
+				SelectBrightness = 0.75f + 0.25f * (Pinned.IsValid() ? Pinned->HoloBreath(2.2f) : 0.5f);
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
 		}
 	}
 
@@ -1282,6 +1361,7 @@ private:
 	/** The live brightness and synchronized fade alpha of the frame of the vehicle in force. */
 	float SelectBrightness = 0.75f;
 	float SelectAlpha = 0.f;
+	float BreathAccum = 0.f;
 	float RotateAnimElapsed = 1.f;
 	float RotateDelay = 0.f;
 	float RotateDir = 1.f;
@@ -1516,13 +1596,23 @@ public:
 		bDirty |= Ease(DisplayWind, TargetWind, 8.f);
 
 		// Cloud drift, rain fall, wind lines and dust motes are time-driven:
-		// repaint each frame while any weather element is on screen.
+		// keep interactive edits at full frame rate, throttle idle ambient drift to 15 Hz.
 		const bool bMotion = DisplayCloud > 0.01f || DisplayRain > 0.01f || DisplayFog > 0.01f
 			|| DisplayDust > 0.01f || DisplayWet > 0.01f || DisplayDeposit > 0.01f
 			|| DisplayWind > 0.13f;
-		if (bDirty || bMotion)
+		if (bDirty)
 		{
+			AmbientAccum = 0.f;
 			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+		else if (bMotion)
+		{
+			AmbientAccum += DeltaSeconds;
+			if (AmbientAccum >= (1.f / 15.f))
+			{
+				AmbientAccum = 0.f;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
 		}
 	}
 
@@ -2336,6 +2426,7 @@ private:
 	float DisplayWind = 0.1f;
 	float TargetWind = 0.1f;
 	float AnimTime = 0.f;
+	float AmbientAccum = 0.f;
 	bool bHasAzimuth = false;
 };
 
@@ -2518,26 +2609,68 @@ public:
 	}
 
 	/**
-	 * The glow breathes: its brightness rises and falls on a slow sine, so the
-	 * selected card reads as "in force" without a single pixel moving.
+	 * Active card breathes continuously; hovered non-active card smoothly fades
+	 * in a crisp, static cyan rim and soft halo so idle rest stays zero-cost.
 	 */
+	void SetCardState(bool bInActive, bool bInHovered)
+	{
+		const bool bChanged = (bActive != bInActive) || (bHovered != bInHovered);
+		bActive = bInActive;
+		bHovered = bInHovered;
+		if (bActive || bHovered || HoverAlpha > 0.002f)
+		{
+			SetVisibility(EVisibility::HitTestInvisible);
+		}
+		else
+		{
+			SetVisibility(EVisibility::Collapsed);
+		}
+		if (bChanged)
+		{
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+
 	virtual void AnimateHolo(float DeltaSeconds) override
 	{
-		if (GetVisibility() == EVisibility::Collapsed)
+		const float HoverTarget = (!bActive && bHovered) ? 1.f : 0.f;
+		const bool bHoverMoving = !FMath::IsNearlyEqual(HoverAlpha, HoverTarget, 0.002f);
+		if (bHoverMoving)
+		{
+			HoverAlpha = HoloFadeStep(HoverAlpha, HoverTarget, DeltaSeconds, 16.f);
+			if (!bActive && !bHovered && HoverAlpha <= 0.002f)
+			{
+				HoverAlpha = 0.f;
+				SetVisibility(EVisibility::Collapsed);
+			}
+			Invalidate(EInvalidateWidgetReason::Paint);
+			return;
+		}
+		if (!bActive)
 		{
 			return;
 		}
-		Invalidate(EInvalidateWidgetReason::Paint);
+		// 1.8 s sine breath looks identical at 20 Hz and saves 67% idle Slate paint.
+		BreathAccum += DeltaSeconds;
+		if (BreathAccum >= 0.05f)
+		{
+			BreathAccum = 0.f;
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
 	}
 
 	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& AllottedGeometry,
 		const FSlateRect&, FSlateWindowElementList& OutDrawElements, int32 LayerId,
 		const FWidgetStyle&, bool) const override
 	{
+		if (!bActive && HoverAlpha <= 0.002f)
+		{
+			return LayerId;
+		}
 		const FVector2f Size(AllottedGeometry.GetLocalSize());
 		const TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin();
-		const float Breath = Pinned.IsValid() ? Pinned->HoloBreath(BreathPeriod) : 0.5f;
-		const float Brightness = 0.72f + 0.28f * Breath;
+		const float Breath = (bActive && Pinned.IsValid()) ? Pinned->HoloBreath(BreathPeriod) : 0.5f;
+		const float Brightness = bActive ? (0.72f + 0.28f * Breath) : HoverAlpha;
 		const FLinearColor CyanBase = Srgb(0.133f, 0.827f, 0.933f);   // #22D3EE
 		const FLinearColor IceCore  = Srgb(0.70f, 0.97f, 1.00f);
 
@@ -2577,38 +2710,86 @@ public:
 			return Loop;
 		};
 
-		// 1) 向卡框外侧扩散的 6 层全息青色光晕（在 Slot 安全留白内完全不被裁切）
-		for (int32 Ring = 0; Ring < 6; ++Ring)
+		if (bActive)
 		{
-			const float Expand = 1.2f + Ring * 1.4f;
-			const float Thickness = 2.4f + Ring * 0.45f;
+			// 1) 向卡框外侧扩散的 6 层全息青色光晕（在 Slot 安全留白内完全不被裁切）
+			for (int32 Ring = 0; Ring < 6; ++Ring)
+			{
+				const float Expand = 1.2f + Ring * 1.4f;
+				const float Thickness = 2.4f + Ring * 0.45f;
+				FLinearColor Color = CyanBase;
+				Color.A = 0.36f * FMath::Pow(1.f - float(Ring) / 6.f, 1.35f) * Brightness;
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
+					AllottedGeometry.ToPaintGeometry(), MakeChamferLoop(Expand),
+					ESlateDrawEffect::None, Color, true, Thickness);
+			}
+
+			// 2) 内侧 3 层柔和辉光带（同样沿透视梯形内缩）
+			for (int32 Ring = 0; Ring < 3; ++Ring)
+			{
+				const float Inset = 2.0f + Ring * 2.0f;
+				FLinearColor Color = CyanBase;
+				Color.A = 0.16f * (1.f - float(Ring) / 3.f) * Brightness;
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
+					AllottedGeometry.ToPaintGeometry(), MakeChamferLoop(-Inset),
+					ESlateDrawEffect::None, Color, true, 1.4f);
+			}
+
+			// 3) 卡片核心冰青发光边框 + 四角高光折角线
+			FLinearColor CoreCol = IceCore;
+			CoreCol.A = 0.95f * Brightness;
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1,
+				AllottedGeometry.ToPaintGeometry(), MakeChamferLoop(0.f),
+				ESlateDrawEffect::None, CoreCol, true, 2.0f);
+
+			const FLinearColor BracketCol(0.88f, 0.99f, 1.f, Brightness);
+			constexpr float Leg = 14.f;
+			constexpr float C1 = 12.f;
+			const float XL = 3.f;
+			const float XR = Size.X - 3.f;
+			const float TLTop = TopYAt(XL);
+			const float BRBot = BotYAt(XR);
+			TArray<FVector2f> TL = {
+				FVector2f(XL, TLTop + C1 + Leg), FVector2f(XL, TLTop + C1),
+				FVector2f(XL + Ux * C1, TLTop + Uy * C1),
+				FVector2f(XL + Ux * C1 + Leg, TopYAt(XL + Ux * C1 + Leg)) };
+			TArray<FVector2f> BR = {
+				FVector2f(XR, BRBot - C1 - Leg), FVector2f(XR, BRBot - C1),
+				FVector2f(XR - Ux * C1, BRBot - Uy * C1),
+				FVector2f(XR - Ux * C1 - Leg, BotYAt(XR - Ux * C1 - Leg)) };
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), MoveTemp(TL), ESlateDrawEffect::None, BracketCol, true, 2.6f);
+			FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), MoveTemp(BR), ESlateDrawEffect::None, BracketCol, true, 2.6f);
+			return LayerId + 2;
+		}
+
+		// Hover-only state: crisp cyan rim + soft 3-ring halo + delicate brackets
+		for (int32 Ring = 0; Ring < 3; ++Ring)
+		{
+			const float Expand = 1.0f + Ring * 1.4f;
+			const float Thickness = 1.8f + Ring * 0.4f;
 			FLinearColor Color = CyanBase;
-			Color.A = 0.36f * FMath::Pow(1.f - float(Ring) / 6.f, 1.35f) * Brightness;
+			Color.A = 0.22f * FMath::Pow(1.f - float(Ring) / 3.f, 1.25f) * Brightness;
 			FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
 				AllottedGeometry.ToPaintGeometry(), MakeChamferLoop(Expand),
 				ESlateDrawEffect::None, Color, true, Thickness);
 		}
-
-		// 2) 内侧 3 层柔和辉光带（同样沿透视梯形内缩）
-		for (int32 Ring = 0; Ring < 3; ++Ring)
+		for (int32 Ring = 0; Ring < 2; ++Ring)
 		{
 			const float Inset = 2.0f + Ring * 2.0f;
 			FLinearColor Color = CyanBase;
-			Color.A = 0.16f * (1.f - float(Ring) / 3.f) * Brightness;
+			Color.A = 0.12f * (1.f - float(Ring) / 2.f) * Brightness;
 			FSlateDrawElement::MakeLines(OutDrawElements, LayerId,
 				AllottedGeometry.ToPaintGeometry(), MakeChamferLoop(-Inset),
-				ESlateDrawEffect::None, Color, true, 1.4f);
+				ESlateDrawEffect::None, Color, true, 1.2f);
 		}
-
-		// 3) 卡片核心冰青发光边框 + 四角高光折角线
-		FLinearColor CoreCol = IceCore;
-		CoreCol.A = 0.95f * Brightness;
+		FLinearColor HoverCore = Srgb(0.40f, 0.91f, 0.98f);
+		HoverCore.A = 0.85f * Brightness;
 		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1,
 			AllottedGeometry.ToPaintGeometry(), MakeChamferLoop(0.f),
-			ESlateDrawEffect::None, CoreCol, true, 2.0f);
+			ESlateDrawEffect::None, HoverCore, true, 1.8f);
 
-		const FLinearColor BracketCol(0.88f, 0.99f, 1.f, Brightness);
-		constexpr float Leg = 14.f;
+		const FLinearColor HoverBracket(0.75f, 0.96f, 1.f, 0.78f * Brightness);
+		constexpr float Leg = 12.f;
 		constexpr float C1 = 12.f;
 		const float XL = 3.f;
 		const float XR = Size.X - 3.f;
@@ -2622,14 +2803,18 @@ public:
 			FVector2f(XR, BRBot - C1 - Leg), FVector2f(XR, BRBot - C1),
 			FVector2f(XR - Ux * C1, BRBot - Uy * C1),
 			FVector2f(XR - Ux * C1 - Leg, BotYAt(XR - Ux * C1 - Leg)) };
-		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), MoveTemp(TL), ESlateDrawEffect::None, BracketCol, true, 2.6f);
-		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), MoveTemp(BR), ESlateDrawEffect::None, BracketCol, true, 2.6f);
+		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), MoveTemp(TL), ESlateDrawEffect::None, HoverBracket, true, 2.0f);
+		FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(), MoveTemp(BR), ESlateDrawEffect::None, HoverBracket, true, 2.0f);
 		return LayerId + 2;
 	}
 
 private:
 	/** Seconds of one breath of the glow. */
 	static constexpr float BreathPeriod = 1.8f;
+	bool bActive = false;
+	bool bHovered = false;
+	float HoverAlpha = 0.f;
+	float BreathAccum = 0.f;
 	TWeakPtr<FTestPlatformHoloHost> Host;
 };
 
@@ -2720,6 +2905,144 @@ private:
 	float Alpha = 0.f;
 };
 
+namespace
+{
+	/** Picks the highest 16:9 fullscreen resolution supported by the current monitor (<= desktop bounds). */
+	FIntPoint PickBest16x9FullscreenResolution()
+	{
+		FIntPoint Desktop(1920, 1080);
+		if (GEngine != nullptr)
+		{
+			if (UGameUserSettings* Settings = GEngine->GetGameUserSettings())
+			{
+				const FIntPoint D = Settings->GetDesktopResolution();
+				if (D.X >= 640 && D.Y >= 360)
+				{
+					Desktop = D;
+				}
+			}
+		}
+		TArray<FIntPoint> Supported;
+		UKismetSystemLibrary::GetSupportedFullscreenResolutions(Supported);
+		constexpr double TargetAspect = 16.0 / 9.0;
+		FIntPoint Best(0, 0);
+		for (const FIntPoint& Res : Supported)
+		{
+			if (Res.X < 1280 || Res.Y < 720)
+			{
+				continue;
+			}
+			if (Res.X > Desktop.X || Res.Y > Desktop.Y)
+			{
+				continue;
+			}
+			const double Aspect = double(Res.X) / double(Res.Y);
+			if (FMath::Abs(Aspect - TargetAspect) < 0.015)
+			{
+				if (Res.X > Best.X || (Res.X == Best.X && Res.Y > Best.Y))
+				{
+					Best = Res;
+				}
+			}
+		}
+		if (Best.X <= 0 || Best.Y <= 0)
+		{
+			Best = FIntPoint(1920, 1080);
+			if (Desktop.X < Best.X || Desktop.Y < Best.Y)
+			{
+				const int32 WFromH = FMath::RoundToInt(double(Desktop.Y) * TargetAspect);
+				if (WFromH <= Desktop.X && WFromH >= 1280)
+				{
+					Best = FIntPoint(WFromH, Desktop.Y);
+				}
+				else
+				{
+					const int32 HFromW = FMath::RoundToInt(double(Desktop.X) / TargetAspect);
+					if (HFromW <= Desktop.Y && HFromW >= 720)
+					{
+						Best = FIntPoint(Desktop.X, HFromW);
+					}
+				}
+			}
+		}
+		UE_LOG(LogTestPlatformHolo, Log,
+			TEXT("fullscreen 16:9: desktop=%dx%d, candidates=%d, chosen=%dx%d"),
+			Desktop.X, Desktop.Y, Supported.Num(), Best.X, Best.Y);
+		return Best;
+	}
+}
+
+/**
+ * Lightweight 16:9 outer letterbox/pillarbox matte.
+ * Draws nothing on true 16:9 viewports (e.g. 1600x900 windowed, 1920x1080 or 2560x1440
+ * exclusive fullscreen). When a driver/PIE fallback leaves a non-16:9 viewport (e.g. 16:10),
+ * masks ONLY the two outer strips black so 3D world never leaks above the top bar or below the dock.
+ */
+class SHoloAspectMatte : public SLeafWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SHoloAspectMatte) {}
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments&)
+	{
+		SetVisibility(EVisibility::HitTestInvisible);
+	}
+
+	virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
+
+	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& AllottedGeometry,
+		const FSlateRect&, FSlateWindowElementList& OutDrawElements,
+		int32 LayerId, const FWidgetStyle&, bool) const override
+	{
+		const FVector2f Size(AllottedGeometry.GetLocalSize());
+		if (Size.X < 2.f || Size.Y < 2.f)
+		{
+			return LayerId;
+		}
+		constexpr float TargetAspect = 16.f / 9.f;
+		const float ViewAspect = Size.X / Size.Y;
+		float FitW = Size.X;
+		float FitH = Size.Y;
+		if (ViewAspect > TargetAspect)
+		{
+			FitW = Size.Y * TargetAspect;
+		}
+		else
+		{
+			FitH = Size.X / TargetAspect;
+		}
+		const float OffX = (Size.X - FitW) * 0.5f;
+		const float OffY = (Size.Y - FitH) * 0.5f;
+		if (OffX <= 0.5f && OffY <= 0.5f)
+		{
+			return LayerId;
+		}
+		const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
+		if (OffY > 0.5f)
+		{
+			const float BarH = OffY + 1.f;
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(FVector2f(Size.X, BarH), FSlateLayoutTransform(FVector2f(0.f, 0.f))),
+				White, ESlateDrawEffect::None, FLinearColor::Black);
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(FVector2f(Size.X, BarH), FSlateLayoutTransform(FVector2f(0.f, Size.Y - BarH))),
+				White, ESlateDrawEffect::None, FLinearColor::Black);
+		}
+		if (OffX > 0.5f)
+		{
+			const float BarW = OffX + 1.f;
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(FVector2f(BarW, Size.Y), FSlateLayoutTransform(FVector2f(0.f, 0.f))),
+				White, ESlateDrawEffect::None, FLinearColor::Black);
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId,
+				AllottedGeometry.ToPaintGeometry(FVector2f(BarW, Size.Y), FSlateLayoutTransform(FVector2f(Size.X - BarW, 0.f))),
+				White, ESlateDrawEffect::None, FLinearColor::Black);
+		}
+		return LayerId + 1;
+	}
+};
+
 // ---------------------------------------------------------------------- //
 // STestPlatformHoloShell
 // ---------------------------------------------------------------------- //
@@ -2731,6 +3054,7 @@ public:
 		SLATE_ARGUMENT(TWeakPtr<FTestPlatformHoloHost>, Host)
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, Cockpit)
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, RuntimeHud)
+		SLATE_ARGUMENT(TSharedPtr<SWidget>, EvalReport)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs)
@@ -2740,6 +3064,9 @@ public:
 			? InArgs._Cockpit.ToSharedRef()
 			: SNullWidget::NullWidget;
 		const TSharedPtr<SWidget> RuntimeHudSlate = InArgs._RuntimeHud;
+		const TSharedRef<SWidget> EvalReportSlate = InArgs._EvalReport.IsValid()
+			? InArgs._EvalReport.ToSharedRef()
+			: SNullWidget::NullWidget;
 
 		const TWeakPtr<FTestPlatformHoloHost> HostWeak = Host;
 		ChildSlot
@@ -2799,8 +3126,9 @@ public:
 			[
 				BuildReadOnlyConfigOverlay(HostWeak)
 			]
-			// Layer 1: Full-screen C++ + UMG Runtime HUD (WBP_CarlaRuntimeHud) that takes over
-			// once the configuration cockpit collapses on entering the live CARLA world.
+			// Layer 1: Full-screen C++ + UMG Runtime HUD (WBP_CarlaRuntimeHud) wrapped
+			// in the same 1920x1080 ScaleToFit SScaleBox as the Config Cockpit so
+			// 1600x900 and non-1080p viewports never clip side drawers or overlap docks.
 			+ SOverlay::Slot()
 			.HAlign(HAlign_Fill)
 			.VAlign(VAlign_Fill)
@@ -2815,7 +3143,17 @@ public:
 								: EVisibility::Collapsed;
 						})
 						[
-							RuntimeHudSlate.ToSharedRef()
+							SNew(SScaleBox)
+							.Stretch(EStretch::ScaleToFit)
+							.StretchDirection(EStretchDirection::Both)
+							[
+								SNew(SBox)
+								.WidthOverride(FTestPlatformHoloHost::DesignWidth)
+								.HeightOverride(FTestPlatformHoloHost::DesignHeight)
+								[
+									RuntimeHudSlate.ToSharedRef()
+								]
+							]
 						])
 					: StaticCastSharedRef<SWidget>(SNew(SBox)
 						.HAlign(HAlign_Center)
@@ -2824,6 +3162,42 @@ public:
 						[
 							BuildRunHudPill(HostWeak)
 						])
+			]
+			// Layer 2: Transparent Scheme B Evaluation Report locked to 16:9 canvas.
+			// Outer background stays completely clear so the live 3D map & Panel 01 route show through.
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Fill)
+			.VAlign(VAlign_Fill)
+			[
+				SNew(SBox)
+				.Visibility_Lambda([HostWeak]()
+				{
+					const TSharedPtr<FTestPlatformHoloHost> H = HostWeak.Pin();
+					return (H.IsValid() && H->IsEvaluationReportVisible())
+						? EVisibility::SelfHitTestInvisible
+						: EVisibility::Collapsed;
+				})
+				[
+					SNew(SScaleBox)
+					.Stretch(EStretch::ScaleToFit)
+					.StretchDirection(EStretchDirection::Both)
+					[
+						SNew(SBox)
+						.WidthOverride(FTestPlatformHoloHost::DesignWidth)
+						.HeightOverride(FTestPlatformHoloHost::DesignHeight)
+						[
+							EvalReportSlate
+						]
+					]
+				]
+			]
+			// Safety outer matte: invisible on true 16:9 viewports; masks only the outer strips
+			// pure black if a driver or PIE fallback stays non-16:9 (zero 3D leak above/below UI).
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Fill)
+			.VAlign(VAlign_Fill)
+			[
+				SNew(SHoloAspectMatte)
 			]
 		];
 	}
@@ -2857,23 +3231,20 @@ public:
 	virtual bool SupportsKeyboardFocus() const override { return true; }
 	virtual FReply OnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override
 	{
+		if (Event.GetKey() == EKeys::F11)
+		{
+			if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+			{
+				Pinned->OnToggleFullscreen16x9();
+				return FReply::Handled();
+			}
+		}
 		if (Event.GetKey() == EKeys::Escape)
 		{
 			if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
 			{
-				if (Pinned->IsConfigReadOnlyView())
+				if (Pinned->HandleEscapeKey())
 				{
-					Pinned->OnResumeRunView();
-					return FReply::Handled();
-				}
-				if (Pinned->IsVehicleCustomizerOpen())
-				{
-					Pinned->ExitVehicleCustomizer();
-					return FReply::Handled();
-				}
-				if (Pinned->IsConfigCockpitHidden())
-				{
-					Pinned->OnReturnToConfigFromRun();
 					return FReply::Handled();
 				}
 			}
@@ -2882,10 +3253,32 @@ public:
 		{
 			if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
 			{
-				if (Pinned->IsRuntimeHudVisible())
+				if (Pinned->IsRuntimeHudVisible() && !Pinned->IsRuntimeModalOpen())
 				{
 					Pinned->OnTogglePauseFromHud();
 					return FReply::Handled();
+				}
+			}
+		}
+		else
+		{
+			if (TSharedPtr<FTestPlatformHoloHost> Pinned = Host.Pin())
+			{
+				if (Pinned->IsRuntimeHudVisible() && !Pinned->IsRuntimeModalOpen())
+				{
+					const FKey Key = Event.GetKey();
+					int32 CamIdx = INDEX_NONE;
+					if (Key == EKeys::One || Key == EKeys::NumPadOne) { CamIdx = 0; }
+					else if (Key == EKeys::Two || Key == EKeys::NumPadTwo) { CamIdx = 1; }
+					else if (Key == EKeys::Three || Key == EKeys::NumPadThree) { CamIdx = 2; }
+					else if (Key == EKeys::Four || Key == EKeys::NumPadFour) { CamIdx = 3; }
+					else if (Key == EKeys::Five || Key == EKeys::NumPadFive) { CamIdx = 4; }
+					else if (Key == EKeys::Six || Key == EKeys::NumPadSix) { CamIdx = 5; }
+					if (CamIdx != INDEX_NONE)
+					{
+						Pinned->OnSelectRuntimeCamera(CamIdx);
+						return FReply::Handled();
+					}
 				}
 			}
 		}
@@ -3003,16 +3396,11 @@ private:
 		}();
 		static const FButtonStyle StopBtnStyle = []()
 		{
+			// Unified Dark Amber stop semantic matching CARLA-HOLO-STYLE-GUIDE.md (#301E08 + #F59E0B)
 			FButtonStyle S = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("Button");
-			S.SetNormal(FSlateRoundedBoxBrush(
-				FLinearColor::FromSRGBColor(FColor(74, 18, 28, 230)), 4.f,
-				FLinearColor::FromSRGBColor(FColor(248, 113, 113, 180)), 1.f));
-			S.SetHovered(FSlateRoundedBoxBrush(
-				FLinearColor::FromSRGBColor(FColor(112, 24, 38, 245)), 4.f,
-				FLinearColor::FromSRGBColor(FColor(252, 165, 165, 230)), 1.f));
-			S.SetPressed(FSlateRoundedBoxBrush(
-				FLinearColor::FromSRGBColor(FColor(58, 12, 20, 245)), 4.f,
-				FLinearColor::FromSRGBColor(FColor(248, 113, 113, 220)), 1.f));
+			S.SetNormal(FSlateRoundedBoxBrush(HoloHex(48, 30, 8, 0.94f), 4.f, HoloHex(245, 158, 11, 0.95f), 1.2f));
+			S.SetHovered(FSlateRoundedBoxBrush(HoloHex(72, 44, 10, 0.96f), 4.f, HoloHex(251, 191, 36, 1.0f), 1.4f));
+			S.SetPressed(FSlateRoundedBoxBrush(HoloHex(38, 24, 6, 0.98f), 4.f, HoloHex(245, 158, 11, 0.90f), 1.2f));
 			return S;
 		}();
 
@@ -3678,10 +4066,41 @@ TSharedRef<SWidget> FTestPlatformHoloHost::EnsureShell()
 		{
 			RuntimeHud = RuntimeHudWidget->TakeWidget();
 		}
+		TWeakPtr<FTestPlatformHoloHost> WeakSelf = SharedThis(this);
+		EvalReportView = SNew(SEvaluationReportView)
+			.OnReturnConfig_Lambda([WeakSelf]()
+			{
+				if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin())
+				{
+					Self->CloseEvaluationReportAndReturnConfig();
+				}
+			})
+			.OnRerun_Lambda([WeakSelf]()
+			{
+				if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin())
+				{
+					Self->OnRerunFromEvaluationReport();
+				}
+			})
+			.OnExportReport_Lambda([WeakSelf]()
+			{
+				if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin())
+				{
+					Self->OnExportEvaluationReport();
+				}
+			})
+			.OnToggleFullscreen_Lambda([WeakSelf]()
+			{
+				if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin())
+				{
+					Self->OnToggleFullscreen16x9();
+				}
+			});
 		SAssignNew(Shell, STestPlatformHoloShell)
 			.Host(SharedThis(this))
 			.Cockpit(Cockpit)
-			.RuntimeHud(RuntimeHud);
+			.RuntimeHud(RuntimeHud)
+			.EvalReport(EvalReportView);
 	}
 	return Shell.ToSharedRef();
 }
@@ -3783,7 +4202,7 @@ void FTestPlatformHoloHost::Tick(float DeltaSeconds)
 		{
 			LastReportedViewportSize = ViewportSize;
 			LastViewRectReportAt = Now;
-			const FVector4 Band = FreeViewRect();
+			const FVector4 Band = FreeViewRectForViewport(ViewportSize);
 			P->OnViewRectChanged(Band, FVector2D(ViewportSize.X, ViewportSize.Y));
 			UE_LOG(LogTestPlatformHolo, Log,
 				TEXT("cockpit: reported the free 3D band (%.3f,%.3f,%.3f,%.3f) in %dx%d px"),
@@ -3903,6 +4322,8 @@ void FTestPlatformHoloHost::Detach()
 	VisibilityCache.Reset();
 	HoloWidget.Reset();
 	RuntimeHudWidget.Reset();
+	EvalReportView.Reset();
+	bEvalReportOpen = false;
 	bWasInRunMode = false;
 	RuntimeCameraMode = 0;
 	LastFetchedEventCount = INDEX_NONE;
@@ -3938,6 +4359,40 @@ FVector4 FTestPlatformHoloHost::FreeViewRect()
 	constexpr HoloGeo::FHoloRect Band = HoloGeo::FreeView;
 	return FVector4(Band.X / DesignWidth, Band.Y / DesignHeight,
 		Band.W / DesignWidth, Band.H / DesignHeight);
+}
+
+FVector4 FTestPlatformHoloHost::FreeViewRectForViewport(const FIntPoint& ViewportSize)
+{
+	const FVector4 Base = FreeViewRect();
+	if (ViewportSize.X <= 0 || ViewportSize.Y <= 0)
+	{
+		return Base;
+	}
+	const double Vw = double(ViewportSize.X);
+	const double Vh = double(ViewportSize.Y);
+	const double DesignAspect = double(DesignWidth) / double(DesignHeight);
+	const double ViewAspect = Vw / Vh;
+	if (FMath::Abs(ViewAspect - DesignAspect) < 0.005)
+	{
+		return Base;
+	}
+	double FitW = Vw;
+	double FitH = Vh;
+	if (ViewAspect > DesignAspect)
+	{
+		FitW = Vh * DesignAspect;
+	}
+	else
+	{
+		FitH = Vw / DesignAspect;
+	}
+	const double OffX = (Vw - FitW) * 0.5;
+	const double OffY = (Vh - FitH) * 0.5;
+	return FVector4(
+		static_cast<float>((OffX + double(Base.X) * FitW) / Vw),
+		static_cast<float>((OffY + double(Base.Y) * FitH) / Vh),
+		static_cast<float>((double(Base.Z) * FitW) / Vw),
+		static_cast<float>((double(Base.W) * FitH) / Vh));
 }
 
 void FTestPlatformHoloHost::BuildWidget()
@@ -4381,17 +4836,13 @@ void FTestPlatformHoloHost::BuildMapCardList(SCanvas& Canvas)
 		const TWeakPtr<FTestPlatformHoloHost> HostWeak = SharedThis(this);
 
 		static const TSharedRef<FSlateBrush> ActiveBadgeBrush = MakeShared<FSlateRoundedBoxBrush>(
-			FLinearColor(0.04f, 0.28f, 0.40f, 0.88f), 4.f,
-			FLinearColor(0.28f, 0.90f, 0.99f, 0.96f), 1.2f);
+			HoloHex(10, 71, 102, 0.88f), 4.f, HoloHex(71, 230, 252, 0.96f), 1.2f);
 		static const TSharedRef<FSlateBrush> ActiveDotBrush = MakeShared<FSlateRoundedBoxBrush>(
-			FLinearColor(0.55f, 0.97f, 1.0f, 1.f), 3.f,
-			FLinearColor(0.133f, 0.827f, 0.933f, 0.8f), 0.6f);
+			HoloHex(140, 247, 255, 1.f), 3.f, HoloHex(34, 211, 238, 0.80f), 0.6f);
 		static const TSharedRef<FSlateBrush> AccentActiveBrush = MakeShared<FSlateRoundedBoxBrush>(
-			FLinearColor(0.28f, 0.92f, 1.0f, 0.98f), 2.f,
-			FLinearColor(0.75f, 0.98f, 1.0f, 0.65f), 0.6f);
+			HoloHex(71, 235, 255, 0.98f), 2.f, HoloHex(191, 250, 255, 0.65f), 0.6f);
 		static const TSharedRef<FSlateBrush> AccentIdleBrush = MakeShared<FSlateRoundedBoxBrush>(
-			FLinearColor(0.133f, 0.827f, 0.933f, 0.28f), 2.f,
-			FLinearColor(0.f, 0.f, 0.f, 0.f), 0.f);
+			HoloHex(34, 211, 238, 0.28f), 2.f, FLinearColor::Transparent, 0.f);
 		// Exact shear slope of the irregular card bottom edge: atan(-20 / 652) ≈ -1.757 deg
 		const FSlateRenderTransform CardSlopeRot(FQuat2D(FMath::Atan2(-20.f, 652.f)));
 
@@ -4615,6 +5066,46 @@ void FTestPlatformHoloHost::OnMapListClickAt(const FVector2D& ScreenPosition)
 			return;
 		}
 	}
+}
+
+void FTestPlatformHoloHost::OnMapListHoverAt(const FVector2D& ScreenPosition)
+{
+	LastMapHoverScreenPos = ScreenPosition;
+	int32 Found = INDEX_NONE;
+	if (!MapScrollBox.IsValid()
+		|| MapScrollBox->GetCachedGeometry().IsUnderLocation(ScreenPosition))
+	{
+		for (int32 i = 0; i < UE_ARRAY_COUNT(MapCardIds); ++i)
+		{
+			if (MapCardBodies[i].IsValid()
+				&& MapCardBodies[i]->GetCachedGeometry().IsUnderLocation(ScreenPosition))
+			{
+				Found = i;
+				break;
+			}
+		}
+	}
+	if (Found != HoveredMapCard)
+	{
+		HoveredMapCard = Found;
+		UpdateMapCards();
+	}
+}
+
+void FTestPlatformHoloHost::ClearMapListHover()
+{
+	MapHoverRefreshFrames = 0;
+	if (HoveredMapCard != INDEX_NONE)
+	{
+		HoveredMapCard = INDEX_NONE;
+		UpdateMapCards();
+	}
+}
+
+void FTestPlatformHoloHost::RequestMapListHoverRefresh(const FVector2D& ScreenPosition)
+{
+	LastMapHoverScreenPos = ScreenPosition;
+	MapHoverRefreshFrames = 2;
 }
 
 void FTestPlatformHoloHost::SetRouteChipFrame(int32 Index, TSharedPtr<SHoloSelectionFrame> Frame)
@@ -4993,14 +5484,15 @@ void FTestPlatformHoloHost::UpdateMapCards()
 	TSharedPtr<STestPlatformUI> P = Panel.Pin();
 	const FString Current = P.IsValid() ? P->Config.MapId : FString();
 	static const TSharedRef<FSlateBrush> AccentActiveBrush = MakeShared<FSlateRoundedBoxBrush>(
-		FLinearColor(0.28f, 0.92f, 1.0f, 0.98f), 2.f,
-		FLinearColor(0.75f, 0.98f, 1.0f, 0.65f), 0.6f);
+		HoloHex(71, 235, 255, 0.98f), 2.f, HoloHex(191, 250, 255, 0.65f), 0.6f);
+	static const TSharedRef<FSlateBrush> AccentHoverBrush = MakeShared<FSlateRoundedBoxBrush>(
+		HoloHex(56, 224, 248, 0.72f), 2.f, HoloHex(140, 242, 255, 0.38f), 0.4f);
 	static const TSharedRef<FSlateBrush> AccentIdleBrush = MakeShared<FSlateRoundedBoxBrush>(
-		FLinearColor(0.133f, 0.827f, 0.933f, 0.28f), 2.f,
-		FLinearColor(0.f, 0.f, 0.f, 0.f), 0.f);
+		HoloHex(34, 211, 238, 0.28f), 2.f, FLinearColor::Transparent, 0.f);
 	for (int32 i = 0; i < UE_ARRAY_COUNT(MapCardIds); ++i)
 	{
 		const bool bActive = (FString(MapCardIds[i]) == Current);
+		const bool bHovered = (!bActive && i == HoveredMapCard);
 		if (MapCardFrames[i].IsValid())
 		{
 			MapCardFrames[i]->SetImage(bActive ? &MapCardFrameActive : &MapCardFrameIdle);
@@ -5009,7 +5501,8 @@ void FTestPlatformHoloHost::UpdateMapCards()
 		{
 			MapCardShots[i]->SetColorAndOpacity(
 				bActive ? FSlateColor(FLinearColor::White)
-					: FSlateColor(FLinearColor(0.84f, 0.90f, 0.96f, 1.f)));
+					: (bHovered ? FSlateColor(FLinearColor(0.95f, 0.98f, 1.0f, 1.f))
+						: FSlateColor(FLinearColor(0.84f, 0.90f, 0.96f, 1.f))));
 		}
 		if (MapCardBadges[i].IsValid())
 		{
@@ -5020,18 +5513,21 @@ void FTestPlatformHoloHost::UpdateMapCards()
 		{
 			MapCardNames[i]->SetColorAndOpacity(
 				bActive ? FSlateColor(FLinearColor::White)
-					: FSlateColor(FLinearColor(0.80f, 0.91f, 0.98f, 1.f)));
+					: (bHovered ? FSlateColor(FLinearColor(0.95f, 0.99f, 1.0f, 1.f))
+						: FSlateColor(FLinearColor(0.80f, 0.91f, 0.98f, 1.f))));
 		}
 		if (MapCardSubtitles[i].IsValid())
 		{
 			MapCardSubtitles[i]->SetColorAndOpacity(
 				bActive ? FSlateColor(FLinearColor(0.68f, 0.94f, 1.0f, 0.95f))
-					: FSlateColor(FLinearColor(0.50f, 0.74f, 0.86f, 0.75f)));
+					: (bHovered ? FSlateColor(FLinearColor(0.64f, 0.90f, 0.99f, 0.92f))
+						: FSlateColor(FLinearColor(0.50f, 0.74f, 0.86f, 0.75f))));
 		}
 		if (MapCardAccents[i].IsValid())
 		{
 			MapCardAccents[i]->SetBorderImage(
-				bActive ? &AccentActiveBrush.Get() : &AccentIdleBrush.Get());
+				bActive ? &AccentActiveBrush.Get()
+					: (bHovered ? &AccentHoverBrush.Get() : &AccentIdleBrush.Get()));
 		}
 		if (MapCardBodies[i].IsValid())
 		{
@@ -5040,12 +5536,12 @@ void FTestPlatformHoloHost::UpdateMapCards()
 			// so the card below it does not move at all. The scale itself is
 			// animated: this is only the target, and Tick() moves the card towards
 			// it.
-			MapCardScaleTarget[i] = bActive ? MapList::ActiveScale : 1.f;
+			MapCardScaleTarget[i] = bActive ? MapList::ActiveScale
+				: (bHovered ? MapList::HoverScale : 1.f);
 		}
 		if (MapCardGlows[i].IsValid())
 		{
-			MapCardGlows[i]->SetVisibility(
-				bActive ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
+			MapCardGlows[i]->SetCardState(bActive, bHovered);
 		}
 	}
 }
@@ -5069,6 +5565,14 @@ void FTestPlatformHoloHost::ApplyMapCardScale(int32 Index)
 
 void FTestPlatformHoloHost::AnimateMapCardScales(float DeltaSeconds)
 {
+	if (MapHoverRefreshFrames > 0)
+	{
+		--MapHoverRefreshFrames;
+		if (MapHoverRefreshFrames == 0)
+		{
+			OnMapListHoverAt(LastMapHoverScreenPos);
+		}
+	}
 	for (int32 i = 0; i < UE_ARRAY_COUNT(MapCardScale); ++i)
 	{
 		const float Target = MapCardScaleTarget[i];
@@ -5617,6 +6121,10 @@ void FTestPlatformHoloHost::OnEnterWorld()
 
 bool FTestPlatformHoloHost::IsConfigCockpitHidden() const
 {
+	if (bEvalReportOpen)
+	{
+		return true;
+	}
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
 	{
 		return P->IsRunMode() && !P->IsRunExpanded();
@@ -5626,6 +6134,10 @@ bool FTestPlatformHoloHost::IsConfigCockpitHidden() const
 
 bool FTestPlatformHoloHost::IsConfigReadOnlyView() const
 {
+	if (bEvalReportOpen)
+	{
+		return false;
+	}
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
 	{
 		return P->IsRunMode() && P->IsRunExpanded();
@@ -5635,11 +6147,78 @@ bool FTestPlatformHoloHost::IsConfigReadOnlyView() const
 
 bool FTestPlatformHoloHost::IsRuntimeHudVisible() const
 {
+	if (bEvalReportOpen)
+	{
+		return false;
+	}
 	if (IsConfigCockpitHidden())
 	{
 		return true;
 	}
 	return RuntimeHudWidget.IsValid() && RuntimeHudWidget->IsFinishedModalVisible();
+}
+
+bool FTestPlatformHoloHost::IsRuntimeModalOpen() const
+{
+	return bEvalReportOpen || (RuntimeHudWidget.IsValid()
+		&& (RuntimeHudWidget->IsStopConfirmVisible() || RuntimeHudWidget->IsFinishedModalVisible()));
+}
+
+bool FTestPlatformHoloHost::HandleEscapeKey()
+{
+	if (bEvalReportOpen)
+	{
+		if (EvalReportView.IsValid() && EvalReportView->HandleEscape())
+		{
+			return true;
+		}
+		CloseEvaluationReportAndReturnConfig();
+		return true;
+	}
+	if (RuntimeHudWidget.IsValid())
+	{
+		if (RuntimeHudWidget->IsStopConfirmVisible())
+		{
+			RuntimeHudWidget->HideStopConfirmModal();
+			return true;
+		}
+		if (RuntimeHudWidget->IsFinishedModalVisible())
+		{
+			RuntimeHudWidget->HideFinishedModal();
+			return true;
+		}
+	}
+	if (bGlobalPresetPanelOpen)
+	{
+		CloseGlobalPresetPanel();
+		return true;
+	}
+	if (bWeatherMenuOpen)
+	{
+		CloseWeatherMenu();
+		return true;
+	}
+	if (bEgoPresetMenuOpen)
+	{
+		CloseEgoPresetMenu();
+		return true;
+	}
+	if (IsConfigReadOnlyView())
+	{
+		OnResumeRunView();
+		return true;
+	}
+	if (IsVehicleCustomizerOpen())
+	{
+		ExitVehicleCustomizer();
+		return true;
+	}
+	if (IsConfigCockpitHidden())
+	{
+		OnReturnToConfigFromRun();
+		return true;
+	}
+	return false;
 }
 
 FString FTestPlatformHoloHost::GetRunHudStatusLine() const
@@ -5649,6 +6228,293 @@ FString FTestPlatformHoloHost::GetRunHudStatusLine() const
 		return P->RunStatusLine();
 	}
 	return TEXT("运行中");
+}
+
+void FTestPlatformHoloHost::OpenEvaluationReport(const FSessionStatus& Status)
+{
+	if (!EvalReportView.IsValid())
+	{
+		return;
+	}
+	bEvalReportOpen = true;
+	LastEvalOutputDir = Status.OutputDir;
+	FString AlgoName;
+	TSharedPtr<STestPlatformUI> P = Panel.Pin();
+	if (P.IsValid() && P->Api.IsValid())
+	{
+		if (const FAlgoInfo* Algo = P->Api->SelectedAlgorithm(P->Config.AlgoId))
+		{
+			AlgoName = Algo->Name.IsEmpty() ? Algo->Id : Algo->Name;
+		}
+	}
+	EvalReportView->SetLoading(Status, AlgoName);
+	EvalReportView->SetFullscreenActive(bFullscreen16x9Active);
+
+	if (!P.IsValid() || !P->Api.IsValid() || Status.Id.IsEmpty())
+	{
+		FEvalReportData Fallback;
+		Fallback.SessionId = Status.Id;
+		Fallback.MapId = Status.MapId;
+		Fallback.AlgoName = AlgoName;
+		Fallback.State = Status.State;
+		Fallback.DurationS = Status.SimTime;
+		Fallback.OutputDir = Status.OutputDir;
+		EvalReportCompute::PopulateFromArtifacts(Fallback, TEXT(""), TEXT(""), TEXT(""), TEXT(""));
+		EvalReportView->SetData(Fallback);
+		return;
+	}
+
+	// Fetch summary.json, metrics.csv, events.json, plan.json in parallel.
+	struct FArtifactBundle
+	{
+		int32 Pending = 4;
+		FString Summary;
+		FString Metrics;
+		FString Events;
+		FString Plan;
+		FSessionStatus BaseStatus;
+		FString Algo;
+	};
+	TSharedRef<FArtifactBundle> Bundle = MakeShared<FArtifactBundle>();
+	Bundle->BaseStatus = Status;
+	Bundle->Algo = AlgoName;
+
+	TWeakPtr<FTestPlatformHoloHost> WeakSelf = AsShared();
+	auto BytesToString = [](const TArray<uint8>& Bytes) -> FString
+	{
+		if (Bytes.Num() == 0) return FString();
+		FUTF8ToTCHAR Conv(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()), Bytes.Num());
+		return FString(Conv.Length(), Conv.Get());
+	};
+	auto FinishOne = [WeakSelf, Bundle]()
+	{
+		--Bundle->Pending;
+		if (Bundle->Pending > 0) return;
+		TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin();
+		if (!Self.IsValid() || !Self->EvalReportView.IsValid()) return;
+		FEvalReportData Report;
+		Report.SessionId = Bundle->BaseStatus.Id;
+		Report.MapId = Bundle->BaseStatus.MapId;
+		Report.AlgoName = Bundle->Algo;
+		Report.State = Bundle->BaseStatus.State;
+		Report.StopReason = Bundle->BaseStatus.StopReason;
+		Report.OutputDir = Bundle->BaseStatus.OutputDir;
+		Report.DurationS = Bundle->BaseStatus.SimTime;
+		Report.PlanLengthM = Bundle->BaseStatus.PlanLengthM;
+		EvalReportCompute::PopulateFromArtifacts(Report, Bundle->Summary, Bundle->Metrics, Bundle->Events, Bundle->Plan);
+		Self->EvalReportView->SetData(Report);
+	};
+
+	const FString Sid = Status.Id;
+	P->Api->FetchBytes(FString::Printf(TEXT("/sessions/%s/summary"), *Sid),
+		[Bundle, BytesToString, FinishOne](bool bOk, const TArray<uint8>& Bytes)
+		{ if (bOk) Bundle->Summary = BytesToString(Bytes); FinishOne(); });
+	P->Api->FetchBytes(FString::Printf(TEXT("/sessions/%s/metrics.csv"), *Sid),
+		[Bundle, BytesToString, FinishOne](bool bOk, const TArray<uint8>& Bytes)
+		{ if (bOk) Bundle->Metrics = BytesToString(Bytes); FinishOne(); });
+	P->Api->FetchBytes(FString::Printf(TEXT("/sessions/%s/events.json"), *Sid),
+		[Bundle, BytesToString, FinishOne](bool bOk, const TArray<uint8>& Bytes)
+		{ if (bOk) Bundle->Events = BytesToString(Bytes); FinishOne(); });
+	P->Api->FetchBytes(FString::Printf(TEXT("/sessions/%s/plan.json"), *Sid),
+		[Bundle, BytesToString, FinishOne](bool bOk, const TArray<uint8>& Bytes)
+		{ if (bOk) Bundle->Plan = BytesToString(Bytes); FinishOne(); });
+}
+
+void FTestPlatformHoloHost::CloseEvaluationReportAndReturnConfig()
+{
+	bEvalReportOpen = false;
+	OnReturnToConfigFromRun();
+}
+
+void FTestPlatformHoloHost::OnRerunFromEvaluationReport()
+{
+	bEvalReportOpen = false;
+	if (RuntimeHudWidget.IsValid())
+	{
+		RuntimeHudWidget->HideFinishedModal();
+		RuntimeHudWidget->HideStopConfirmModal();
+	}
+	OnEnterWorld();
+}
+
+void FTestPlatformHoloHost::OnExportEvaluationReport()
+{
+	FString Dir = LastEvalOutputDir;
+	if (Dir.IsEmpty())
+	{
+		Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Source/TestPlatform/Platform/runs"));
+	}
+	if (FPaths::DirectoryExists(Dir))
+	{
+		FPlatformProcess::ExploreFolder(*Dir);
+		if (EvalReportView.IsValid())
+		{
+			EvalReportView->ShowToast(FString::Printf(TEXT("已打开归档目录：%s"), *Dir));
+		}
+	}
+	else if (EvalReportView.IsValid())
+	{
+		EvalReportView->ShowToast(TEXT("未找到本地归档目录，请确认后端运行于本机"));
+	}
+}
+
+void FTestPlatformHoloHost::OnToggleFullscreen16x9()
+{
+	bFullscreen16x9Active = !bFullscreen16x9Active;
+	TSharedPtr<SWindow> Win = (GEngine != nullptr && GEngine->GameViewport != nullptr)
+		? GEngine->GameViewport->GetWindow()
+		: nullptr;
+
+	if (bFullscreen16x9Active)
+	{
+		if (GEngine != nullptr && GEngine->GameViewport != nullptr && GEngine->GameViewport->Viewport != nullptr)
+		{
+			const FIntPoint CurSize = GEngine->GameViewport->Viewport->GetSizeXY();
+			if (CurSize.X >= 640 && CurSize.Y >= 360)
+			{
+				SavedWindowedSize = CurSize;
+			}
+		}
+		if (Win.IsValid())
+		{
+			// Release pinned min==max limits so WM_GETMINMAXINFO never blocks fullscreen switching.
+			Win->SetSizeLimits(FWindowSizeLimits());
+		}
+		const FIntPoint TargetRes = PickBest16x9FullscreenResolution();
+		LastFullscreen16x9Res = TargetRes;
+		LastFullscreenEnforceAt = FPlatformTime::Seconds();
+
+		if (!GIsEditor)
+		{
+			if (GEngine != nullptr)
+			{
+				if (UGameUserSettings* Settings = GEngine->GetGameUserSettings())
+				{
+					Settings->SetScreenResolution(TargetRes);
+					Settings->SetFullscreenMode(EWindowMode::Fullscreen);
+					Settings->ApplyResolutionSettings(false);
+				}
+			}
+			FSystemResolution::RequestResolutionChange(TargetRes.X, TargetRes.Y, EWindowMode::Fullscreen);
+		}
+		else if (Win.IsValid())
+		{
+			Win->SetWindowMode(EWindowMode::WindowedFullscreen);
+		}
+	}
+	else
+	{
+		const FIntPoint RestoreSize = (SavedWindowedSize.X >= 640 && SavedWindowedSize.Y >= 360)
+			? SavedWindowedSize
+			: FIntPoint(1600, 900);
+		if (!GIsEditor)
+		{
+			if (GEngine != nullptr)
+			{
+				if (UGameUserSettings* Settings = GEngine->GetGameUserSettings())
+				{
+					Settings->SetScreenResolution(RestoreSize);
+					Settings->SetFullscreenMode(EWindowMode::Windowed);
+					Settings->ApplyResolutionSettings(false);
+				}
+			}
+			FSystemResolution::RequestResolutionChange(RestoreSize.X, RestoreSize.Y, EWindowMode::Windowed);
+		}
+		else if (Win.IsValid())
+		{
+			Win->SetWindowMode(EWindowMode::Windowed);
+		}
+	}
+
+	// Force re-reporting the free 3D band for the new aspect/resolution.
+	LastReportedViewportSize = FIntPoint::ZeroValue;
+	LastViewRectReportAt = 0.0;
+
+	if (EvalReportView.IsValid())
+	{
+		EvalReportView->SetFullscreenActive(bFullscreen16x9Active);
+		EvalReportView->ShowToast(bFullscreen16x9Active
+			? FString::Printf(TEXT("已切换 16:9 全屏（%dx%d，按 F11 退出）"), LastFullscreen16x9Res.X, LastFullscreen16x9Res.Y)
+			: TEXT("已退出全屏模式"));
+	}
+}
+
+void FTestPlatformHoloHost::EnsureFullscreen16x9()
+{
+	if (GIsEditor)
+	{
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (Now - LastFullscreenEnforceAt < 1.0)
+	{
+		return;
+	}
+	LastFullscreenEnforceAt = Now;
+	bFullscreen16x9Active = true;
+	if (GEngine != nullptr && GEngine->GameViewport != nullptr)
+	{
+		if (TSharedPtr<SWindow> Win = GEngine->GameViewport->GetWindow())
+		{
+			Win->SetSizeLimits(FWindowSizeLimits());
+		}
+	}
+	const FIntPoint TargetRes = PickBest16x9FullscreenResolution();
+	LastFullscreen16x9Res = TargetRes;
+	if (GEngine != nullptr)
+	{
+		if (UGameUserSettings* Settings = GEngine->GetGameUserSettings())
+		{
+			Settings->SetScreenResolution(TargetRes);
+			Settings->SetFullscreenMode(EWindowMode::Fullscreen);
+			Settings->ApplyResolutionSettings(false);
+		}
+	}
+	FSystemResolution::RequestResolutionChange(TargetRes.X, TargetRes.Y, EWindowMode::Fullscreen);
+	LastReportedViewportSize = FIntPoint::ZeroValue;
+	LastViewRectReportAt = 0.0;
+	if (EvalReportView.IsValid())
+	{
+		EvalReportView->SetFullscreenActive(true);
+		EvalReportView->ShowToast(FString::Printf(TEXT("已切换 16:9 全屏（%dx%d，按 F11 退出）"), TargetRes.X, TargetRes.Y));
+	}
+}
+
+void FTestPlatformHoloHost::SyncFullscreenState(bool bIsFullscreen)
+{
+	if (bFullscreen16x9Active != bIsFullscreen)
+	{
+		bFullscreen16x9Active = bIsFullscreen;
+		if (EvalReportView.IsValid())
+		{
+			EvalReportView->SetFullscreenActive(bFullscreen16x9Active);
+		}
+	}
+}
+
+bool FTestPlatformHoloHost::GetEvalPlotViewportRect(FVector4& OutNormRect, FIntPoint& OutViewportPx) const
+{
+	if (!bEvalReportOpen || !Shell.IsValid() || !EvalReportView.IsValid())
+	{
+		return false;
+	}
+	if (GEngine != nullptr && GEngine->GameViewport != nullptr && GEngine->GameViewport->Viewport != nullptr)
+	{
+		OutViewportPx = GEngine->GameViewport->Viewport->GetSizeXY();
+	}
+	if (OutViewportPx.X < 10 || OutViewportPx.Y < 10)
+	{
+		return false;
+	}
+	return EvalReportView->GetTrajectoryPlotNormRect(Shell->GetCachedGeometry(), OutNormRect);
+}
+
+void FTestPlatformHoloHost::SetEvalMapCameraProjection(const FEvalMapCameraProjection& Proj)
+{
+	if (EvalReportView.IsValid())
+	{
+		EvalReportView->SetMapCameraProjection(Proj);
+	}
 }
 
 void FTestPlatformHoloHost::OnReturnToConfigFromRun()
@@ -5733,18 +6599,38 @@ void FTestPlatformHoloHost::OnStopAndReturnConfigFromHud()
 
 void FTestPlatformHoloHost::OnCycleRuntimeCamera()
 {
-	OnSelectRuntimeCamera((RuntimeCameraMode + 1) % 7);
+	OnSelectRuntimeCamera((RuntimeCameraMode + 1) % 6);
 }
 
 void FTestPlatformHoloHost::OnSelectRuntimeCamera(int32 CameraMode)
 {
-	RuntimeCameraMode = FMath::Clamp(CameraMode, 0, 6);
+	RuntimeCameraMode = FMath::Clamp(CameraMode, 0, 5);
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
 	{
 		if (P->OnRuntimeCameraMode)
 		{
 			P->OnRuntimeCameraMode(RuntimeCameraMode);
 		}
+	}
+}
+
+void FTestPlatformHoloHost::OnSelectBevOrient(int32 OrientIndex)
+{
+	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
+	{
+		if (P->OnBevOrientChanged)
+		{
+			P->OnBevOrientChanged(FMath::Clamp(OrientIndex, 0, 3));
+		}
+	}
+}
+
+void FTestPlatformHoloHost::SetRuntimeSensorFeeds(UTexture* CamFront, UTexture* CamRear,
+	UTexture* CamLeft, UTexture* CamRight, UTexture* SegTex, int32 LidarPoints, int32 LidarTotalPoints)
+{
+	if (RuntimeHudWidget.IsValid())
+	{
+		RuntimeHudWidget->SetRuntimeSensorFeeds(CamFront, CamRear, CamLeft, CamRight, SegTex, LidarPoints, LidarTotalPoints);
 	}
 }
 
@@ -5837,6 +6723,10 @@ void FTestPlatformHoloHost::BuildRuntimeHudWidget()
 	{
 		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnSelectRuntimeCamera(CameraMode); }
 	});
+	Hud->OnSelectBevOrient.BindLambda([WeakSelf](int32 OrientIndex)
+	{
+		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnSelectBevOrient(OrientIndex); }
+	});
 	Hud->OnSelectWeather.BindLambda([WeakSelf](const FString& WeatherId)
 	{
 		if (TSharedPtr<FTestPlatformHoloHost> Self = WeakSelf.Pin()) { Self->OnSelectRuntimeWeather(WeatherId); }
@@ -5878,14 +6768,15 @@ void FTestPlatformHoloHost::RefreshRuntimeHud(double Now)
 	}
 	else if (!bNowInRun && bWasInRunMode)
 	{
-		// Run transitioned to stopped / finished / error -> show simple test-finished modal
-		// unless the operator explicitly chose "停止并返回配置".
+		// Run transitioned to stopped / finished / error -> open Scheme B Evaluation Report
+		// (auto 16:9 fullscreen-capable) unless the operator explicitly chose "停止并返回配置".
 		const bool bSkipModal = bSkipFinishedModalOnStop;
 		bSkipFinishedModalOnStop = false;
 		RuntimeHudWidget->HideStopConfirmModal();
+		RuntimeHudWidget->HideFinishedModal();
 		if (!bSkipModal && (P->Session.State == TEXT("stopped") || P->Session.State == TEXT("finished") || P->Session.State == TEXT("error")))
 		{
-			RuntimeHudWidget->ShowFinishedModal(P->Session);
+			OpenEvaluationReport(P->Session);
 		}
 	}
 	bWasInRunMode = bNowInRun;
@@ -5895,22 +6786,38 @@ void FTestPlatformHoloHost::RefreshRuntimeHud(double Now)
 		return;
 	}
 
-	FRuntimeHudSnapshot Snap;
-	Snap.Status = P->Session;
-	Snap.ActiveWeatherId = P->Config.WeatherId;
-	Snap.bShowRoute = P->IsRouteHintVisible();
-	Snap.RendererId = P->GetRouteRenderer();
-	Snap.CameraMode = RuntimeCameraMode;
-	Snap.bStopping = (P->Session.State == TEXT("stopping"));
-	if (P->Api.IsValid())
+	const FString StateKey = FString::Printf(TEXT("%s|%s|%d|%s|%d|%d"),
+		*P->Session.State, *P->Config.WeatherId, P->IsRouteHintVisible() ? 1 : 0,
+		*P->GetRouteRenderer(), RuntimeCameraMode, P->Session.Events);
+	const bool bStateChanged = (StateKey != LastHudStateKey);
+	if (bStateChanged || (Now - LastHudLiveUpdateAt >= 0.10))
 	{
-		if (const FAlgoInfo* Algo = P->Api->SelectedAlgorithm(P->Config.AlgoId))
+		LastHudLiveUpdateAt = Now;
+		LastHudStateKey = StateKey;
+
+		FRuntimeHudSnapshot Snap;
+		Snap.Status = P->Session;
+		Snap.ActiveWeatherId = P->Config.WeatherId;
+		Snap.bShowRoute = P->IsRouteHintVisible();
+		Snap.RendererId = P->GetRouteRenderer();
+		Snap.CameraMode = RuntimeCameraMode;
+		Snap.bStopping = (P->Session.State == TEXT("stopping"));
+		if (P->Api.IsValid())
 		{
-			Snap.AlgoName = Algo->Name.IsEmpty() ? Algo->Id : Algo->Name;
+			if (const FAlgoInfo* Algo = P->Api->SelectedAlgorithm(P->Config.AlgoId))
+			{
+				Snap.AlgoName = Algo->Name.IsEmpty() ? Algo->Id : Algo->Name;
+			}
+			const FString CatalogKey = FString::Printf(TEXT("%d|%s"),
+				P->Api->Weather().Num(), *P->Config.WeatherId);
+			if (CatalogKey != LastHudWeatherCatalogKey)
+			{
+				LastHudWeatherCatalogKey = CatalogKey;
+				RuntimeHudWidget->SetWeatherCatalog(P->Api->Weather(), P->Config.WeatherId);
+			}
 		}
-		RuntimeHudWidget->SetWeatherCatalog(P->Api->Weather(), P->Config.WeatherId);
+		RuntimeHudWidget->UpdateLiveState(Snap);
 	}
-	RuntimeHudWidget->UpdateLiveState(Snap);
 
 	// Poll live event details from /sessions/{id}/events.json whenever count changes.
 	if (P->Api.IsValid() && !P->SessionId.IsEmpty())
@@ -7070,6 +7977,10 @@ void FTestPlatformHoloHost::OnSelectTraffic(int32 Index)
 
 void FTestPlatformHoloHost::OnViewportPan(const FVector2D& CursorDelta)
 {
+	if (IsConfigCockpitHidden())
+	{
+		return;
+	}
 	if (bVehicleCustomizeMode && !IsLiveVehicleInspectAvailable())
 	{
 		OfflineShowcaseFrame = FMath::Fmod(OfflineShowcaseFrame + CursorDelta.X * 0.0025f + 1.f, 1.f);
@@ -7091,6 +8002,10 @@ void FTestPlatformHoloHost::OnViewportPan(const FVector2D& CursorDelta)
 
 void FTestPlatformHoloHost::OnViewportZoom(float WheelDelta)
 {
+	if (IsConfigCockpitHidden())
+	{
+		return;
+	}
 	// Same boundary as the pan: the wheel only steers the map from inside
 	// the free 3D band.
 	UE_LOG(LogTestPlatformHolo, Log,
@@ -7106,6 +8021,10 @@ void FTestPlatformHoloHost::OnViewportZoom(float WheelDelta)
 
 void FTestPlatformHoloHost::OnViewportReset()
 {
+	if (IsConfigCockpitHidden())
+	{
+		return;
+	}
 	if (TSharedPtr<STestPlatformUI> P = Panel.Pin())
 	{
 		if (P->OnResetView)
@@ -7184,15 +8103,6 @@ void FTestPlatformHoloHost::DumpStateToLog()
 
 namespace
 {
-	/** Converts an sRGB hex color + linear alpha into Slate's linear color space
-	 *  so dark obsidian UI surfaces never wash out under sRGB gamma encoding. */
-	static FLinearColor HoloHex(uint8 R, uint8 G, uint8 B, float A = 1.f)
-	{
-		FLinearColor C = FLinearColor::FromSRGBColor(FColor(R, G, B, 255));
-		C.A = A;
-		return C;
-	}
-
 	/** Standard drop shadow for runtime text over dark frosted glass (#020812 α 0.85, offset 0,1.5). */
 	static FLinearColor HoloTextShadowColor()
 	{
@@ -10743,6 +11653,8 @@ void FTestPlatformHoloHost::BuildGlobalPresetPanel(SCanvas& Canvas)
 			.MaxHeight(340.f)
 			[
 				SNew(SScrollBox)
+				.ScrollBarStyle(&HoloMapScrollBarStyle())
+				.ScrollBarThickness(FVector2f(5.f, 5.f))
 				+ SScrollBox::Slot()
 				[
 					GlobalPresetListBox.ToSharedRef()

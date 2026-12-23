@@ -14,6 +14,7 @@ class UOverlay;
 class UProgressBar;
 class UScrollBox;
 class UTextBlock;
+class UTexture;
 class UVerticalBox;
 class UWidget;
 class UWidgetTree;
@@ -317,6 +318,46 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> BottomStatusText;
 
+	// ---- Multi-View Sensor Feeds (4CH Surround / LiDAR / SEG) ------------ //
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> SegFullViewImage;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> PipStripContainer;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> PipImageFront;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> PipImageRear;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> PipImageLeft;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> PipImageRight;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> BevOrientBar;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UButton> BtnBevUp;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UButton> BtnBevRight;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UButton> BtnBevDown;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UButton> BtnBevLeft;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> SensorModeBanner;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> SensorModeBannerText;
+
 	// ---- Stop Confirmation Modal ----------------------------------------- //
 	UPROPERTY(BlueprintReadOnly, Category = "TestPlatform|RuntimeHUD", meta = (BindWidgetOptional))
 	TObjectPtr<UWidget> StopConfirmOverlay;
@@ -351,6 +392,8 @@ public:
 	void SetWeatherCatalog(const TArray<FWeatherInfo>& InPresets, const FString& ActiveWeatherId);
 	void UpdateEvents(const TArray<FSessionEventItem>& InEvents);
 	void AppendCopilotMessage(const FString& RoleLabel, const FString& Message, bool bIsUser);
+	void SetRuntimeSensorFeeds(UTexture* CamFront, UTexture* CamRear, UTexture* CamLeft,
+		UTexture* CamRight, UTexture* SegTex, int32 LidarPoints, int32 LidarTotalPoints);
 
 	/** Show the simple test-finished modal when a run concludes. */
 	void ShowFinishedModal(const FSessionStatus& FinalStatus);
@@ -371,6 +414,7 @@ public:
 	DECLARE_DELEGATE(FOnHudAction);
 	DECLARE_DELEGATE_OneParam(FOnHudWeatherSelected, const FString& /*WeatherId*/);
 	DECLARE_DELEGATE_OneParam(FOnHudCameraModeSelected, int32 /*CameraMode*/);
+	DECLARE_DELEGATE_OneParam(FOnHudBevOrientSelected, int32 /*OrientIndex*/);
 	DECLARE_DELEGATE_OneParam(FOnHudCopilotQuery, const FString& /*Query*/);
 
 	FOnHudAction OnTogglePause;
@@ -381,6 +425,7 @@ public:
 	FOnHudAction OnCycleRenderer;
 	FOnHudAction OnCycleCamera;
 	FOnHudCameraModeSelected OnSelectCameraMode;
+	FOnHudBevOrientSelected OnSelectBevOrient;
 	FOnHudWeatherSelected OnSelectWeather;
 	FOnHudCopilotQuery OnCopilotQuery;
 	FOnHudAction OnFinishedReturnConfig;
@@ -438,6 +483,21 @@ private:
 	void HandleCycleCamera();
 
 	UFUNCTION()
+	void HandleBevUp();
+
+	UFUNCTION()
+	void HandleBevRight();
+
+	UFUNCTION()
+	void HandleBevDown();
+
+	UFUNCTION()
+	void HandleBevLeft();
+
+	void RefreshBevOrientButtons();
+	void RefreshCameraOverlayVisibility();
+
+	UFUNCTION()
 	void HandleTogglePause();
 
 	UFUNCTION()
@@ -470,7 +530,8 @@ private:
 	bool bRightDrawerOpen = true;
 	int32 ActiveLeftTab = 0;     // 0=AI 智驾助手, 1=实时事件
 	int32 ActiveEventFilter = 0; // 0=全部, 1=告警, 2=系统
-	int32 ActiveCameraMode = 0;  // 0..6
+	int32 ActiveCameraMode = 0;  // 0=3RD, 1=1ST, 2=BEV, 3=4CH, 4=LiDAR, 5=SEG
+	int32 ActiveBevOrient = 0;   // 0=Up, 1=Right, 2=Down, 3=Left
 	bool bFinishedModalVisible = false;
 	bool bStopConfirmVisible = false;
 	int8 LastPauseBtnVisualState = -1; // -1=unset, 0=running, 1=paused

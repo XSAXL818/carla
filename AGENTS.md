@@ -162,6 +162,10 @@ packaged builds. See [`Docs/agent_skills.md`](Docs/agent_skills.md#unreal-mcp-in
   gate's contract and the evidence index. `Unreal/CarlaUnreal/.gitignore`
   already ignores the evidence directories; keep it that way.
 - **源码构建必须由用户手动完成**：以后凡是需要编译/构建源码（如 C++ 修改后需要运行 `Build.bat` / Rider 编译等），**不要擅自执行构建**；必须先暂停并明确告知用户需要构建源码，等用户自行构建完成并通知后，再继续后续工作（如刷新资产、跑测试或截屏验证）。
+- **UI 开发自动遵守全息座舱规范**：凡涉及 `WBP_CarlaHoloCockpit`、`WBP_CarlaRuntimeHud`、`TestPlatform` Slate/UMG/HUD 界面开发、样式调整或验收时，**无需用户点名**，必须先读取并严格遵守以下两份规范：
+  - `Unreal/CarlaUnreal/Docs/CARLA-HOLO-STYLE-GUIDE.md`（视觉与交互执行基线：1920×1080、色彩/透明度、`HoloHex` sRGB→Linear 转换、三字体族与 7 级字号、切角/弧线/透明度场、交互态及 `/Game/TestPlatform/UI/Holo/` 可复用资产）
+  - `Unreal/CarlaUnreal/Source/TestPlatform/Platform/tools/holo/HOLO_UI_DESIGN_SPEC.md`（源码工具目录中的设计规范真源）
+  - 严禁直接把 sRGB 浮点填给 `FLinearColor`（统一用 `HoloHex(R, G, B, A)`）；严禁使用 9-Slice 或面板 UI Material；运行时 UMG 文本固定 `RenderOpacity = 1.0`。
 - **省额度分工（脏活优先外包给 DeepSeek Harness 无头模式 / 轻量子 Agent）**：
   - 凡是**不需要高智力或重文本输出的脏活**（如地毯式检索代码库、翻查大日志、批量机械替换、按既定模板生成重复 UI/样板代码、同步更新 `HOLO_UI_DESIGN_SPEC.md` / `CHANGELOG.md`、补写标准单测、串跑脚本与验收前预处理），**优先调用本机 DeepSeek Harness 无头模式**（零消耗主订阅额度），或派发内置 `flash` / `flash_lite` 子 Agent；主模型聚焦于方案设计、复杂排错、核心改动与多模态看图审美把关。
   - **DeepSeek Harness 无头调用约定**（`headless` profile 已默认绑定 `dsh-opencode-go` 插件的 `deepseek-v4.1-flash` 模型）：

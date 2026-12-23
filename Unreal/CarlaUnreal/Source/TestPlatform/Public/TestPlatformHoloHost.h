@@ -27,6 +27,8 @@ class STestPlatformHoloShell;
 class STextBlock;
 class SVerticalBox;
 class URuntimeHudWidget;
+class SEvaluationReportView;
+struct FEvalMapCameraProjection;
 class UTextBlock;
 struct FWeatherParam;
 struct FAlgoParam;
@@ -107,6 +109,8 @@ public:
 	 * laid out never measures its catcher and would otherwise report nothing.
 	 */
 	static FVector4 FreeViewRect();
+	/** Free 3D band mapped into actual viewport normalized space (accounts for centered 16:9 fit on non-16:9 screens). */
+	static FVector4 FreeViewRectForViewport(const FIntPoint& ViewportSize);
 
 	// ---- hotspot actions ---------------------------------------------------
 	void OnReloadCatalog();
@@ -115,6 +119,25 @@ public:
 	bool IsConfigCockpitHidden() const;
 	bool IsConfigReadOnlyView() const;
 	bool IsRuntimeHudVisible() const;
+	bool IsEvaluationReportVisible() const { return bEvalReportOpen; }
+	void OpenEvaluationReport(const FSessionStatus& Status);
+	void CloseEvaluationReportAndReturnConfig();
+	void OnRerunFromEvaluationReport();
+	void OnExportEvaluationReport();
+	void OnToggleFullscreen16x9();
+	bool IsFullscreen16x9Active() const { return bFullscreen16x9Active; }
+	/** Promotes borderless/native fullscreen into the monitor's best 16:9 exclusive fullscreen mode. */
+	void EnsureFullscreen16x9();
+	/** Keeps fullscreen button label synchronized with the actual window mode. */
+	void SyncFullscreenState(bool bIsFullscreen);
+	/** Returns the normalized (x,y,w,h) viewport rect of Panel 01's trajectory window plus viewport pixel size. */
+	bool GetEvalPlotViewportRect(FVector4& OutNormRect, FIntPoint& OutViewportPx) const;
+	/** Pushes the live 3D camera projection used to align Start/End and event pins over the real map. */
+	void SetEvalMapCameraProjection(const FEvalMapCameraProjection& Proj);
+	/** Handles Esc in strict top-down overlay priority (modals -> popups -> sub-modes). */
+	bool HandleEscapeKey();
+	/** True when any runtime HUD modal (stop-confirm or finished) is currently blocking input. */
+	bool IsRuntimeModalOpen() const;
 	FString GetRunHudStatusLine() const;
 	void OnReturnToConfigFromRun();
 	void OnResumeRunView();
@@ -123,6 +146,10 @@ public:
 	void OnStopAndReturnConfigFromHud();
 	void OnCycleRuntimeCamera();
 	void OnSelectRuntimeCamera(int32 CameraMode);
+	void OnSelectBevOrient(int32 OrientIndex);
+	void SetRuntimeSensorFeeds(class UTexture* CamFront, class UTexture* CamRear,
+		class UTexture* CamLeft, class UTexture* CamRight,
+		class UTexture* SegTex, int32 LidarPoints, int32 LidarTotalPoints);
 	void OnSelectRuntimeWeather(const FString& WeatherId);
 	void OnSelectMap(const FString& MapId);
 	void OnSelectRoutePreset(int32 Index);
@@ -153,6 +180,14 @@ public:
 	void SetMapListScrollOffset(float Offset);
 	/** Click without drag inside the map list (screen-space position). */
 	void OnMapListClickAt(const FVector2D& ScreenPosition);
+	/** Updates which map card is hovered under the pointer (screen-space position). */
+	void OnMapListHoverAt(const FVector2D& ScreenPosition);
+	/** Clears the hovered map card state. */
+	void ClearMapListHover();
+	/** True when any map card is currently hovered. */
+	bool IsMapCardHovered() const { return HoveredMapCard != INDEX_NONE; }
+	/** Re-evaluates map card hover after a wheel scroll settles layout. */
+	void RequestMapListHoverRefresh(const FVector2D& ScreenPosition);
 	void BuildWeatherControls(SCanvas& Canvas);
 	void BuildWeatherPopup(SCanvas& Canvas);
 	FText GetCurrentWeatherLabel() const;
@@ -323,11 +358,21 @@ private:
 	TWeakPtr<STestPlatformUI> Panel;
 	TStrongObjectPtr<UUserWidget> HoloWidget;
 	TStrongObjectPtr<URuntimeHudWidget> RuntimeHudWidget;
+	TSharedPtr<SEvaluationReportView> EvalReportView;
+	bool bEvalReportOpen = false;
+	bool bFullscreen16x9Active = false;
+	FIntPoint SavedWindowedSize = FIntPoint(1600, 900);
+	FIntPoint LastFullscreen16x9Res = FIntPoint(1920, 1080);
+	double LastFullscreenEnforceAt = 0.0;
+	FString LastEvalOutputDir;
 	int32 RuntimeCameraMode = 0; // 0=Follow, 1=Overview, 2=Orbit
 	bool bWasInRunMode = false;
 	bool bSkipFinishedModalOnStop = false;
 	int32 LastFetchedEventCount = INDEX_NONE;
 	double LastEventsPollAt = 0.0;
+	double LastHudLiveUpdateAt = 0.0;
+	FString LastHudStateKey;
+	FString LastHudWeatherCatalogKey;
 	FString LastEventSessionId;
 	/** T### text blocks of the WBP, keyed by their index in layout.json. */
 	TMap<int32, TWeakObjectPtr<UTextBlock>> TextBlocks;
@@ -428,6 +473,11 @@ private:
 	 *  differ while the card is growing or shrinking back. */
 	float MapCardScale[6] = { 1.f, 1.f, 1.f, 1.f, 1.f, 1.f };
 	float MapCardScaleTarget[6] = { 1.f, 1.f, 1.f, 1.f, 1.f, 1.f };
+	/** Map card currently under the pointer, or INDEX_NONE. */
+	int32 HoveredMapCard = INDEX_NONE;
+	/** Countdown frames to re-check hover after mouse wheel scrolling. */
+	int32 MapHoverRefreshFrames = 0;
+	FVector2D LastMapHoverScreenPos = FVector2D::ZeroVector;
 
 	/**
 	 * The cyan frame that marks the selected route chip. The four chips share

@@ -203,6 +203,7 @@ public:
 	TFunction<void(bool /*bInspecting*/)> OnVehicleInspectMode;
 	/** Runtime camera switch from the HUD: 0=Follow, 1=Overview, 2=Orbit. */
 	TFunction<void(int32 /*CameraMode*/)> OnRuntimeCameraMode;
+	TFunction<void(int32 /*OrientIndex*/)> OnBevOrientChanged;
 	/**
 	 * Called just before the panel asks the backend to load this map
 	 * (POST /sessions/.../preview_map, i.e. client.load_world). The module uses

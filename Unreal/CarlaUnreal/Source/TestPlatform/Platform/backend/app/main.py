@@ -80,6 +80,27 @@ def startup_checks_and_unfreeze() -> None:
         session_runner.manager.on_simulator_disconnected)
     carla_bridge.start_watcher()
 
+
+@app.on_event("shutdown")
+def shutdown_release_world() -> None:
+    """Hand the world back in async mode when the backend exits mid-run.
+
+    Without this, closing the backend (Ctrl+C, the console window, a crash of
+    uvicorn's loop) during a synchronous run left UE waiting for a tick nobody
+    would send, with the recorder and every spawned actor still in the world.
+    """
+    try:
+        session = session_runner.manager.current()
+    except Exception:  # noqa: BLE001
+        return
+    if session is None:
+        return
+    try:
+        if session.state in ("running", "paused", "stopping"):
+            session.stop()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[shutdown] 释放会话失败：{exc}", file=sys.stderr, flush=True)
+
 _spin_dir = paths.DATA_DIR / "vehicle_spin"
 if _spin_dir.is_dir():
     app.mount("/vehicle_spin", StaticFiles(directory=str(_spin_dir)), name="vehicle_spin")

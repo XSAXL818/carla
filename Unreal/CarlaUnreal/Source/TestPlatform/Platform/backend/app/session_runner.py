@@ -18,6 +18,7 @@ import math
 import os
 import random
 import socket
+import struct
 import threading
 import time
 import traceback
@@ -1575,6 +1576,27 @@ class TmPortError(SessionError):
     """The Traffic Manager's RPC port is held and no free one was found."""
 
 
+# Ports whose Traffic Manager was created by *this* process. LibCarla keeps the
+# TM's RPC server alive for the life of the process, so from the second session
+# on the configured port is held -- by us. Asking psutil "who holds it" was the
+# only way to tell, and psutil is not a declared dependency: without it every
+# session read its own TM as a foreign holder, waited, and re-bound one port
+# higher, leaking a TM per session until the scan window ran out. Remembering
+# which ports we handed out answers the same question with no dependency.
+_OWNED_TM_PORTS: set[int] = set()
+_OWNED_TM_PORTS_LOCK = threading.Lock()
+
+
+def _note_tm_port_owned(port: int) -> None:
+    with _OWNED_TM_PORTS_LOCK:
+        _OWNED_TM_PORTS.add(int(port))
+
+
+def _tm_port_is_owned(port: int) -> bool:
+    with _OWNED_TM_PORTS_LOCK:
+        return int(port) in _OWNED_TM_PORTS
+
+
 def ensure_tm_port() -> dict:
     """Make sure the Traffic Manager can bind a port; re-bind if it cannot.
 
@@ -1606,6 +1628,11 @@ def ensure_tm_port() -> dict:
         "owned_by_self": False,
     }
     if _port_is_free(configured):
+        return report
+
+    # Our own TM from an earlier session: no psutil needed to know that.
+    if _tm_port_is_owned(configured):
+        report["owned_by_self"] = True
         return report
 
     # Not free. Before calling that a collision, ask *who* holds it: this
@@ -2033,6 +2060,16 @@ class Session:
         # Set while destroy() is releasing resources, so a tick/preview worker that
         # is still finishing does not clobber the terminal state with "error".
         self._closing = False
+        # On-demand native CARLA RayCast LiDAR sensor (mounted only in LiDAR view).
+        self._lidar_sensor = None
+        self._lidar_lock = threading.Lock()
+        self._lidar_latest: dict = {
+            "active": False,
+            "channels": 32,
+            "range_m": 50.0,
+            "total_points": 0,
+            "points": [],
+        }
 
     # ------------------------------------------------------------------ #
     # config helpers
@@ -2805,6 +2842,8 @@ class Session:
         report = ensure_tm_port()
         self._tm_port_report = report
         self._tm_port = int(report["port"])
+        # The TM for this port is created by this process from here on.
+        _note_tm_port_owned(self._tm_port)
         if report.get("rebound"):
             detail = (
                 f"TM 端口已改绑：port_rebound: {report['rebound']}"
@@ -4066,6 +4105,9 @@ class Session:
                         saved_tf = None
                 # Enforce singleton ego: destroy current ego + any stray hero
                 # vehicles and wait one tick so UE vacates the spawn slot.
+                # A LiDAR attached to the old ego dies with it; drop our handle
+                # first so it is not left pointing at a destroyed actor.
+                self._destroy_lidar_sensor()
                 self._sweep_world_egos(keep_id=None)
                 if saved_tf is not None and new_bp:
                     carla = _carla()
@@ -4258,6 +4300,9 @@ class Session:
             self.state = "error"
             self.error = f"启动失败：{exc}"
             self.last_error = traceback.format_exc()
+            # Whatever got as far as sync mode / the recorder must be undone, or
+            # UE stays parked waiting for a tick nobody will send.
+            self._recover_world_after_failure(cleanup_actors=False)
             raise SessionError(self.error) from exc
         finally:
             # Settings are now applied (or the start failed): close the swap
@@ -4477,6 +4522,158 @@ class Session:
         """
         self.traffic_manager = None
 
+    def _ensure_lidar_state(self) -> threading.Lock:
+        lock = getattr(self, "_lidar_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._lidar_lock = lock
+            self._lidar_sensor = None
+            self._lidar_latest = {
+                "active": False,
+                "channels": 32,
+                "range_m": 50.0,
+                "total_points": 0,
+                "points": [],
+            }
+        if getattr(self, "_lidar_life_lock", None) is None:
+            # Serialises enable/disable as a whole (spawn + listen, stop +
+            # destroy), so two overlapping enables cannot spawn two sensors.
+            self._lidar_life_lock = threading.RLock()
+        return lock
+
+    def _destroy_lidar_sensor(self) -> None:
+        lock = getattr(self, "_lidar_lock", None)
+        if lock is None:
+            return
+        life = getattr(self, "_lidar_life_lock", None)
+        if life is None:
+            self._ensure_lidar_state()
+            life = self._lidar_life_lock
+        with life:
+            self._destroy_lidar_sensor_locked(lock)
+
+    def _destroy_lidar_sensor_locked(self, lock) -> None:
+        sensor = None
+        with lock:
+            sensor = getattr(self, "_lidar_sensor", None)
+            self._lidar_sensor = None
+            self._lidar_latest = {
+                "active": False,
+                "channels": 32,
+                "range_m": 50.0,
+                "total_points": 0,
+                "points": [],
+            }
+        if sensor is not None:
+            try:
+                sensor.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                with _carla_rpc_lock:
+                    sensor.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def set_lidar_enabled(self, enabled: bool) -> dict:
+        self._ensure_lidar_state()
+        with self._lidar_life_lock:
+            return self._set_lidar_enabled_locked(enabled)
+
+    def _set_lidar_enabled_locked(self, enabled: bool) -> dict:
+        if not enabled:
+            self._destroy_lidar_sensor()
+            return self.get_lidar_snapshot()
+        lock = self._ensure_lidar_state()
+        with lock:
+            if self._lidar_sensor is not None:
+                return dict(self._lidar_latest)
+        world = getattr(self, "world", None)
+        ego = getattr(self, "ego", None)
+        if world is None or ego is None:
+            return self.get_lidar_snapshot()
+        try:
+            carla = _carla()
+            with _carla_rpc_lock:
+                bp_lib = world.get_blueprint_library()
+                lidar_bp = bp_lib.find("sensor.lidar.ray_cast")
+                lidar_bp.set_attribute("channels", "32")
+                lidar_bp.set_attribute("range", "50.0")
+                lidar_bp.set_attribute("points_per_second", "120000")
+                lidar_bp.set_attribute("rotation_frequency", "20.0")
+                lidar_bp.set_attribute("upper_fov", "10.0")
+                lidar_bp.set_attribute("lower_fov", "-25.0")
+                lidar_bp.set_attribute("dropoff_general_rate", "0.0")
+                mount = carla.Transform(carla.Location(x=0.0, y=0.0, z=2.2))
+                sensor = world.spawn_actor(lidar_bp, mount, attach_to=ego)
+
+            def _on_lidar(meas) -> None:
+                try:
+                    raw = meas.raw_data
+                    count = len(raw) // 16
+                    if count <= 0:
+                        return
+                    max_out = 1600
+                    stride = max(1, count // max_out)
+                    tr = meas.transform
+                    tx = tr.location.x
+                    ty = tr.location.y
+                    tz = tr.location.z
+                    rot = tr.rotation
+                    cy = math.cos(math.radians(rot.yaw))
+                    sy = math.sin(math.radians(rot.yaw))
+                    cp = math.cos(math.radians(rot.pitch))
+                    sp = math.sin(math.radians(rot.pitch))
+                    cr = math.cos(math.radians(rot.roll))
+                    sr = math.sin(math.radians(rot.roll))
+                    # UE left-handed rotation matrix basis vectors (forward, right, up)
+                    fx, fy, fz = cp * cy, cp * sy, sp
+                    rx, ry, rz = sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp
+                    ux, uy, uz = -(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp
+                    unpack = struct.Struct("<ffff").unpack_from
+                    pts = []
+                    for idx in range(0, count, stride):
+                        lx, ly, lz, intensity = unpack(raw, idx * 16)
+                        wx = (tx + fx * lx + rx * ly + ux * lz) * 100.0
+                        wy = (ty + fy * lx + ry * ly + uy * lz) * 100.0
+                        wz = (tz + fz * lx + rz * ly + uz * lz) * 100.0
+                        pts.append([round(wx, 1), round(wy, 1), round(wz, 1), round(intensity, 3)])
+                    with self._lidar_lock:
+                        # A callback still in flight after the sensor was
+                        # switched off (or replaced) must not mark it active.
+                        if self._lidar_sensor is not sensor:
+                            return
+                        self._lidar_latest = {
+                            "active": True,
+                            "channels": 32,
+                            "range_m": 50.0,
+                            "total_points": count,
+                            "points": pts,
+                        }
+                except Exception:  # noqa: BLE001
+                    pass
+
+            with self._lidar_lock:
+                self._lidar_sensor = sensor
+                self._lidar_latest = {
+                    "active": True,
+                    "channels": 32,
+                    "range_m": 50.0,
+                    "total_points": 0,
+                    "points": [],
+                }
+            sensor.listen(_on_lidar)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[session {self.id}] 启动 CARLA LiDAR 失败：{exc}", flush=True)
+            self._destroy_lidar_sensor()
+        return self.get_lidar_snapshot()
+
+    def get_lidar_snapshot(self) -> dict:
+        lock = self._ensure_lidar_state()
+        with lock:
+            snap = dict(self._lidar_latest)
+        return snap
+
     def _release_carla(self) -> None:
         """Drop every CARLA reference this session holds.
 
@@ -4507,6 +4704,7 @@ class Session:
         # This session no longer expects ticks, whatever state it ends in (also
         # covers error/destroyed paths that never reach _teardown's "stopped").
         carla_bridge.clear_tick_watch(self.id)
+        self._destroy_lidar_sensor()
         self._stop_tick_thread()
         self._release_traffic_manager()
         self.agent = None
@@ -4591,8 +4789,12 @@ class Session:
                     v.set_simulate_physics(False)
                 except Exception:  # noqa: BLE001
                     pass
-            for w in list(self.walkers or []):
-                stop_fn = getattr(w, "stop", None)
+            for entry in list(self.walkers or []):
+                # self.walkers holds (walker, controller) pairs; only the AI
+                # controller can stop. Iterating the pair itself found no
+                # stop() and the pedestrians kept walking through a pause.
+                controller = entry[1] if isinstance(entry, tuple) and len(entry) > 1 else entry
+                stop_fn = getattr(controller, "stop", None)
                 if callable(stop_fn):
                     try:
                         stop_fn()
@@ -4653,11 +4855,17 @@ class Session:
                         v.set_autopilot(True, self._tm_port)
                     except Exception:  # noqa: BLE001
                         pass
-            for w in list(self.walkers or []):
-                start_fn = getattr(w, "start", None)
+            for entry in list(self.walkers or []):
+                controller = entry[1] if isinstance(entry, tuple) and len(entry) > 1 else entry
+                start_fn = getattr(controller, "start", None)
                 if callable(start_fn):
                     try:
                         start_fn()
+                        # A restarted AI controller has no destination; give it
+                        # one or the pedestrian just stands there.
+                        if self.world is not None:
+                            controller.go_to_location(
+                                self.world.get_random_location_from_navigation())
                     except Exception:  # noqa: BLE001
                         pass
         finally:
@@ -4758,7 +4966,9 @@ class Session:
         # start a second load on the same editor.
         if self.state != "preview_loading":
             self._release_load_lease()
-        if self.state == "running":
+        if self.state in ("running", "paused"):
+            # A paused run still owns a recorder, actors and results to export;
+            # stop() tears all of that down exactly like a running one.
             self.stop()
         elif self.state == "stopping":
             # An automatic ending is already in flight (arrival / max duration).
@@ -4818,8 +5028,13 @@ class Session:
                     ((getattr(self, "config", None) or {}).get("run") or {}).get("sync_mode", True)
                 )
                 async_dt = None
+                # Only the run decides sync vs async. A stopping/paused run is
+                # still the same run: switching it to world.tick() here used to
+                # re-enable synchronous mode (via _tick_delta) on an async run
+                # while it was being stopped.
+                use_tick = want_sync or self.state not in ("running", "stopping", "paused")
                 try:
-                    if want_sync or self.state != "running":
+                    if use_tick:
                         self.world.tick()
                     else:
                         snap = self.world.wait_for_tick(CLIENT_TIMEOUT_S)
@@ -4842,7 +5057,7 @@ class Session:
                 self._note_tick_pace()
                 # Never `+= None`: a lost synchronous mode must degrade the run,
                 # not end it (see _tick_delta).
-                if want_sync or self.state != "running":
+                if use_tick:
                     self.sim_time += self._tick_delta()
                 else:
                     self.sim_time += (async_dt if async_dt is not None else budget)
@@ -4996,9 +5211,50 @@ class Session:
             sleep_for = budget - elapsed
             if sleep_for > 0:
                 self._stop_evt.wait(sleep_for)
+        # A loop that died on an error (tick / agent) must not leave UE parked
+        # in synchronous mode waiting for a tick this thread will never send:
+        # that froze the whole editor until something else cleared sync mode.
+        if getattr(self, "state", None) == "error" and not getattr(self, "_closing", False):
+            self._recover_world_after_failure(
+                cleanup_actors=bool(getattr(self, "_running_metrics", False)))
         # The loop is gone: no thread is expected to tick any more, so /health
         # must go back to "idle" instead of freezing on the last tick's age.
         carla_bridge.clear_tick_watch(self.id)
+
+    def _recover_world_after_failure(self, cleanup_actors: bool) -> None:
+        """Best-effort undo of a run that failed: recorder, sync mode, actors.
+
+        Every step is independent and logged; none may raise, because this runs
+        on the error path of the tick thread and of start().
+        """
+        if getattr(self, "_recording", False) and getattr(self, "client", None) is not None:
+            try:
+                self.client.stop_recorder()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[session {self.id}] 停止录制失败：{exc}", flush=True)
+            self._recording = False
+        self._running_metrics = False
+        try:
+            if getattr(self, "world", None) is not None:
+                settings = self.world.get_settings()
+                if settings.synchronous_mode or settings.fixed_delta_seconds:
+                    settings.synchronous_mode = False
+                    settings.fixed_delta_seconds = 0.0
+                    self.world.apply_settings(settings)
+                    self._settings_changed_at = time.time()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[session {self.id}] 恢复异步模式失败：{exc}", flush=True)
+        self._fixed_delta = None
+        self._requested_delta = None
+        if cleanup_actors:
+            try:
+                self._destroy_lidar_sensor()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self._cleanup_actors()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[session {self.id}] 清理 Actor 失败：{exc}", flush=True)
 
     def _tick_period(self) -> float | None:
         """Expected seconds between ticks, for the /health stall threshold."""
@@ -5603,7 +5859,7 @@ class Session:
         self._fixed_delta = None
         self._requested_delta = None
         carla_bridge.clear_tick_watch(self.id)
-        if self.state in ("preview", "running", "stopping"):
+        if self.state in ("preview", "running", "paused", "stopping"):
             self.state = "stopped"
             self.stopped_at = time.time()
             self.stop_reason = reason
@@ -5876,7 +6132,7 @@ class SessionManager:
             sessions = list(self._sessions.values())
         for session in sessions:
             try:
-                if session.state in ("preview", "running", "stopping"):
+                if session.state in ("preview", "running", "paused", "stopping"):
                     session.detach_dead_simulator("simulator_disconnected")
             except Exception:  # noqa: BLE001
                 pass

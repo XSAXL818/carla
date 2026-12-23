@@ -322,7 +322,7 @@ public:
 	 * middle of the lane, and the two need opposite fixes.
 	 */
 	UPROPERTY(EditAnywhere, Category = "Racing Line")
-	bool bLogOffsetProbe = true;
+	bool bLogOffsetProbe = false;
 
 private:
 	void RebuildMesh();

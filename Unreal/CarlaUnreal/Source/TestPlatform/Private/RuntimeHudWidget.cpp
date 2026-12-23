@@ -21,6 +21,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Components/WrapBox.h"
 #include "Engine/Font.h"
+#include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInterface.h"
 #include "Styling/CoreStyle.h"
@@ -148,7 +149,7 @@ namespace
 		return Info;
 	}
 
-	// ---- 7-View Camera Spec ---------------------------------------------- //
+	// ---- 6-View Camera Spec (AD-120° removed; 4CH centered 2x2) ----------- //
 	struct FViewCardSpec
 	{
 		int32 Index;
@@ -157,15 +158,14 @@ namespace
 		const TCHAR* AssetKey;
 	};
 
-	static const FViewCardSpec GViewCardSpecs[7] =
+	static const FViewCardSpec GViewCardSpecs[6] =
 	{
-		{ 0, TEXT("3RD"),     TEXT("追车视角"), TEXT("T_ViewThumb_3RD") },
-		{ 1, TEXT("1ST"),     TEXT("主驾视角"), TEXT("T_ViewThumb_1ST") },
-		{ 2, TEXT("BEV"),     TEXT("鸟瞰俯视"), TEXT("T_ViewThumb_BEV") },
-		{ 3, TEXT("AD-120°"), TEXT("前向智驾"), TEXT("T_ViewThumb_AD120") },
-		{ 4, TEXT("3CH PIP"), TEXT("三路环视"), TEXT("T_ViewThumb_PIP") },
-		{ 5, TEXT("LiDAR"),   TEXT("激光点云"), TEXT("T_ViewThumb_LiDAR") },
-		{ 6, TEXT("SEG"),     TEXT("语义分割"), TEXT("T_ViewThumb_SEG") },
+		{ 0, TEXT("3RD"),   TEXT("追车视角"), TEXT("T_ViewThumb_3RD") },
+		{ 1, TEXT("1ST"),   TEXT("主驾视角"), TEXT("T_ViewThumb_1ST") },
+		{ 2, TEXT("BEV"),   TEXT("鸟瞰俯视"), TEXT("T_ViewThumb_BEV") },
+		{ 3, TEXT("4CH"),   TEXT("四路环视"), TEXT("T_ViewThumb_PIP") },
+		{ 4, TEXT("LiDAR"), TEXT("激光点云"), TEXT("T_ViewThumb_LiDAR") },
+		{ 5, TEXT("SEG"),   TEXT("语义分割"), TEXT("T_ViewThumb_SEG") },
 	};
 
 	FSlateBrush RoundedBrush(const FLinearColor& Fill, const FLinearColor& Outline,
@@ -359,15 +359,15 @@ namespace
 
 		{
 			UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(
-				MakeHudText(Tree, FName(*(Prefix + TEXT("_Num"))), NumStr, 18.f,
+				MakeHudText(Tree, FName(*(Prefix + TEXT("_Num"))), NumStr, 20.f,
 					ERuntimeFontWeight::Bold, FLinearColor::White,
-					ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Cyan, 62));
+					ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Cyan, 48));
 			S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 			S->SetVerticalAlignment(VAlign_Center);
 		}
 		{
 			UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(
-				MakeHudText(Tree, FName(*(Prefix + TEXT("_Slash"))), TEXT(" / "), 16.5f,
+				MakeHudText(Tree, FName(*(Prefix + TEXT("_Slash"))), TEXT(" / "), 18.5f,
 					ERuntimeFontWeight::Bold, FLinearColor::White,
 					ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Cyan, 0));
 			S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
@@ -375,9 +375,9 @@ namespace
 		}
 		{
 			UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(
-				MakeHudText(Tree, FName(*(Prefix + TEXT("_Title"))), TitleStr, 16.5f,
+				MakeHudText(Tree, FName(*(Prefix + TEXT("_Title"))), TitleStr, 18.5f,
 					ERuntimeFontWeight::Bold, FLinearColor::White,
-					ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 45));
+					ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 36));
 			S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 			S->SetVerticalAlignment(VAlign_Center);
 		}
@@ -412,6 +412,8 @@ namespace
 	{
 		UButton* Btn = Tree->ConstructWidget<UButton>(UButton::StaticClass(), BtnName);
 		Btn->SetStyle(Style);
+		Btn->SetCursor(EMouseCursor::Hand);
+		Btn->IsFocusable = false;
 		UTextBlock* Txt = MakeHudText(Tree, LabelName, Label, FontSize, Weight, TextColor, Role);
 		Btn->SetContent(Txt);
 		if (UButtonSlot* Slot = Cast<UButtonSlot>(Btn->GetContentSlot()))
@@ -419,6 +421,27 @@ namespace
 			Slot->SetPadding(ContentPadding);
 		}
 		return Btn;
+	}
+
+	void ApplyHoloScrollBarStyle(UScrollBox* Scroll)
+	{
+		if (Scroll == nullptr)
+		{
+			return;
+		}
+		FScrollBarStyle BarStyle = Scroll->GetWidgetBarStyle();
+		const FSlateBrush Track = RoundedBrush(HoloHex(6, 17, 31, 0.45f), HoloHex(34, 211, 238, 0.16f), 2.f, 0.5f);
+		const FSlateBrush ThumbN = RoundedBrush(HoloHex(34, 211, 238, 0.42f), HoloHex(103, 232, 249, 0.55f), 2.f, 0.5f);
+		const FSlateBrush ThumbH = RoundedBrush(HoloHex(56, 224, 248, 0.72f), HoloHex(165, 243, 252, 0.85f), 2.f, 0.6f);
+		const FSlateBrush ThumbD = RoundedBrush(HoloHex(103, 232, 249, 0.90f), HoloHex(224, 248, 255, 0.95f), 2.f, 0.6f);
+		BarStyle.SetVerticalBackgroundImage(Track);
+		BarStyle.SetHorizontalBackgroundImage(Track);
+		BarStyle.SetNormalThumbImage(ThumbN);
+		BarStyle.SetHoveredThumbImage(ThumbH);
+		BarStyle.SetDraggedThumbImage(ThumbD);
+		Scroll->SetWidgetBarStyle(BarStyle);
+		Scroll->SetScrollbarThickness(FVector2D(5.f, 5.f));
+		Scroll->SetScrollBarVisibility(ESlateVisibility::Visible);
 	}
 
 	UButton* MakeActionButton(UWidgetTree* Tree, const FName& BtnName, const FName& LabelName,
@@ -449,14 +472,14 @@ namespace
 		UVerticalBox* Col = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		Tile->SetContent(Col);
 
-		// TYPOGRAPHY_SPEC T7 key label (9.5pt Sans Medium) + T6 telemetry value (11.25pt Mono Regular)
-		Col->AddChildToVerticalBox(MakeHudText(Tree, NAME_None, Label, 9.5f,
+		// Key label (11.5pt Sans Medium) + telemetry value (12.8pt Mono Regular)
+		Col->AddChildToVerticalBox(MakeHudText(Tree, NAME_None, Label, 11.5f,
 			ERuntimeFontWeight::Medium, HoloHex(143, 178, 204, 1.0f), ERuntimeFontRole::Sans));
 		if (UVerticalBoxSlot* VS = Col->AddChildToVerticalBox(
-			MakeHudText(Tree, ValueName, DefaultValue, 11.25f, ERuntimeFontWeight::Regular,
-				ValueColor, ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 24)))
+			MakeHudText(Tree, ValueName, DefaultValue, 12.8f, ERuntimeFontWeight::Regular,
+				ValueColor, ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 8)))
 		{
-			VS->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
+			VS->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 		}
 		return Tile;
 	}
@@ -473,7 +496,7 @@ namespace
 
 	FString CameraModeLabel(int32 Mode)
 	{
-		const int32 Idx = FMath::Clamp(Mode, 0, 6);
+		const int32 Idx = FMath::Clamp(Mode, 0, 5);
 		return FString::Printf(TEXT("视角：%s"), GViewCardSpecs[Idx].Code);
 	}
 
@@ -587,6 +610,18 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	RootCanvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
 	// ====================================================================== //
+	// 0. Full-viewport Semantic Segmentation Backdrop (lowest Z, Collapsed)
+	// ====================================================================== //
+	UImage* SegFullImg = Tree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("SegFullViewImage"));
+	SegFullImg->SetVisibility(ESlateVisibility::Collapsed);
+	SegFullImg->SetColorAndOpacity(FLinearColor::White);
+	if (UCanvasPanelSlot* SegSlot = RootCanvas->AddChildToCanvas(SegFullImg))
+	{
+		SegSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+		SegSlot->SetOffsets(FMargin(0.f));
+	}
+
+	// ====================================================================== //
 	// 1. Top Bar (Clean T_RuntimeHeader 1920x86 matching T_HoloHeader canopy
 	//    with zero baked button frames — 3+3 unified ±5° wing buttons on top)
 	// ====================================================================== //
@@ -599,10 +634,15 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 
 	const FButtonStyle GhostStyle = CyanGhostBtnStyle();
 	auto AddWingBtn = [&](UHorizontalBox* Box, const FName& BtnName, const FName& LabelName,
-		const FString& Label, const FButtonStyle& Style, const FLinearColor& Color, float RightPad, bool bBold = false)
+		const FString& Label, const FButtonStyle& Style, const FLinearColor& Color, float RightPad,
+		bool bBold = false, const TCHAR* Tooltip = nullptr)
 	{
 		UButton* Btn = MakeActionButton(Tree, BtnName, LabelName, Label, Style, Color,
-			FMargin(16.f, 7.f), 13.f, bBold);
+			FMargin(16.f, 7.f), 14.5f, bBold);
+		if (Tooltip != nullptr)
+		{
+			Btn->SetToolTipText(FText::FromString(Tooltip));
+		}
 		UHorizontalBoxSlot* S = Box->AddChildToHorizontalBox(Btn);
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		S->SetVerticalAlignment(VAlign_Center);
@@ -611,8 +651,10 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 
 	// Left Wing Controls (horizontal 0° pixel-aligned for crisp edges — unified racing-line toggle + camera)
 	UHorizontalBox* LeftWing = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("TopLeftWing"));
-	AddWingBtn(LeftWing, TEXT("BtnToggleRoute"), TEXT("ToggleRouteLabel"), TEXT("赛车线：开"), GhostStyle, TextCyan, 10.f);
-	AddWingBtn(LeftWing, TEXT("BtnCycleCamera"), TEXT("CycleCameraLabel"), TEXT("视角：3RD"), GhostStyle, TextBody, 0.f);
+	AddWingBtn(LeftWing, TEXT("BtnToggleRoute"), TEXT("ToggleRouteLabel"), TEXT("赛车线：开"), GhostStyle, TextCyan, 10.f, false,
+		TEXT("切换地面全息赛车线显示/隐藏"));
+	AddWingBtn(LeftWing, TEXT("BtnCycleCamera"), TEXT("CycleCameraLabel"), TEXT("视角：3RD"), GhostStyle, TextBody, 0.f, false,
+		TEXT("轮切视角模式（或按数字键 1-6 直达）"));
 	if (UOverlaySlot* OS = TopOverlay->AddChildToOverlay(LeftWing))
 	{
 		OS->SetHorizontalAlignment(HAlign_Left);
@@ -625,17 +667,17 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	{
 		UVerticalBoxSlot* HS = CenterArch->AddChildToVerticalBox(
 			MakeHudText(Tree, TEXT("TopHeroTitleText"), TEXT("CARLA 自动驾驶云端仿真测试中心"),
-				17.5f, ERuntimeFontWeight::Bold, FLinearColor::White,
-				ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 45));
+				18.5f, ERuntimeFontWeight::Bold, FLinearColor::White,
+				ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 36));
 		HS->SetHorizontalAlignment(HAlign_Center);
-		HS->SetPadding(FMargin(0.f, 0.f, 0.f, 2.f));
+		HS->SetPadding(FMargin(0.f, 0.f, 0.f, 3.f));
 	}
 
 	UHorizontalBox* CenterTrough = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("TopBarRow"));
-	UBorder* StatePill = MakeGlassPanel(Tree, TEXT("RunStatePill"), FMargin(8.f, 1.5f), 3.f,
+	UBorder* StatePill = MakeGlassPanel(Tree, TEXT("RunStatePill"), FMargin(9.f, 1.5f), 3.f,
 		HoloHex(8, 48, 46, 0.92f), HoloHex(45, 212, 191, 0.88f), 1.4f);
 	UTextBlock* StateText = MakeHudText(Tree, TEXT("RunStateText"), TEXT("运行中 RUNNING"),
-		9.75f, ERuntimeFontWeight::Bold, TextTeal, ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 24);
+		11.5f, ERuntimeFontWeight::Bold, TextTeal, ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 16);
 	StatePill->SetContent(StateText);
 	{
 		UHorizontalBoxSlot* S = CenterTrough->AddChildToHorizontalBox(StatePill);
@@ -646,8 +688,8 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	{
 		UHorizontalBoxSlot* S = CenterTrough->AddChildToHorizontalBox(
 			MakeHudText(Tree, TEXT("SessionMetaText"), TEXT("Town10HD_Opt · 等待遥测"),
-				10.5f, ERuntimeFontWeight::Medium, TextBody,
-				ERuntimeFontRole::Sans, 0.f, ERuntimeFontMat::None, 12));
+				12.5f, ERuntimeFontWeight::Medium, TextBody,
+				ERuntimeFontRole::Sans, 0.f, ERuntimeFontMat::None, 8));
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		S->SetVerticalAlignment(VAlign_Center);
 		S->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
@@ -655,8 +697,8 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	{
 		UHorizontalBoxSlot* S = CenterTrough->AddChildToHorizontalBox(
 			MakeHudText(Tree, TEXT("TopClockText"), TEXT("00:00.0"),
-				11.25f, ERuntimeFontWeight::Bold, FLinearColor::White,
-				ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::Cyan, 24));
+				13.f, ERuntimeFontWeight::Bold, FLinearColor::White,
+				ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::Cyan, 16));
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		S->SetVerticalAlignment(VAlign_Center);
 	}
@@ -668,14 +710,17 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	{
 		OS->SetHorizontalAlignment(HAlign_Center);
 		OS->SetVerticalAlignment(VAlign_Top);
-		OS->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
+		OS->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
 	}
 
 	// Right Wing Controls (horizontal 0° pixel-aligned 3-button control cluster: 暂停 | 当前配置 | 停止测试)
 	UHorizontalBox* RightWing = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("TopRightWing"));
-	AddWingBtn(RightWing, TEXT("BtnTogglePause"), TEXT("TogglePauseLabel"), TEXT("暂停 ||"), GhostStyle, TextCyan, 10.f, true);
-	AddWingBtn(RightWing, TEXT("BtnReturnConfig"), TEXT("ReturnConfigLabel"), TEXT("当前配置"), GhostStyle, TextTitle, 10.f);
-	AddWingBtn(RightWing, TEXT("BtnStopRun"), TEXT("StopRunLabel"), TEXT("停止测试 ■"), AmberStopBtnStyle(), TextAmber, 0.f, true);
+	AddWingBtn(RightWing, TEXT("BtnTogglePause"), TEXT("TogglePauseLabel"), TEXT("暂停 ||"), GhostStyle, TextCyan, 10.f, true,
+		TEXT("暂停或恢复 CARLA 世界仿真  [Space]"));
+	AddWingBtn(RightWing, TEXT("BtnReturnConfig"), TEXT("ReturnConfigLabel"), TEXT("当前配置"), GhostStyle, TextTitle, 10.f, false,
+		TEXT("以只读模式查看当前运行配置  [Esc]"));
+	AddWingBtn(RightWing, TEXT("BtnStopRun"), TEXT("StopRunLabel"), TEXT("停止测试 ■"), AmberStopBtnStyle(), TextAmber, 0.f, true,
+		TEXT("弹出停止确认框：继续运行 / 停止返回配置 / 结束进入评估"));
 	if (UOverlaySlot* OS = TopOverlay->AddChildToOverlay(RightWing))
 	{
 		OS->SetHorizontalAlignment(HAlign_Right);
@@ -725,7 +770,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 		UVerticalBox* TabCol = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		UButton* TabBtn = MakeActionButton(Tree, BtnName, LblName, Label, TabBtnStyle(bActive),
 			bActive ? HoloHex(255, 255, 255, 1.0f) : HoloHex(194, 220, 240, 1.0f),
-			FMargin(10.f, 7.f), 12.f, bActive ? ERuntimeFontWeight::Bold : ERuntimeFontWeight::Medium);
+			FMargin(10.f, 7.f), 14.f, bActive ? ERuntimeFontWeight::Bold : ERuntimeFontWeight::Medium);
 		if (UVerticalBoxSlot* BS = TabCol->AddChildToVerticalBox(TabBtn))
 		{
 			BS->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
@@ -767,11 +812,11 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	UVerticalBox* AdviceCol = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	AdviceCard->SetContent(AdviceCol);
 	AdviceCol->AddChildToVerticalBox(MakeHudText(Tree, TEXT("CopilotAdviceTitle"),
-		TEXT("策略建议 · LIVE STRATEGY"), 9.75f, ERuntimeFontWeight::Bold, TextCyan,
-		ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 40));
+		TEXT("策略建议 · LIVE STRATEGY"), 11.5f, ERuntimeFontWeight::Bold, TextCyan,
+		ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 24));
 	if (UVerticalBoxSlot* AS = AdviceCol->AddChildToVerticalBox(MakeHudText(Tree, TEXT("CopilotAdviceText"),
 		TEXT("主车正在等待遥测数据接入。启动后将自动监测速度、时钟同步与异常事件。"),
-		11.8f, false, TextBody, ERuntimeFontRole::Sans, 332.f)))
+		13.8f, false, TextBody, ERuntimeFontRole::Sans, 338.f)))
 	{
 		AS->SetPadding(FMargin(0.f, 5.f, 0.f, 0.f));
 	}
@@ -795,7 +840,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 			URuntimeQuickChipButton::StaticClass(), FName(*FString::Printf(TEXT("BtnQuickChip_%d"), i)));
 		Chip->PromptText = GQuickPrompts[i];
 		Chip->SetStyle(WeatherChipStyle(false));
-		Chip->SetContent(MakeHudText(Tree, NAME_None, GQuickPrompts[i], 11.f,
+		Chip->SetContent(MakeHudText(Tree, NAME_None, GQuickPrompts[i], 13.f,
 			ERuntimeFontWeight::Medium, TextBody, ERuntimeFontRole::Sans));
 		if (UButtonSlot* BS = Cast<UButtonSlot>(Chip->GetContentSlot()))
 		{
@@ -811,6 +856,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 
 	// Chat transcript scrollbox
 	UScrollBox* ChatScroll = Tree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("CopilotChatScrollBox"));
+	ApplyHoloScrollBarStyle(ChatScroll);
 	UVerticalBox* ChatList = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("CopilotChatListBox"));
 	ChatScroll->AddChild(ChatList);
 	if (UVerticalBoxSlot* SS = CopilotContent->AddChildToVerticalBox(ChatScroll))
@@ -830,7 +876,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 		BoxStyle.SetBackgroundImageHovered(RoundedBrush(HoloHex(6, 22, 40, 0.98f), HoloHex(34, 211, 238, 0.65f), 4.f, 1.f));
 		BoxStyle.SetBackgroundImageFocused(RoundedBrush(HoloHex(6, 22, 40, 1.0f), HoloHex(103, 232, 249, 0.90f), 4.f, 1.2f));
 		BoxStyle.SetForegroundColor(FSlateColor(TextTitle));
-		BoxStyle.SetFont(HoloFont(ERuntimeFontRole::Sans, 11.5f, ERuntimeFontWeight::Regular));
+		BoxStyle.SetFont(HoloFont(ERuntimeFontRole::Sans, 13.5f, ERuntimeFontWeight::Regular));
 		InputBox->SetWidgetStyle(BoxStyle);
 	}
 	{
@@ -841,7 +887,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	}
 	{
 		UButton* SendBtn = MakeActionButton(Tree, TEXT("BtnCopilotSend"), TEXT("CopilotSendLabel"),
-			TEXT("发送"), CyanPrimaryBtnStyle(), TextTitle, FMargin(14.f, 6.f), 12.f, true);
+			TEXT("发送"), CyanPrimaryBtnStyle(), TextTitle, FMargin(14.f, 6.f), 14.f, true);
 		UHorizontalBoxSlot* S = InputRow->AddChildToHorizontalBox(SendBtn);
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		S->SetVerticalAlignment(VAlign_Center);
@@ -866,7 +912,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	auto AddFilterBtn = [&](const FName& BtnName, const FString& Label, bool bActive)
 	{
 		UButton* Btn = MakeActionButton(Tree, BtnName, NAME_None, Label, WeatherChipStyle(bActive),
-			bActive ? TextTitle : TextSecondary, FMargin(10.f, 5.f), 11.f, bActive);
+			bActive ? TextTitle : TextSecondary, FMargin(11.f, 5.f), 13.f, bActive);
 		UHorizontalBoxSlot* S = EventFilterRow->AddChildToHorizontalBox(Btn);
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		S->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
@@ -881,7 +927,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	}
 	{
 		UHorizontalBoxSlot* S = EventFilterRow->AddChildToHorizontalBox(
-			MakeHudText(Tree, TEXT("EventCountText"), TEXT("0 条"), 11.f, true, TextCyan, ERuntimeFontRole::Mono));
+			MakeHudText(Tree, TEXT("EventCountText"), TEXT("0 条"), 13.f, true, TextCyan, ERuntimeFontRole::Mono));
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		S->SetVerticalAlignment(VAlign_Center);
 	}
@@ -892,7 +938,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	}
 
 	UTextBlock* EmptyText = MakeHudText(Tree, TEXT("EventEmptyText"),
-		TEXT("暂无异常事件，主车平稳行驶中"), 11.8f, false, TextSecondary, ERuntimeFontRole::Sans, 340.f);
+		TEXT("暂无异常事件，主车平稳行驶中"), 13.5f, false, TextSecondary, ERuntimeFontRole::Sans, 340.f);
 	if (UVerticalBoxSlot* ES = EventsContent->AddChildToVerticalBox(EmptyText))
 	{
 		ES->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
@@ -900,6 +946,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	}
 
 	UScrollBox* EventScroll = Tree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("EventScrollBox"));
+	ApplyHoloScrollBarStyle(EventScroll);
 	UVerticalBox* EventList = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("EventListBox"));
 	EventScroll->AddChild(EventList);
 	if (UVerticalBoxSlot* ELS = EventsContent->AddChildToVerticalBox(EventScroll))
@@ -982,26 +1029,26 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	UHorizontalBox* SpeedHeaderRow = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	{
 		UHorizontalBoxSlot* S = SpeedHeaderRow->AddChildToHorizontalBox(
-			MakeHudText(Tree, TEXT("SpeedValueText"), TEXT("0.0"), 36.f,
+			MakeHudText(Tree, TEXT("SpeedValueText"), TEXT("0.0"), 42.f,
 				ERuntimeFontWeight::Bold, FLinearColor::White,
-				ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::Cyan, 24));
+				ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::Cyan, 18));
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		S->SetVerticalAlignment(VAlign_Bottom);
 	}
 	{
 		UHorizontalBoxSlot* S = SpeedHeaderRow->AddChildToHorizontalBox(
-			MakeHudText(Tree, TEXT("SpeedUnitText"), TEXT(" km/h"), 12.f,
+			MakeHudText(Tree, TEXT("SpeedUnitText"), TEXT(" km/h"), 14.5f,
 				ERuntimeFontWeight::Regular, TextSecondary, ERuntimeFontRole::Mono));
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		S->SetVerticalAlignment(VAlign_Bottom);
-		S->SetPadding(FMargin(3.f, 0.f, 0.f, 6.f));
+		S->SetPadding(FMargin(4.f, 0.f, 0.f, 7.f));
 	}
 	{
-		UBorder* GearBadge = MakeGlassPanel(Tree, TEXT("GearBadge"), FMargin(13.f, 5.f), 4.f,
-			HoloHex(6, 17, 31, 0.90f), HoloHex(34, 211, 238, 0.65f), 1.1f);
-		GearBadge->SetContent(MakeHudText(Tree, TEXT("GearValueText"), TEXT("P"), 18.f,
+		UBorder* GearBadge = MakeGlassPanel(Tree, TEXT("GearBadge"), FMargin(14.f, 5.f), 4.f,
+			HoloHex(6, 17, 31, 0.90f), HoloHex(34, 211, 238, 0.65f), 1.3f);
+		GearBadge->SetContent(MakeHudText(Tree, TEXT("GearValueText"), TEXT("P"), 22.f,
 			ERuntimeFontWeight::Bold, FLinearColor::White,
-			ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 30));
+			ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 24));
 		UHorizontalBoxSlot* S = SpeedHeaderRow->AddChildToHorizontalBox(GearBadge);
 		S->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
 		S->SetVerticalAlignment(VAlign_Center);
@@ -1028,8 +1075,8 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 		UHorizontalBox* Row = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		{
 			USizeBox* LblSz = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-			LblSz->SetWidthOverride(54.f);
-			LblSz->SetContent(MakeHudText(Tree, NAME_None, Label, 11.5f, ERuntimeFontWeight::Medium, TextSecondary));
+			LblSz->SetWidthOverride(56.f);
+			LblSz->SetContent(MakeHudText(Tree, NAME_None, Label, 13.5f, ERuntimeFontWeight::Medium, TextSecondary));
 			UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(LblSz);
 			S->SetVerticalAlignment(VAlign_Center);
 		}
@@ -1044,9 +1091,9 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 		}
 		{
 			USizeBox* ValSz = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-			ValSz->SetWidthOverride(48.f);
-			ValSz->SetContent(MakeHudText(Tree, ValName, TEXT("0%"), 11.25f, ERuntimeFontWeight::Regular,
-				Fill, ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 24));
+			ValSz->SetWidthOverride(54.f);
+			ValSz->SetContent(MakeHudText(Tree, ValName, TEXT("0%"), 13.5f, ERuntimeFontWeight::Regular,
+				Fill, ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 12));
 			UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(ValSz);
 			S->SetVerticalAlignment(VAlign_Center);
 		}
@@ -1061,7 +1108,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	// Sim Duration + Progress Bar
 	{
 		UVerticalBoxSlot* S = C02Body->AddChildToVerticalBox(
-			MakeHudText(Tree, TEXT("SimTimeText"), TEXT("仿真时长 00:00.0"), 11.2f, false, TextSecondary, ERuntimeFontRole::Mono));
+			MakeHudText(Tree, TEXT("SimTimeText"), TEXT("仿真时长 00:00.0"), 13.f, false, TextSecondary, ERuntimeFontRole::Mono));
 		S->SetPadding(FMargin(0.f, 3.f, 0.f, 5.f));
 	}
 	{
@@ -1138,7 +1185,7 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	}
 
 	UWrapBox* WeatherWrap = Tree->ConstructWidget<UWrapBox>(UWrapBox::StaticClass(), TEXT("WeatherChipsBox"));
-	WeatherWrap->SetInnerSlotPadding(FVector2D(8.f, 8.f));
+	WeatherWrap->SetInnerSlotPadding(FVector2D(6.f, 7.f));
 	WeatherWrap->SetExplicitWrapSize(false);
 	C04Body->AddChildToVerticalBox(WeatherWrap);
 
@@ -1159,10 +1206,10 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	}
 
 	// ====================================================================== //
-	// 4. Bottom-Center 7-View Thumbnail Micro-Card Bar (Zero Popup, 1-Click)
+	// 4. Bottom-Center 6-View Thumbnail Card Bar (larger cards & readable font)
 	// ====================================================================== //
 	UBorder* BottomDock = MakeHoloPlatePanel(Tree, TEXT("BottomGaugePanel"), TEXT("T_RuntimeBottomDock"),
-		FVector2D(1032.f, 96.f), FMargin(16.f, 10.f),
+		FVector2D(1112.f, 112.f), FMargin(16.f, 10.f),
 		HoloHex(5, 14, 28, 0.88f), HoloHex(34, 211, 238, 0.55f));
 	UHorizontalBox* CardsRow = Tree->ConstructWidget<UHorizontalBox>(
 		UHorizontalBox::StaticClass(), TEXT("ViewCardsRow"));
@@ -1174,6 +1221,111 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 		BottomSlot->SetAlignment(FVector2D(0.5f, 1.f));
 		BottomSlot->SetPosition(FVector2D(0.f, -16.f));
 		BottomSlot->SetAutoSize(true);
+	}
+
+	// ====================================================================== //
+	// 4b. Centered 2x2 Quad Surround Grid (Mode 3: 4CH)
+	// ====================================================================== //
+	UVerticalBox* QuadGrid = Tree->ConstructWidget<UVerticalBox>(
+		UVerticalBox::StaticClass(), TEXT("PipStripContainer"));
+	QuadGrid->SetVisibility(ESlateVisibility::Collapsed);
+	auto BuildQuadTile = [&](UHorizontalBox* Row, const FName& ImgName, const FString& Caption, float RightPad)
+	{
+		UBorder* Card = MakeGlassPanel(Tree, NAME_None, FMargin(6.f, 5.f), 4.f,
+			HoloHex(5, 14, 28, 0.94f), HoloHex(34, 211, 238, 0.78f), 1.6f);
+		Card->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		UVerticalBox* Col = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+		Card->SetContent(Col);
+		if (UVerticalBoxSlot* CS = Col->AddChildToVerticalBox(
+			MakeHudText(Tree, NAME_None, Caption, 11.5f, ERuntimeFontWeight::Bold, TextCyan,
+				ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 18)))
+		{
+			CS->SetPadding(FMargin(4.f, 0.f, 0.f, 4.f));
+		}
+		USizeBox* ImgSize = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		ImgSize->SetWidthOverride(460.f);
+		ImgSize->SetHeightOverride(258.f);
+		UImage* Img = Tree->ConstructWidget<UImage>(UImage::StaticClass(), ImgName);
+		Img->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		Img->SetColorAndOpacity(FLinearColor::White);
+		ImgSize->SetContent(Img);
+		Col->AddChildToVerticalBox(ImgSize);
+		if (UHorizontalBoxSlot* HS = Row->AddChildToHorizontalBox(Card))
+		{
+			HS->SetPadding(FMargin(0.f, 0.f, RightPad, 0.f));
+		}
+	};
+	UHorizontalBox* QuadRowTop = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	BuildQuadTile(QuadRowTop, TEXT("PipImageFront"), TEXT("CAM-1 · 前向广角"), 12.f);
+	BuildQuadTile(QuadRowTop, TEXT("PipImageRear"), TEXT("CAM-2 · 正后倒车"), 0.f);
+	if (UVerticalBoxSlot* RS = QuadGrid->AddChildToVerticalBox(QuadRowTop))
+	{
+		RS->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
+	}
+	UHorizontalBox* QuadRowBot = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	BuildQuadTile(QuadRowBot, TEXT("PipImageLeft"), TEXT("CAM-3 · 左翼侧视"), 12.f);
+	BuildQuadTile(QuadRowBot, TEXT("PipImageRight"), TEXT("CAM-4 · 右翼侧视"), 0.f);
+	QuadGrid->AddChildToVerticalBox(QuadRowBot);
+	if (UCanvasPanelSlot* PipSlot = RootCanvas->AddChildToCanvas(QuadGrid))
+	{
+		PipSlot->SetAnchors(FAnchors(0.5f, 0.5f, 0.5f, 0.5f));
+		PipSlot->SetAlignment(FVector2D(0.5f, 0.5f));
+		PipSlot->SetPosition(FVector2D(0.f, -12.f));
+		PipSlot->SetAutoSize(true);
+	}
+
+	// ====================================================================== //
+	// 4c. BEV Heading Orientation Switcher (Mode 2: 上/右/下/左)
+	// ====================================================================== //
+	UBorder* BevBar = MakeGlassPanel(Tree, TEXT("BevOrientBar"), FMargin(14.f, 6.f), 4.f,
+		HoloHex(5, 14, 28, 0.92f), HoloHex(34, 211, 238, 0.72f), 1.4f);
+	BevBar->SetVisibility(ESlateVisibility::Collapsed);
+	UHorizontalBox* BevRow = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	BevBar->SetContent(BevRow);
+	{
+		UHorizontalBoxSlot* S = BevRow->AddChildToHorizontalBox(
+			MakeHudText(Tree, NAME_None, TEXT("BEV 车头朝向"), 13.5f, ERuntimeFontWeight::Bold, TextCyan,
+				ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 12));
+		S->SetVerticalAlignment(VAlign_Center);
+		S->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
+	}
+	auto AddBevBtn = [&](const FName& BtnName, const FName& LblName, const FString& Label, bool bActive, float RightPad)
+	{
+		UButton* Btn = MakeActionButton(Tree, BtnName, LblName, Label,
+			WeatherChipStyle(bActive), bActive ? TextTitle : TextBody,
+			FMargin(13.f, 6.f), 13.5f, bActive ? ERuntimeFontWeight::Bold : ERuntimeFontWeight::Medium);
+		if (UHorizontalBoxSlot* S = BevRow->AddChildToHorizontalBox(Btn))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+			S->SetPadding(FMargin(0.f, 0.f, RightPad, 0.f));
+		}
+	};
+	AddBevBtn(TEXT("BtnBevUp"), TEXT("BevUpLabel"), TEXT("朝上 ↑"), true, 8.f);
+	AddBevBtn(TEXT("BtnBevRight"), TEXT("BevRightLabel"), TEXT("朝右 →"), false, 8.f);
+	AddBevBtn(TEXT("BtnBevDown"), TEXT("BevDownLabel"), TEXT("朝下 ↓"), false, 8.f);
+	AddBevBtn(TEXT("BtnBevLeft"), TEXT("BevLeftLabel"), TEXT("朝左 ←"), false, 0.f);
+	if (UCanvasPanelSlot* BevSlot = RootCanvas->AddChildToCanvas(BevBar))
+	{
+		BevSlot->SetAnchors(FAnchors(0.5f, 1.f, 0.5f, 1.f));
+		BevSlot->SetAlignment(FVector2D(0.5f, 1.f));
+		BevSlot->SetPosition(FVector2D(0.f, -134.f));
+		BevSlot->SetAutoSize(true);
+	}
+
+	// ====================================================================== //
+	// 4d. Sensor Mode Banner (LiDAR stats / SEG legend, Modes 4 & 5)
+	// ====================================================================== //
+	UBorder* SensorBanner = MakeGlassPanel(Tree, TEXT("SensorModeBanner"), FMargin(16.f, 7.f), 4.f,
+		HoloHex(5, 14, 28, 0.90f), HoloHex(34, 211, 238, 0.72f), 1.4f);
+	SensorBanner->SetVisibility(ESlateVisibility::Collapsed);
+	SensorBanner->SetContent(MakeHudText(Tree, TEXT("SensorModeBannerText"),
+		TEXT(""), 13.f, ERuntimeFontWeight::Medium, TextTitle, ERuntimeFontRole::Mono, 0.f, ERuntimeFontMat::None, 10));
+	if (UCanvasPanelSlot* BannerSlot = RootCanvas->AddChildToCanvas(SensorBanner))
+	{
+		BannerSlot->SetAnchors(FAnchors(0.5f, 1.f, 0.5f, 1.f));
+		BannerSlot->SetAlignment(FVector2D(0.5f, 1.f));
+		BannerSlot->SetPosition(FVector2D(0.f, -134.f));
+		BannerSlot->SetAutoSize(true);
 	}
 
 	// ====================================================================== //
@@ -1202,21 +1354,21 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 
 	{
 		UVerticalBoxSlot* S = ModalBody->AddChildToVerticalBox(
-			MakeHudText(Tree, TEXT("FinishedTitleText"), TEXT("测试已结束"), 20.f,
+			MakeHudText(Tree, TEXT("FinishedTitleText"), TEXT("测试已结束"), 22.f,
 				ERuntimeFontWeight::Bold, FLinearColor::White,
-				ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 45));
+				ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 36));
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 	}
 	{
 		UVerticalBoxSlot* S = ModalBody->AddChildToVerticalBox(
 			MakeHudText(Tree, TEXT("FinishedSummaryText"), TEXT("本次仿真已停止，数据已归档。"),
-				13.5f, false, TextTitle, ERuntimeFontRole::Sans, 500.f));
+				15.f, false, TextTitle, ERuntimeFontRole::Sans, 500.f));
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
 	}
 	{
 		UVerticalBoxSlot* S = ModalBody->AddChildToVerticalBox(
 			MakeHudText(Tree, TEXT("FinishedHintText"), TEXT("运行结束后的详细指标分析将在评估界面展示。"),
-				11.5f, false, TextSecondary, ERuntimeFontRole::Sans, 500.f));
+				13.5f, false, TextSecondary, ERuntimeFontRole::Sans, 500.f));
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 22.f));
 	}
 
@@ -1229,13 +1381,13 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	}
 	{
 		UButton* DismissBtn = MakeActionButton(Tree, TEXT("BtnFinishedDismiss"), TEXT("FinishedDismissLabel"),
-			TEXT("关闭"), GhostStyle, TextBody, FMargin(18.f, 8.f), 12.f, false);
+			TEXT("关闭"), GhostStyle, TextBody, FMargin(18.f, 8.f), 14.f, false);
 		UHorizontalBoxSlot* S = ModalActions->AddChildToHorizontalBox(DismissBtn);
 		S->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
 	}
 	{
 		UButton* ReturnBtn = MakeActionButton(Tree, TEXT("BtnFinishedReturnConfig"), TEXT("FinishedReturnConfigLabel"),
-			TEXT("返回配置界面"), CyanPrimaryBtnStyle(), TextTitle, FMargin(20.f, 8.f), 12.f, true);
+			TEXT("返回配置界面"), CyanPrimaryBtnStyle(), TextTitle, FMargin(20.f, 8.f), 14.f, true);
 		ModalActions->AddChildToHorizontalBox(ReturnBtn);
 	}
 	ModalBody->AddChildToVerticalBox(ModalActions);
@@ -1278,16 +1430,16 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 
 	{
 		UVerticalBoxSlot* S = StopBody->AddChildToVerticalBox(
-			MakeHudText(Tree, TEXT("StopConfirmTitle"), TEXT("结束或中断本次测试？"), 19.f,
+			MakeHudText(Tree, TEXT("StopConfirmTitle"), TEXT("结束或中断本次测试？"), 22.f,
 				ERuntimeFontWeight::Bold, FLinearColor::White,
-				ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 45));
+				ERuntimeFontRole::Display, 0.f, ERuntimeFontMat::Metallic, 36));
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
 	}
 	{
 		UVerticalBoxSlot* S = StopBody->AddChildToVerticalBox(
 			MakeHudText(Tree, TEXT("StopConfirmDesc"),
 				TEXT("请选择后续操作：「停止并返回配置」将中止仿真并直接回到参数配置界面；「结束运行并评估」将归档本次遥测与事件数据并进入评估界面。"),
-				12.5f, ERuntimeFontWeight::Regular, TextBody, ERuntimeFontRole::Sans, 540.f));
+				14.f, ERuntimeFontWeight::Regular, TextBody, ERuntimeFontRole::Sans, 540.f));
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 20.f));
 	}
 
@@ -1300,19 +1452,19 @@ void URuntimeHudWidget::PopulateDefaultWidgetTree(UWidgetTree* Tree)
 	}
 	{
 		UButton* CancelBtn = MakeActionButton(Tree, TEXT("BtnStopConfirmCancel"), TEXT("StopConfirmCancelLabel"),
-			TEXT("继续运行"), GhostStyle, TextBody, FMargin(16.f, 7.f), 11.5f, ERuntimeFontWeight::Medium);
+			TEXT("继续运行"), GhostStyle, TextBody, FMargin(16.f, 7.f), 13.5f, ERuntimeFontWeight::Medium);
 		UHorizontalBoxSlot* S = StopActions->AddChildToHorizontalBox(CancelBtn);
 		S->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
 	}
 	{
 		UButton* ReturnConfigBtn = MakeActionButton(Tree, TEXT("BtnStopConfirmReturnConfig"), TEXT("StopConfirmReturnConfigLabel"),
-			TEXT("停止并返回配置"), CyanPrimaryBtnStyle(), TextTitle, FMargin(16.f, 7.f), 11.5f, ERuntimeFontWeight::Medium);
+			TEXT("停止并返回配置"), CyanPrimaryBtnStyle(), TextTitle, FMargin(16.f, 7.f), 13.5f, ERuntimeFontWeight::Medium);
 		UHorizontalBoxSlot* S = StopActions->AddChildToHorizontalBox(ReturnConfigBtn);
 		S->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
 	}
 	{
 		UButton* YesBtn = MakeActionButton(Tree, TEXT("BtnStopConfirmYes"), TEXT("StopConfirmYesLabel"),
-			TEXT("结束运行并评估"), AmberStopBtnStyle(), TextAmber, FMargin(16.f, 7.f), 11.5f, ERuntimeFontWeight::Bold);
+			TEXT("结束运行并评估"), AmberStopBtnStyle(), TextAmber, FMargin(16.f, 7.f), 13.5f, ERuntimeFontWeight::Bold);
 		StopActions->AddChildToHorizontalBox(YesBtn);
 	}
 	StopBody->AddChildToVerticalBox(StopActions);
@@ -1469,6 +1621,21 @@ void URuntimeHudWidget::BindNamedWidgetsFromTree()
 	BindIfNull(ViewCardsRow, TEXT("ViewCardsRow"));
 	BindIfNull(BottomStatusText, TEXT("BottomStatusText"));
 
+	// Multi-view sensor feeds
+	BindIfNull(SegFullViewImage, TEXT("SegFullViewImage"));
+	BindIfNull(PipStripContainer, TEXT("PipStripContainer"));
+	BindIfNull(PipImageFront, TEXT("PipImageFront"));
+	BindIfNull(PipImageRear, TEXT("PipImageRear"));
+	BindIfNull(PipImageLeft, TEXT("PipImageLeft"));
+	BindIfNull(PipImageRight, TEXT("PipImageRight"));
+	BindIfNull(BevOrientBar, TEXT("BevOrientBar"));
+	BindIfNull(BtnBevUp, TEXT("BtnBevUp"));
+	BindIfNull(BtnBevRight, TEXT("BtnBevRight"));
+	BindIfNull(BtnBevDown, TEXT("BtnBevDown"));
+	BindIfNull(BtnBevLeft, TEXT("BtnBevLeft"));
+	BindIfNull(SensorModeBanner, TEXT("SensorModeBanner"));
+	BindIfNull(SensorModeBannerText, TEXT("SensorModeBannerText"));
+
 	// Finished & Stop confirmation modals
 	BindIfNull(FinishedModalOverlay, TEXT("FinishedModalOverlay"));
 	BindIfNull(FinishedTitleText, TEXT("FinishedTitleText"));
@@ -1507,6 +1674,10 @@ void URuntimeHudWidget::BindButtonDelegates()
 	WIRE_HUD_BTN(BtnToggleRoute, &URuntimeHudWidget::HandleToggleRoute);
 	WIRE_HUD_BTN(BtnCycleRenderer, &URuntimeHudWidget::HandleCycleRenderer);
 	WIRE_HUD_BTN(BtnCycleCamera, &URuntimeHudWidget::HandleCycleCamera);
+	WIRE_HUD_BTN(BtnBevUp, &URuntimeHudWidget::HandleBevUp);
+	WIRE_HUD_BTN(BtnBevRight, &URuntimeHudWidget::HandleBevRight);
+	WIRE_HUD_BTN(BtnBevDown, &URuntimeHudWidget::HandleBevDown);
+	WIRE_HUD_BTN(BtnBevLeft, &URuntimeHudWidget::HandleBevLeft);
 	WIRE_HUD_BTN(BtnTogglePause, &URuntimeHudWidget::HandleTogglePause);
 	WIRE_HUD_BTN(BtnReturnConfig, &URuntimeHudWidget::HandleReturnConfig);
 	WIRE_HUD_BTN(BtnStopRun, &URuntimeHudWidget::HandleStopRun);
@@ -1625,11 +1796,12 @@ void URuntimeHudWidget::UpdateLiveState(const FRuntimeHudSnapshot& Snapshot)
 		BtnStopRun->SetIsEnabled(!Snapshot.bStopping);
 	}
 
-	// Sync 7-view dock selection when camera mode changed externally
+	// Sync 6-view dock selection when camera mode changed externally
 	if (Snapshot.CameraMode != ActiveCameraMode)
 	{
-		ActiveCameraMode = FMath::Clamp(Snapshot.CameraMode, 0, 6);
+		ActiveCameraMode = FMath::Clamp(Snapshot.CameraMode, 0, 5);
 		RebuildViewCards();
+		RefreshCameraOverlayVisibility();
 	}
 
 	// ---- Card 02: Core Driving Gauge ---- //
@@ -1815,6 +1987,68 @@ void URuntimeHudWidget::UpdateEvents(const TArray<FSessionEventItem>& InEvents)
 	RebuildEventRows();
 }
 
+void URuntimeHudWidget::SetRuntimeSensorFeeds(UTexture* CamFront, UTexture* CamRear, UTexture* CamLeft,
+	UTexture* CamRight, UTexture* SegTex, int32 LidarPoints, int32 LidarTotalPoints)
+{
+	auto BindTex = [](UImage* Img, UTexture* Tex)
+	{
+		if (Img != nullptr && Tex != nullptr && Img->GetBrush().GetResourceObject() != Tex)
+		{
+			Img->SetBrushResourceObject(Tex);
+		}
+	};
+
+	const bool bBev = (ActiveCameraMode == 2);
+	const bool bQuad = (ActiveCameraMode == 3);
+	const bool bLidar = (ActiveCameraMode == 4);
+	const bool bSeg = (ActiveCameraMode == 5);
+
+	if (BevOrientBar != nullptr)
+	{
+		BevOrientBar->SetVisibility(bBev ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (PipStripContainer != nullptr)
+	{
+		PipStripContainer->SetVisibility(bQuad ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (bQuad)
+	{
+		BindTex(PipImageFront, CamFront);
+		BindTex(PipImageRear, CamRear);
+		BindTex(PipImageLeft, CamLeft);
+		BindTex(PipImageRight, CamRight);
+	}
+
+	if (SegFullViewImage != nullptr)
+	{
+		const bool bShowSeg = bSeg && (SegTex != nullptr);
+		SegFullViewImage->SetVisibility(bShowSeg ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		if (bShowSeg)
+		{
+			BindTex(SegFullViewImage, SegTex);
+		}
+	}
+
+	if (SensorModeBanner != nullptr)
+	{
+		SensorModeBanner->SetVisibility((bLidar || bSeg) ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		if (SensorModeBannerText != nullptr)
+		{
+			if (bLidar)
+			{
+				SensorModeBannerText->SetText(FText::FromString(FString::Printf(
+					TEXT("CARLA LiDAR 32-CH · 50m · 实时点云：%d / %d pts  |  蓝=地面  青=障碍/车辆  琥珀=高反射/建筑"),
+					LidarPoints, LidarTotalPoints)));
+			}
+			else if (bSeg)
+			{
+				SensorModeBannerText->SetText(FText::FromString(
+					TEXT("SEG 语义分割 · CityScapes  |  紫=道路  粉=人行道  蓝=车辆  红=行人  绿=植被  灰=建筑  天蓝=天空")));
+			}
+		}
+	}
+}
+
 void URuntimeHudWidget::AppendCopilotMessage(const FString& RoleLabel, const FString& Message, bool bIsUser)
 {
 	if (CopilotChatListBox == nullptr || WidgetTree == nullptr)
@@ -1829,10 +2063,10 @@ void URuntimeHudWidget::AppendCopilotMessage(const FString& RoleLabel, const FSt
 	UVerticalBox* Col = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Bubble->SetContent(Col);
 
-	Col->AddChildToVerticalBox(MakeHudText(WidgetTree, NAME_None, RoleLabel, 10.5f, true,
+	Col->AddChildToVerticalBox(MakeHudText(WidgetTree, NAME_None, RoleLabel, 12.5f, true,
 		bIsUser ? HoloHex(103, 232, 249, 1.0f) : HoloHex(45, 212, 191, 1.0f), ERuntimeFontRole::Mono));
 	if (UVerticalBoxSlot* MS = Col->AddChildToVerticalBox(MakeHudText(WidgetTree, NAME_None, Message,
-		11.5f, false, HoloHex(207, 227, 242, 1.0f), ERuntimeFontRole::Sans, 326.f)))
+		13.5f, false, HoloHex(207, 227, 242, 1.0f), ERuntimeFontRole::Sans, 332.f)))
 	{
 		MS->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
 	}
@@ -1945,14 +2179,14 @@ void URuntimeHudWidget::RefreshLeftTabState()
 	if (BtnTabEvents != nullptr) { BtnTabEvents->SetStyle(TabBtnStyle(!bCopilot)); }
 	if (TabCopilotLabel != nullptr)
 	{
-		TabCopilotLabel->SetFont(HoloFont(ERuntimeFontRole::Sans, 12.f,
+		TabCopilotLabel->SetFont(HoloFont(ERuntimeFontRole::Sans, 14.f,
 			bCopilot ? ERuntimeFontWeight::Bold : ERuntimeFontWeight::Medium));
 		TabCopilotLabel->SetColorAndOpacity(FSlateColor(
 			bCopilot ? HoloHex(255, 255, 255, 1.0f) : HoloHex(194, 220, 240, 1.0f)));
 	}
 	if (TabEventsLabel != nullptr)
 	{
-		TabEventsLabel->SetFont(HoloFont(ERuntimeFontRole::Sans, 12.f,
+		TabEventsLabel->SetFont(HoloFont(ERuntimeFontRole::Sans, 14.f,
 			!bCopilot ? ERuntimeFontWeight::Bold : ERuntimeFontWeight::Medium));
 		TabEventsLabel->SetColorAndOpacity(FSlateColor(
 			!bCopilot ? HoloHex(255, 255, 255, 1.0f) : HoloHex(194, 220, 240, 1.0f)));
@@ -1971,9 +2205,24 @@ void URuntimeHudWidget::RefreshLeftTabState()
 
 void URuntimeHudWidget::RefreshEventFilterButtons()
 {
-	if (BtnEventFilterAll != nullptr) { BtnEventFilterAll->SetStyle(WeatherChipStyle(ActiveEventFilter == 0)); }
-	if (BtnEventFilterWarn != nullptr) { BtnEventFilterWarn->SetStyle(WeatherChipStyle(ActiveEventFilter == 1)); }
-	if (BtnEventFilterSys != nullptr) { BtnEventFilterSys->SetStyle(WeatherChipStyle(ActiveEventFilter == 2)); }
+	auto ApplyChip = [](UButton* Btn, bool bActive)
+	{
+		if (Btn == nullptr)
+		{
+			return;
+		}
+		Btn->SetStyle(WeatherChipStyle(bActive));
+		if (UTextBlock* Label = Cast<UTextBlock>(Btn->GetContent()))
+		{
+			Label->SetColorAndOpacity(FSlateColor(
+				bActive ? HoloHex(238, 248, 255, 1.0f) : HoloHex(143, 178, 204, 1.0f)));
+			Label->SetFont(HoloFont(ERuntimeFontRole::Sans, 13.f,
+				bActive ? ERuntimeFontWeight::Bold : ERuntimeFontWeight::Regular));
+		}
+	};
+	ApplyChip(BtnEventFilterAll, ActiveEventFilter == 0);
+	ApplyChip(BtnEventFilterWarn, ActiveEventFilter == 1);
+	ApplyChip(BtnEventFilterSys, ActiveEventFilter == 2);
 }
 
 void URuntimeHudWidget::RebuildWeatherChips()
@@ -1994,13 +2243,13 @@ void URuntimeHudWidget::RebuildWeatherChips()
 		Chip->OnRuntimeWeatherClicked.BindUObject(this, &URuntimeHudWidget::HandleWeatherChipClicked);
 
 		UTextBlock* Label = MakeHudText(WidgetTree, NAME_None,
-			Info.Name.IsEmpty() ? Info.Id : Info.Name, 11.5f,
+			Info.Name.IsEmpty() ? Info.Id : Info.Name, 13.f,
 			bSelected ? ERuntimeFontWeight::Bold : ERuntimeFontWeight::Medium,
 			bSelected ? HoloHex(255, 255, 255, 1.0f) : HoloHex(207, 227, 242, 1.0f));
 		Chip->SetContent(Label);
 		if (UButtonSlot* BtnSlot = Cast<UButtonSlot>(Chip->GetContentSlot()))
 		{
-			BtnSlot->SetPadding(FMargin(11.f, 6.f));
+			BtnSlot->SetPadding(FMargin(9.f, 6.f));
 		}
 		WeatherChipsBox->AddChildToWrapBox(Chip);
 	}
@@ -2042,12 +2291,12 @@ void URuntimeHudWidget::RebuildEventRows()
 		const FString HeaderStr = FString::Printf(TEXT("[%s] %s"),
 			*FormatClock(Ev.SimTime), *EventTypeLabel(Ev.Type));
 		RowCol->AddChildToVerticalBox(MakeHudText(WidgetTree, NAME_None, HeaderStr,
-			11.5f, true, Accent, ERuntimeFontRole::Mono));
+			13.5f, true, Accent, ERuntimeFontRole::Mono));
 
 		if (!Ev.Detail.IsEmpty())
 		{
 			if (UVerticalBoxSlot* DS = RowCol->AddChildToVerticalBox(MakeHudText(WidgetTree, NAME_None, Ev.Detail,
-				10.8f, false, HoloHex(194, 220, 240, 1.0f), ERuntimeFontRole::Sans, 332.f)))
+				12.8f, false, HoloHex(194, 220, 240, 1.0f), ERuntimeFontRole::Sans, 336.f)))
 			{
 				DS->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
 			}
@@ -2073,19 +2322,23 @@ void URuntimeHudWidget::RebuildViewCards()
 	}
 	ViewCardsRow->ClearChildren();
 
-	for (int32 i = 0; i < 7; ++i)
+	for (int32 i = 0; i < 6; ++i)
 	{
 		const FViewCardSpec& Spec = GViewCardSpecs[i];
 		const bool bSelected = (Spec.Index == ActiveCameraMode);
 
 		USizeBox* CardSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		CardSize->SetWidthOverride(136.f);
-		CardSize->SetHeightOverride(76.f);
+		CardSize->SetWidthOverride(172.f);
+		CardSize->SetHeightOverride(92.f);
 
 		URuntimeViewCardButton* CardBtn = WidgetTree->ConstructWidget<URuntimeViewCardButton>(
 			URuntimeViewCardButton::StaticClass());
 		CardBtn->ViewIndex = Spec.Index;
 		CardBtn->SetStyle(ViewCardBtnStyle(bSelected));
+		CardBtn->SetCursor(EMouseCursor::Hand);
+		CardBtn->IsFocusable = false;
+		CardBtn->SetToolTipText(FText::FromString(FString::Printf(
+			TEXT("切换至 %s · %s  [快捷键 %d]"), Spec.Code, Spec.Subtitle, i + 1)));
 		CardBtn->OnRuntimeViewClicked.BindUObject(this, &URuntimeHudWidget::HandleViewCardClicked);
 
 		UOverlay* CardOverlay = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
@@ -2097,10 +2350,15 @@ void URuntimeHudWidget::RebuildViewCards()
 			BS->SetVerticalAlignment(VAlign_Fill);
 		}
 
-		// Layer 0: Static 2x thumbnail texture (zero SceneCapture2D cost)
-		const FString AssetPath = FString::Printf(
-			TEXT("/Game/TestPlatform/UI/Holo/ViewThumbs/%s.%s"), Spec.AssetKey, Spec.AssetKey);
-		if (UTexture2D* ThumbTex = LoadObject<UTexture2D>(nullptr, *AssetPath))
+		// Layer 0: Static 2x thumbnail texture cached across camera switches (zero LoadObject churn)
+		static TWeakObjectPtr<UTexture2D> CachedViewThumbs[6];
+		if (!CachedViewThumbs[i].IsValid())
+		{
+			const FString AssetPath = FString::Printf(
+				TEXT("/Game/TestPlatform/UI/Holo/ViewThumbs/%s.%s"), Spec.AssetKey, Spec.AssetKey);
+			CachedViewThumbs[i] = LoadObject<UTexture2D>(nullptr, *AssetPath);
+		}
+		if (UTexture2D* ThumbTex = CachedViewThumbs[i].Get())
 		{
 			UImage* ThumbImg = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
 			ThumbImg->SetBrushFromTexture(ThumbTex, false);
@@ -2118,22 +2376,22 @@ void URuntimeHudWidget::RebuildViewCards()
 		UBorder* LabelVeil = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 		LabelVeil->SetBrush(TestPlatformUi::ColorBrush(HoloHex(4, 11, 22, bSelected ? 0.72f : 0.82f)));
 		LabelVeil->SetBrushColor(FLinearColor::White);
-		LabelVeil->SetPadding(FMargin(7.f, 3.f));
+		LabelVeil->SetPadding(FMargin(8.f, 4.f));
 
 		UHorizontalBox* LabelRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		LabelVeil->SetContent(LabelRow);
 		{
 			UHorizontalBoxSlot* S = LabelRow->AddChildToHorizontalBox(MakeHudText(WidgetTree, NAME_None,
-				Spec.Code, 10.5f, ERuntimeFontWeight::Bold,
+				Spec.Code, 14.5f, ERuntimeFontWeight::Bold,
 				bSelected ? HoloHex(255, 255, 255, 1.0f) : HoloHex(194, 220, 240, 1.0f),
 				ERuntimeFontRole::Display, 0.f,
-				bSelected ? ERuntimeFontMat::Metallic : ERuntimeFontMat::None, 30));
+				bSelected ? ERuntimeFontMat::Metallic : ERuntimeFontMat::None, 12));
 			S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 			S->SetVerticalAlignment(VAlign_Center);
 		}
 		{
 			UHorizontalBoxSlot* S = LabelRow->AddChildToHorizontalBox(MakeHudText(WidgetTree, NAME_None,
-				Spec.Subtitle, 9.25f,
+				Spec.Subtitle, 13.f,
 				bSelected ? ERuntimeFontWeight::Medium : ERuntimeFontWeight::Regular,
 				bSelected ? HoloHex(103, 232, 249, 1.0f) : HoloHex(143, 178, 204, 1.0f),
 				ERuntimeFontRole::Sans));
@@ -2209,7 +2467,7 @@ void URuntimeHudWidget::SubmitCopilotPrompt(const FString& Prompt)
 		Reply = FString::Printf(TEXT("地图 %s · 车速 %.1f km/h · 交通流 %d 车 / %d 行人 · 当前视角 %s。"),
 			S.MapId.IsEmpty() ? TEXT("未加载") : *S.MapId,
 			FMath::Max(0.f, S.SpeedKmh), S.TrafficCount, S.WalkerCount,
-			GViewCardSpecs[FMath::Clamp(ActiveCameraMode, 0, 6)].Code);
+			GViewCardSpecs[FMath::Clamp(ActiveCameraMode, 0, 5)].Code);
 	}
 	AppendCopilotMessage(TEXT("AI 智驾助手"), Reply, false);
 }
@@ -2372,10 +2630,59 @@ void URuntimeHudWidget::HandleWeatherChipClicked(const FString& WeatherId)
 	OnSelectWeather.ExecuteIfBound(WeatherId);
 }
 
+void URuntimeHudWidget::RefreshBevOrientButtons()
+{
+	auto ApplyChip = [](UButton* Btn, bool bActive)
+	{
+		if (Btn == nullptr)
+		{
+			return;
+		}
+		Btn->SetStyle(WeatherChipStyle(bActive));
+		if (UTextBlock* Label = Cast<UTextBlock>(Btn->GetContent()))
+		{
+			Label->SetColorAndOpacity(FSlateColor(
+				bActive ? HoloHex(238, 248, 255, 1.0f) : HoloHex(143, 178, 204, 1.0f)));
+			Label->SetFont(HoloFont(ERuntimeFontRole::Sans, 13.f,
+				bActive ? ERuntimeFontWeight::Bold : ERuntimeFontWeight::Regular));
+		}
+	};
+	ApplyChip(BtnBevUp, ActiveBevOrient == 0);
+	ApplyChip(BtnBevRight, ActiveBevOrient == 1);
+	ApplyChip(BtnBevDown, ActiveBevOrient == 2);
+	ApplyChip(BtnBevLeft, ActiveBevOrient == 3);
+}
+
+void URuntimeHudWidget::RefreshCameraOverlayVisibility()
+{
+	if (BevOrientBar != nullptr)
+	{
+		BevOrientBar->SetVisibility(ActiveCameraMode == 2 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (ActiveCameraMode != 3 && PipStripContainer != nullptr)
+	{
+		PipStripContainer->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (ActiveCameraMode != 5 && SegFullViewImage != nullptr)
+	{
+		SegFullViewImage->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (ActiveCameraMode != 4 && ActiveCameraMode != 5 && SensorModeBanner != nullptr)
+	{
+		SensorModeBanner->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void URuntimeHudWidget::HandleBevUp() { ActiveBevOrient = 0; RefreshBevOrientButtons(); OnSelectBevOrient.ExecuteIfBound(0); }
+void URuntimeHudWidget::HandleBevRight() { ActiveBevOrient = 1; RefreshBevOrientButtons(); OnSelectBevOrient.ExecuteIfBound(1); }
+void URuntimeHudWidget::HandleBevDown() { ActiveBevOrient = 2; RefreshBevOrientButtons(); OnSelectBevOrient.ExecuteIfBound(2); }
+void URuntimeHudWidget::HandleBevLeft() { ActiveBevOrient = 3; RefreshBevOrientButtons(); OnSelectBevOrient.ExecuteIfBound(3); }
+
 void URuntimeHudWidget::HandleViewCardClicked(int32 ViewIndex)
 {
-	ActiveCameraMode = FMath::Clamp(ViewIndex, 0, 6);
+	ActiveCameraMode = FMath::Clamp(ViewIndex, 0, 5);
 	RebuildViewCards();
+	RefreshCameraOverlayVisibility();
 	if (CycleCameraLabel != nullptr)
 	{
 		CycleCameraLabel->SetText(FText::FromString(CameraModeLabel(ActiveCameraMode)));

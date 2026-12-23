@@ -112,7 +112,8 @@ def preview_map(config: dict = Body(...)):
         try:
             current = session_runner.manager.current()
             if current is not None and current.state in (
-                    "preview", "preview_loading", "running", "error", "created"):
+                    "preview", "preview_loading", "running", "paused", "stopping",
+                    "error", "created"):
                 try:
                     current.destroy()
                 except Exception:  # noqa: BLE001  (never block the new map on cleanup)
@@ -207,6 +208,24 @@ def resume_session(session_id: str):
         return session_runner.manager.get(session_id).resume()
     except session_runner.SessionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{session_id}/lidar")
+def set_session_lidar(session_id: str, payload: dict):
+    try:
+        session = session_runner.manager.get(session_id)
+    except session_runner.SessionError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return session.set_lidar_enabled(bool((payload or {}).get("enabled", False)))
+
+
+@router.get("/{session_id}/lidar")
+def get_session_lidar(session_id: str):
+    try:
+        session = session_runner.manager.get(session_id)
+    except session_runner.SessionError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return session.get_lidar_snapshot()
 
 
 @router.post("/{session_id}/stop")

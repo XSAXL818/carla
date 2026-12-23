@@ -285,7 +285,8 @@ void FPreviewCameraRig::Tick(float DeltaSeconds)
 		const float Eased = EaseInOutCubic(Alpha);
 		// the ego moves during the transition, so ease toward its *current* pose
 		CurrentLocation = FMath::Lerp(TransitionFromLocation, FollowLocation, Eased);
-		CurrentRotation = FMath::Lerp(TransitionFromRotation, FollowRotation, Eased);
+		CurrentRotation = FQuat::Slerp(
+			TransitionFromRotation.Quaternion(), FollowRotation.Quaternion(), Eased).Rotator();
 		if (Alpha >= 1.f)
 		{
 			Mode = EMode::Follow;
@@ -298,9 +299,20 @@ void FPreviewCameraRig::Tick(float DeltaSeconds)
 		{
 			break;
 		}
-		const float Blend = 1.f - FMath::Pow(1.f - FollowSmoothing, DeltaSeconds * 60.f);
-		CurrentLocation = FMath::Lerp(CurrentLocation, FollowLocation, Blend);
-		CurrentRotation = FMath::Lerp(CurrentRotation, FollowRotation, Blend);
+		if (bTightFollow)
+		{
+			CurrentLocation = FollowLocation;
+			CurrentRotation = FollowRotation;
+		}
+		else
+		{
+			const float SafeDt = FMath::Clamp(DeltaSeconds, 0.f, 0.1f);
+			const float PosBlend = 1.f - FMath::Exp(-14.f * SafeDt);
+			const float RotBlend = 1.f - FMath::Exp(-8.f * SafeDt);
+			CurrentLocation = FMath::Lerp(CurrentLocation, FollowLocation, PosBlend);
+			CurrentRotation = FQuat::Slerp(
+				CurrentRotation.Quaternion(), FollowRotation.Quaternion(), RotBlend).Rotator();
+		}
 		break;
 	}
 	case EMode::Preview:

@@ -34,6 +34,9 @@ public:
 	/** Live ego pose (from /sessions/current cameras.follow). */
 	void SetFollowPose(const FVector& Location, const FRotator& Rotation);
 
+	/** When true, Follow mode locks directly to FollowPose with zero lag (cockpit/hood cameras). */
+	void SetFollowTight(bool bTight) { bTightFollow = bTight; }
+
 	/** Live ego world location (cm) and yaw (deg) for the 360° vehicle inspection orbit. */
 	void SetVehicleInspectTarget(const FVector& EgoLocationCm, float EgoYawDeg);
 
@@ -87,6 +90,7 @@ private:
 	FVector FollowLocation = FVector::ZeroVector;
 	FRotator FollowRotation = FRotator::ZeroRotator;
 	bool bHasFollow = false;
+	bool bTightFollow = false;
 
 	FVector InspectTargetCm = FVector::ZeroVector;
 	float InspectBaseYawDeg = 0.f;

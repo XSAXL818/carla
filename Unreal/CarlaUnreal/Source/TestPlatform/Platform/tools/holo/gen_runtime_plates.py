@@ -262,13 +262,12 @@ def main() -> None:
 
     plates = {
         "T_RuntimeHeader.png": draw_runtime_header(1920, 86),
-        "T_RuntimeTopBarB.png": draw_top_bar_variant_b(1920, 66),
         "T_RuntimeCardLeft.png": draw_holo_card(808, 1720, chamfer=30, bracket_len=56),
         "T_RuntimeCard02.png": draw_holo_card(808, 536, chamfer=28, bracket_len=46),
         "T_RuntimeCard03.png": draw_holo_card(808, 692, chamfer=28, bracket_len=46),
         "T_RuntimeCard04.png": draw_holo_card(808, 440, chamfer=28, bracket_len=46),
         "T_RuntimeBottomDock.png": draw_holo_card(
-            2064, 192, chamfer=28,
+            2224, 224, chamfer=28,
             fill_top=(5, 14, 28, 224), fill_bot=(3, 10, 20, 236),
             grid_step=0, bracket_len=52,
         ),

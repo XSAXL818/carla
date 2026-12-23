@@ -642,8 +642,18 @@ void STestPlatformUI::SetRunExpanded(bool bExpanded)
 	// and the camera keeps following it.
 	if (bExpanded)
 	{
-		SetStatus(LOCTEXT("ConfigLocked",
-			"运行中 · 配置已锁定（返回配置只切换显示，会话仍在运行；停止请用「停止」）").ToString());
+		const bool bSessionActive = Session.IsRunning()
+			|| Session.State == TEXT("paused")
+			|| Session.State == TEXT("stopping");
+		if (bSessionActive)
+		{
+			SetStatus(LOCTEXT("ConfigLocked",
+				"运行中 · 配置已锁定（返回配置只切换显示，会话仍在运行；停止请用「停止」）").ToString());
+		}
+		else
+		{
+			SetStatus(LOCTEXT("RunEnded", "运行已结束，配置已解锁").ToString());
+		}
 	}
 	if (bChanged)
 	{
@@ -2911,65 +2921,53 @@ void STestPlatformUI::BeginBackendPreviewMap(TFunction<void(bool)> Done)
 	{
 		OnPreviewRequest(Config.MapId);
 	}
-	Api->PreviewMap(Config, [this, Done](bool bOk, const FSessionStatus& Status, const FString& Error)
+	TWeakPtr<STestPlatformUI> WeakSelf = SharedThis(this);
+	Api->PreviewMap(Config, [WeakSelf, Done](bool bOk, const FSessionStatus& Status, const FString& Error)
 	{
-		// POST /sessions/preview_map answers as soon as the backend has *started*
-		// the world load: preview_async sets state=preview_loading and returns
-		// immediately, because client.load_world blocks the simulator for tens of
-		// seconds. Treating that ack as "loaded" was the whole of the first-click
-		// failure after a stop: the click ran straight on to /start, which pushes
-		// the algorithm parameters, and the backend refuses that while it is
-		// loading ("当前状态 preview_loading 不能改算法参数"). The second click
-		// then worked because by then the load had finished. So the click now
-		// completes on the poll that reports `preview` (see SetSessionStatus /
-		// CompletePendingLoad), never on the ack.
-		// The answer names the session this request created. The module needs
-		// that id to attribute an error: the session this request replaced dies
-		// in `error` when it is destroyed, and that late error must not be
-		// taken for a failure of this request (B8).
-		if (bOk && Status.bValid && OnPreviewSessionAck)
+		TSharedPtr<STestPlatformUI> Self = WeakSelf.Pin();
+		if (!Self.IsValid())
 		{
-			OnPreviewSessionAck(Status);
+			return;
+		}
+		if (bOk && Status.bValid && Self->OnPreviewSessionAck)
+		{
+			Self->OnPreviewSessionAck(Status);
 		}
 		const bool bStillLoading = bOk && Status.bValid
 			&& Status.State == TEXT("preview_loading");
-		// A newer map selection supersedes this load entirely; its queued load
-		// starts below and this click honestly reports "not entered".
-		const bool bSuperseded = !QueuedMapId.IsEmpty();
+		const bool bSuperseded = !Self->QueuedMapId.IsEmpty();
 		if (bStillLoading && !bSuperseded)
 		{
-			PendingLoadSessionId = Status.Id;
-			PendingLoadMapId = Config.MapId;
-			PendingLoadDone = Done;
-			// The 300 s "never stay in loading forever" guard now measures the
-			// load itself, not the round trip of the request that started it.
-			LoadStartedAt = FPlatformTime::Seconds();
-			LastPendingLoadContactAt = LoadStartedAt;
-			SetStatus(FString::Printf(TEXT("正在加载地图 %s …"), *Config.MapId));
+			Self->PendingLoadSessionId = Status.Id;
+			Self->PendingLoadMapId = Self->Config.MapId;
+			Self->PendingLoadDone = Done;
+			Self->LoadStartedAt = FPlatformTime::Seconds();
+			Self->LastPendingLoadContactAt = Self->LoadStartedAt;
+			Self->SetStatus(FString::Printf(TEXT("正在加载地图 %s …"), *Self->Config.MapId));
 			UE_LOG(LogTestPlatformUI, Log,
 				TEXT("load ack: session %s is preview_loading, waiting for the world before starting (map %s)"),
-				*Status.Id, *Config.MapId);
+				*Status.Id, *Self->Config.MapId);
 			GLog->Flush();
 			return;
 		}
-		bLoadingMap = false;
-		bBusy = false;
-		LoadBlockTo = FPlatformTime::Seconds();
-		SyncCarlaProbeWindow();
-		if (LoadingBox.IsValid())
+		Self->bLoadingMap = false;
+		Self->bBusy = false;
+		Self->LoadBlockTo = FPlatformTime::Seconds();
+		Self->SyncCarlaProbeWindow();
+		if (Self->LoadingBox.IsValid())
 		{
-			LoadingBox->SetVisibility(EVisibility::Collapsed);
+			Self->LoadingBox->SetVisibility(EVisibility::Collapsed);
 		}
 		if (bSuperseded)
 		{
-			const FString Next = QueuedMapId;
-			QueuedMapId.Reset();
-			if (Next != this->Config.MapId)
+			const FString Next = Self->QueuedMapId;
+			Self->QueuedMapId.Reset();
+			if (Next != Self->Config.MapId)
 			{
-				this->Config.MapId = Next;
-				this->RebuildMapRows();
+				Self->Config.MapId = Next;
+				Self->RebuildMapRows();
 			}
-			this->LoadSelectedMap(nullptr);
+			Self->LoadSelectedMap(nullptr);
 			if (Done)
 			{
 				Done(false);
@@ -2978,22 +2976,19 @@ void STestPlatformUI::BeginBackendPreviewMap(TFunction<void(bool)> Done)
 		}
 		if (bOk)
 		{
-			Session = Status;
-			SessionId = Status.Id;
-			SessionMapId = Config.MapId;
-			SetStatus(FString::Printf(TEXT("已加载 %s，点“进入 CARLA 世界”开始运行"), *Config.MapId));
-			RebuildSummary();
+			Self->Session = Status;
+			Self->SessionId = Status.Id;
+			Self->SessionMapId = Self->Config.MapId;
+			Self->SetStatus(FString::Printf(TEXT("已加载 %s，点“进入 CARLA 世界”开始运行"), *Self->Config.MapId));
+			Self->RebuildSummary();
 		}
 		else
 		{
-			// The load never started (bad map id, backend gone): no world change
-			// for this map is coming, so the module drops it as the expected
-			// preview and only a live, requested one can keep the panel armed.
-			if (OnPreviewFailed)
+			if (Self->OnPreviewFailed)
 			{
-				OnPreviewFailed();
+				Self->OnPreviewFailed();
 			}
-			SetStatus(FString::Printf(TEXT("加载地图失败：%s"), *Error), true);
+			Self->SetStatus(FString::Printf(TEXT("加载地图失败：%s"), *Error), true);
 		}
 		if (Done)
 		{
@@ -3084,11 +3079,12 @@ void STestPlatformUI::OnPrimaryClicked()
 	// entering the world: make sure the selected map is the one that is loaded
 	if (SessionId.IsEmpty() || SessionMapId != Config.MapId || !Session.IsPreviewing())
 	{
-		LoadSelectedMap([this](bool bOk)
+		TWeakPtr<STestPlatformUI> WeakSelf = SharedThis(this);
+		LoadSelectedMap([WeakSelf](bool bOk)
 		{
-			if (bOk)
+			if (TSharedPtr<STestPlatformUI> Self = WeakSelf.Pin(); Self.IsValid() && bOk)
 			{
-				StartSessionNow();
+				Self->StartSessionNow();
 			}
 		});
 		return;
@@ -3098,11 +3094,12 @@ void STestPlatformUI::OnPrimaryClicked()
 
 void STestPlatformUI::BeginLoadAndStart()
 {
-	LoadSelectedMap([this](bool bOk)
+	TWeakPtr<STestPlatformUI> WeakSelf = SharedThis(this);
+	LoadSelectedMap([WeakSelf](bool bOk)
 	{
-		if (bOk)
+		if (TSharedPtr<STestPlatformUI> Self = WeakSelf.Pin(); Self.IsValid() && bOk)
 		{
-			StartSessionNow();
+			Self->StartSessionNow();
 		}
 	});
 }
@@ -3116,37 +3113,39 @@ void STestPlatformUI::StartSessionNow()
 	}
 	bBusy = true;
 	SetStatus(LOCTEXT("Starting", "启动主车…").ToString());
-	// The session config was posted when the map was previewed, and /start builds
-	// the agent from *that* copy: parameter edits made after the preview would be
-	// invisible to it. Push the current parameter block first, so what starts is
-	// what the panel shows. A failed push is reported, never silently skipped --
-	// starting with stale parameters and calling it success is the bug this
-	// whole change exists to remove.
+	TWeakPtr<STestPlatformUI> WeakSelf = SharedThis(this);
 	Api->SetAlgorithm(SessionId, Config,
-		[this](bool bOk, const FString& Error)
+		[WeakSelf](bool bOk, const FString& Error)
 	{
-		if (!bOk)
+		TSharedPtr<STestPlatformUI> Self = WeakSelf.Pin();
+		if (!Self.IsValid())
 		{
-			bBusy = false;
-			SetStatus(FString::Printf(TEXT("启动失败：参数未能下发（%s）"), *Error), true);
 			return;
 		}
-		Api->StartSession(SessionId,
-			[this](bool bStarted, const FSessionStatus& Status, const FString& StartError)
+		if (!bOk)
 		{
-			bBusy = false;
+			Self->bBusy = false;
+			Self->SetStatus(FString::Printf(TEXT("启动失败：参数未能下发（%s）"), *Error), true);
+			return;
+		}
+		Self->Api->StartSession(Self->SessionId,
+			[WeakSelf](bool bStarted, const FSessionStatus& Status, const FString& StartError)
+		{
+			TSharedPtr<STestPlatformUI> InnerSelf = WeakSelf.Pin();
+			if (!InnerSelf.IsValid())
+			{
+				return;
+			}
+			InnerSelf->bBusy = false;
 			if (bStarted)
 			{
-				Session = Status;
-				// The panel stays up in its minimal state (top bar + run bar); the
-				// world takes the screen behind it. Hiding the whole panel here is
-				// what left a running session with no way to stop it (F1).
-				SetSessionRunning(true);
-				SetStatus(LOCTEXT("Running3", "运行中").ToString());
+				InnerSelf->Session = Status;
+				InnerSelf->SetSessionRunning(true);
+				InnerSelf->SetStatus(LOCTEXT("Running3", "运行中").ToString());
 			}
 			else
 			{
-				SetStatus(FString::Printf(TEXT("启动失败：%s"), *StartError), true);
+				InnerSelf->SetStatus(FString::Printf(TEXT("启动失败：%s"), *StartError), true);
 			}
 		});
 	});
@@ -3162,20 +3161,18 @@ void STestPlatformUI::StopSessionNow()
 	bStopArmed = false;
 	SetSessionStopping(true);
 	SetStatus(LOCTEXT("Stopping", "停止中…").ToString());
-	Api->StopSession(SessionId, [this](bool bOk, const FSessionStatus& Status, const FString& Error)
+	TWeakPtr<STestPlatformUI> WeakSelf = SharedThis(this);
+	Api->StopSession(SessionId, [WeakSelf](bool bOk, const FSessionStatus& Status, const FString& Error)
 	{
-		bBusy = false;
-		Session = Status;
-		// Run mode ends here and the config screen comes back. The module's own
-		// restore path (HandleSessionState) does the same on a polled `stopped`,
-		// so the panel returns whether the stop came from this button or from the
-		// backend ending the run by itself (arrival / max_duration_s).
-		SetSessionRunning(false);
-		// No export verb in the panel: the backend writes the run's files as the
-		// session ends (session_runner._export), and the result page downloads them
-		// from /sessions/<id>/*.csv|json. The status line says where they land, not
-		// that a button exported them.
-		SetStatus(bOk
+		TSharedPtr<STestPlatformUI> Self = WeakSelf.Pin();
+		if (!Self.IsValid())
+		{
+			return;
+		}
+		Self->bBusy = false;
+		Self->Session = Status;
+		Self->SetSessionRunning(false);
+		Self->SetStatus(bOk
 			? LOCTEXT("Stopped", "已停止，结果写在 runs/<session_id>/").ToString()
 			: FString::Printf(TEXT("停止失败：%s"), *Error), !bOk);
 	});

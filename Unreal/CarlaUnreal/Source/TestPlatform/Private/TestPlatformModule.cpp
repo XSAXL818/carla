@@ -2,6 +2,7 @@
 
 #include "RacingLineActor.h"
 #include "RouteHintActor.h"
+#include "SEvaluationReportView.h"
 #include "STestPlatformUI.h"
 #include "TestPlatformApi.h"
 #include "TestPlatformHoloHost.h"
@@ -9,12 +10,20 @@
 #include "TestPlatformSettings.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "CollisionQueryParams.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
+#include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/Texture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInterface.h"
+#include "TextureResource.h"
 #include "EngineUtils.h"
 #include "GenericPlatform/GenericWindow.h"
 #include "Framework/Application/SlateApplication.h"
@@ -430,6 +439,7 @@ void FTestPlatformModule::StartupModule()
 {
 	UE_LOG(LogTestPlatform, Log, TEXT("CARLA test platform runtime module started"));
 	GModuleInstance = this;
+	ModuleAlive = MakeShared<TAtomic<bool>>(true);
 
 	// Bypass any local system HTTP proxy (e.g. 127.0.0.1:11888 VPN/Clash) for
 	// loopback backend requests so GET /sessions/current & POST /ego talk
@@ -806,6 +816,7 @@ void FTestPlatformModule::OnPIEEnded(UGameInstance* EndedInstance)
 		HoloHost->Detach();
 		HoloHost.Reset();
 	}
+	DestroySensorRig(/*bNotifyBackend=*/false);
 	if (UI.IsValid())
 	{
 		UI->ReleaseWorldObjects();
@@ -916,9 +927,13 @@ void FTestPlatformModule::PreloadMapPackageAsync(
 	LoadPackageAsync(
 		PkgPath,
 		FLoadPackageAsyncDelegate::CreateLambda(
-			[this, Serial, MapId, PkgPath, OnDone = MoveTemp(OnDone)](
+			[this, Alive = ModuleAlive, Serial, MapId, PkgPath, OnDone = MoveTemp(OnDone)](
 				const FName& /*PkgName*/, UPackage* LoadedPackage, EAsyncLoadingResult::Type Result) mutable
 			{
+				if (!Alive.IsValid() || !(*Alive))
+				{
+					return;
+				}
 				if (Serial != MapPreloadSerial)
 				{
 					UE_LOG(LogTestPlatform, Log,
@@ -974,8 +989,10 @@ void FTestPlatformModule::OnPrepareStartupLoadingScreen()
 
 void FTestPlatformModule::OnPreLoadMap(const FString& MapName)
 {
-	// Release strong reference before OpenLevel begins so GC / world teardown
-	// never conflicts with our warm-up pointer.
+	// Release strong reference and invalidate any in-flight async preload so it
+	// cannot repopulate PreloadedMapPackage after OpenLevel has started.
+	++MapPreloadSerial;
+	bMapPreloading = false;
 	PreloadedMapPackage.Reset();
 
 	if (IsRunningDedicatedServer() || !IsMoviePlayerEnabled())
@@ -1107,6 +1124,34 @@ void FTestPlatformModule::DismissStartupBarrier(
 
 void FTestPlatformModule::ShutdownModule()
 {
+	if (ModuleAlive.IsValid())
+	{
+		*ModuleAlive = false;
+	}
+	if (PollRequest.IsValid())
+	{
+		PollRequest->OnProcessRequestComplete().Unbind();
+		PollRequest->CancelRequest();
+		PollRequest.Reset();
+	}
+	if (BackendProbeRequest.IsValid())
+	{
+		BackendProbeRequest->OnProcessRequestComplete().Unbind();
+		BackendProbeRequest->CancelRequest();
+		BackendProbeRequest.Reset();
+	}
+	if (LidarPollRequest.IsValid())
+	{
+		LidarPollRequest->OnProcessRequestComplete().Unbind();
+		LidarPollRequest->CancelRequest();
+		LidarPollRequest.Reset();
+	}
+	bPollInFlight = false;
+	bBackendProbeInFlight = false;
+	bLidarPollInFlight = false;
+	RouteHintApi.Reset();
+	RouteViewRectApi.Reset();
+
 	if (PIEEndedHandle.IsValid())
 	{
 		FWorldDelegates::OnPIEEnded.Remove(PIEEndedHandle);
@@ -1131,6 +1176,7 @@ void FTestPlatformModule::ShutdownModule()
 		PrepareLoadingScreenHandle.Reset();
 	}
 	DismissStartupBarrier(nullptr, TEXT("module shutdown"));
+	DestroySensorRig(/*bNotifyBackend=*/false);
 	++MapPreloadSerial;
 	bMapPreloading = false;
 	PreloadedMapPackage.Reset();
@@ -1218,19 +1264,28 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 		};
 		UI->OnRuntimeCameraMode = [this](int32 CameraMode)
 		{
-			// 0=3RD, 1=1ST, 2=BEV, 3=AD-120, 4=3CH PIP, 5=LiDAR, 6=SEG
-			if (CameraMode == 2)
+			// 0=3RD, 1=1ST, 2=BEV, 3=4CH, 4=LiDAR, 5=SEG
+			ActiveRuntimeCameraMode = FMath::Clamp(CameraMode, 0, 5);
+			const bool bTight = (ActiveRuntimeCameraMode == 1 || ActiveRuntimeCameraMode == 5);
+			CameraRig.SetFollowTight(bTight);
+			CameraRig.EnterFollow(0.35f);
+			SetBackendLidarEnabled(ActiveRuntimeCameraMode == 4);
+			// Force immediate refresh on sensor modes when switched in.
+			LastPipCaptureAt = 0.0;
+			LastSegCaptureAt = 0.0;
+			LastLidarScanAt = 0.0;
+			LastLidarPollAt = 0.0;
+			if (HoloHost.IsValid())
 			{
-				CameraRig.EnterPreview(0.6f);
+				HoloHost->SetRuntimeSensorFeeds(
+					PipRenderTargets[0].Get(), PipRenderTargets[1].Get(),
+					PipRenderTargets[2].Get(), PipRenderTargets[3].Get(),
+					SegColorTexture.Get(), LastLidarPointCount, LastLidarTotalPoints);
 			}
-			else if (CameraMode == 4)
-			{
-				CameraRig.EnterVehicleInspect(0.6f);
-			}
-			else
-			{
-				CameraRig.EnterFollow(0.6f);
-			}
+		};
+		UI->OnBevOrientChanged = [this](int32 OrientIndex)
+		{
+			ActiveBevOrient = FMath::Clamp(OrientIndex, 0, 3);
 		};
 		// The panel's own map requests are what may keep an entry run's panel
 		// through a world change; see the map gate in TickRuntime.
@@ -1312,6 +1367,7 @@ void FTestPlatformModule::EnsureUI(UGameViewportClient* ViewportClient)
 					if (Size.X > 0 && Size.Y > 0)
 					{
 						EffectiveViewport = FVector2D(Size.X, Size.Y);
+						EffectiveRect = FTestPlatformHoloHost::FreeViewRectForViewport(Size);
 					}
 				}
 			}
@@ -1366,7 +1422,10 @@ void FTestPlatformModule::RemoveUIWidgetFrom(UGameViewportClient* ViewportClient
 	}
 	if (bHoloMode && HoloHost.IsValid())
 	{
-		ViewportClient->RemoveViewportWidgetContent(HoloHost->EnsureShell());
+		if (TSharedPtr<SWidget> Shell = HoloHost->BuiltShell())
+		{
+			ViewportClient->RemoveViewportWidgetContent(Shell.ToSharedRef());
+		}
 	}
 	else if (UI.IsValid())
 	{
@@ -1471,6 +1530,42 @@ void FTestPlatformModule::LockViewportWindow(UGameViewportClient* ViewportClient
 	{
 		return;
 	}
+	// Only a window of the game's own may be pinned or style-frozen. In "Play in
+	// Viewport" the game viewport lives inside the editor's main window, and
+	// mutating Win32 window styles there would strip the editor frame's resize
+	// border and maximize button.
+	const bool bOwnWindow = !GIsEditor
+		|| Window->GetTitle().ToString().Contains(TEXT("NetMode"));
+	if (!bOwnWindow)
+	{
+		if (LockedWindow.Pin() != Window)
+		{
+			UE_LOG(LogTestPlatform, Log,
+				TEXT("window size lock: skipped -- '%s' is not a window of the game's own"),
+				*Window->GetTitle().ToString());
+			LockedWindow = Window;
+		}
+		return;
+	}
+	const EWindowMode::Type WinMode = Window->GetWindowMode();
+	if (!GIsEditor && WinMode == EWindowMode::WindowedFullscreen && HoloHost.IsValid())
+	{
+		// Engine built-in Alt+Enter / F11 defaults to borderless desktop resolution (e.g. 16:10);
+		// promote it to true 16:9 exclusive fullscreen immediately.
+		HoloHost->EnsureFullscreen16x9();
+	}
+	const bool bIsFullscreen = (WinMode != EWindowMode::Windowed);
+	if (HoloHost.IsValid())
+	{
+		HoloHost->SyncFullscreenState(bIsFullscreen);
+	}
+	if (bIsFullscreen || (HoloHost.IsValid() && HoloHost->IsFullscreen16x9Active()))
+	{
+		// Never freeze window styles or pin min==max while fullscreen or switching resolution.
+		Window->SetSizeLimits(FWindowSizeLimits());
+		LockedWindow.Reset();
+		return;
+	}
 #if PLATFORM_WINDOWS
 	// Every tick, not once: the style can drift (a fullscreen switch puts it
 	// back), and the size that is frozen here is the one the artwork and the
@@ -1491,19 +1586,6 @@ void FTestPlatformModule::LockViewportWindow(UGameViewportClient* ViewportClient
 	if (LockedWindow.Pin() == Window)
 	{
 		return; // already pinned, and re-pinning would fight a deliberate resize
-	}
-	// Only a window of the game's own may be pinned. In "Play in Viewport" the
-	// game viewport lives inside the editor's main window, and pinning that would
-	// freeze the whole editor; the floating PIE window this project is configured
-	// for is recognisable by its title, and a -game window is not the editor's.
-	const bool bOwnWindow = !GIsEditor
-		|| Window->GetTitle().ToString().Contains(TEXT("NetMode"));
-	if (!bOwnWindow)
-	{
-		UE_LOG(LogTestPlatform, Log,
-			TEXT("window size lock: skipped -- '%s' is not a window of the game's own"),
-			*Window->GetTitle().ToString());
-		return;
 	}
 	const FVector2D SizeInScreen = Window->GetSizeInScreen();
 	if (SizeInScreen.X <= 0.0 || SizeInScreen.Y <= 0.0)
@@ -1556,6 +1638,7 @@ void FTestPlatformModule::RemovePanelFromViewport(const FString& InMapId, const 
 		HoloHost->Detach();
 		HoloHost.Reset();
 	}
+	DestroySensorRig();
 	LockedWindow.Reset();
 	// The panel owned the cursor and GameAndUI input; give the map back so a
 	// browse is not left with a dead mouse pointer.
@@ -1764,6 +1847,7 @@ void FTestPlatformModule::ResetGateForNewSession()
 		HoloHost->Detach();
 		HoloHost.Reset();
 	}
+	DestroySensorRig();
 	if (UI.IsValid())
 	{
 		UI->SetUIVisible(true);
@@ -1805,7 +1889,10 @@ void FTestPlatformModule::HidePanel()
 	// would silently do nothing in a Holo run.
 	if (HoloHost.IsValid())
 	{
-		HoloHost->EnsureShell()->SetVisibility(EVisibility::Collapsed);
+		if (TSharedPtr<SWidget> Shell = HoloHost->BuiltShell())
+		{
+			Shell->SetVisibility(EVisibility::Collapsed);
+		}
 	}
 }
 
@@ -3310,26 +3397,45 @@ bool FTestPlatformModule::TickRuntime(float DeltaTime)
 
 	RuntimeSeconds += DeltaTime;
 	GAreScreenMessagesEnabled = false; // the platform owns the screen
+	UpdateLiveFollowCameraPose(World);
 	CameraRig.Tick(DeltaTime);
+	UpdateEvalReportCamera(DeltaTime);
 	ApplyCameraPose();
 	EnsureRouteHint(World);
 	EnsureRacingLine(World);
 	TickRouteHint(World, DeltaTime);
 
 	const bool bWantUI = UI.IsValid() && UI->IsUIVisible();
+	const bool bInRunInput = LastSessionState == TEXT("running")
+		|| LastSessionState == TEXT("paused")
+		|| LastSessionState == TEXT("stopping");
+	const bool bWantUIOnly = bWantUI && bInRunInput;
 	if (bRebind)
 	{
 		bUICaptured = !bWantUI; // force the input mode to be applied again
+		bUICapturedUIOnly = !bWantUIOnly;
 		ApplyInputMode(bWantUI);
 	}
-	else if (bWantUI != bUICaptured)
+	else if (bWantUI != bUICaptured || bWantUIOnly != bUICapturedUIOnly)
 	{
 		ApplyInputMode(bWantUI);
 	}
 	else if (bWantUI && RuntimeSeconds - LastInputAssert > 1.5)
 	{
 		LastInputAssert = RuntimeSeconds; // keep the cursor/slate focus honest
-		ApplyInputMode(true);
+		bool bTypingInEditableText = false;
+		if (FSlateApplication::IsInitialized())
+		{
+			if (TSharedPtr<SWidget> Focused = FSlateApplication::Get().GetKeyboardFocusedWidget())
+			{
+				bTypingInEditableText = Focused->GetTypeAsString().Contains(TEXT("EditableText"));
+			}
+		}
+		// Never steal focus while the operator is typing in Copilot / preset inputs.
+		if (!bTypingInEditableText)
+		{
+			ApplyInputMode(true);
+		}
 	}
 	return true;
 }
@@ -3360,22 +3466,761 @@ void FTestPlatformModule::EnsureCamera(UWorld* World, APlayerController* PlayerC
 	// target is left alone (setting it just gets overridden every frame).
 }
 
+APawn* FTestPlatformModule::ResolveLiveEgoPawn(UWorld* World)
+{
+	if (World == nullptr || !bPolledEgoValid)
+	{
+		return nullptr;
+	}
+	const APawn* PlayerPawn = PlayerControllerPtr.IsValid() ? PlayerControllerPtr->GetPawn() : nullptr;
+	if (CachedLiveEgoPawn.IsValid()
+		&& CachedLiveEgoPawn->GetWorld() == World
+		&& FVector::DistSquared2D(CachedLiveEgoPawn->GetActorLocation(), PolledEgoCm) < FMath::Square(2500.f))
+	{
+		return CachedLiveEgoPawn.Get();
+	}
+	CachedLiveEgoPawn.Reset();
+	APawn* BestPawn = nullptr;
+	float BestDistSq = FMath::Square(1500.f);
+	for (TActorIterator<APawn> It(World); It; ++It)
+	{
+		APawn* Candidate = *It;
+		if (!IsValid(Candidate) || Candidate == PlayerPawn
+			|| Candidate->IsA<ASpectatorPawn>() || Candidate->IsA<ADefaultPawn>())
+		{
+			continue;
+		}
+		const float DistSq = FVector::DistSquared2D(Candidate->GetActorLocation(), PolledEgoCm);
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			BestPawn = Candidate;
+		}
+	}
+	if (BestPawn != nullptr)
+	{
+		CachedLiveEgoPawn = BestPawn;
+	}
+	return BestPawn;
+}
+
+void FTestPlatformModule::UpdateLiveFollowCameraPose(UWorld* World)
+{
+	if (World == nullptr)
+	{
+		return;
+	}
+	const bool bInRun = LastSessionState == TEXT("running")
+		|| LastSessionState == TEXT("paused")
+		|| LastSessionState == TEXT("stopping");
+	if (!bInRun)
+	{
+		DesiredCameraFov = 90.f;
+		return;
+	}
+	APawn* EgoPawn = ResolveLiveEgoPawn(World);
+	if (EgoPawn == nullptr)
+	{
+		return;
+	}
+
+	const FVector EgoLoc = EgoPawn->GetActorLocation();
+	const float EgoYawDeg = EgoPawn->GetActorRotation().Yaw;
+	const float YawRad = FMath::DegreesToRadians(EgoYawDeg);
+	const FVector Forward(FMath::Cos(YawRad), FMath::Sin(YawRad), 0.f);
+	const FVector Right(-Forward.Y, Forward.X, 0.f);
+
+	FVector CamLoc = EgoLoc;
+	FRotator CamRot(-36.f, EgoYawDeg, 0.f);
+	float TargetFov = 95.f;
+
+	// Set to false to revert 1ST camera back to the front-windshield hood mount.
+	constexpr bool bUseCabinInterior1ST = true;
+	static const float GBevYawOffsets[4] = { 0.f, -90.f, 180.f, 90.f }; // Up, Right, Down, Left
+
+	switch (ActiveRuntimeCameraMode)
+	{
+	case 1: // 1ST 主驾视角（车内驾驶位 / 可一键切换回前风挡）
+		if (bUseCabinInterior1ST)
+		{
+			CamLoc = EgoLoc + Forward * 15.f - Right * 36.f + FVector(0.f, 0.f, 122.f);
+			CamRot = FRotator(-4.f, EgoYawDeg, 0.f);
+		}
+		else
+		{
+			CamLoc = EgoLoc + Forward * 205.f + FVector(0.f, 0.f, 140.f);
+			CamRot = FRotator(-4.f, EgoYawDeg, 0.f);
+		}
+		TargetFov = 95.f;
+		break;
+	case 2: // BEV 鸟瞰俯视（支持车头朝向屏幕 上/右/下/左 切换）
+		CamLoc = EgoLoc + FVector(0.f, 0.f, 5800.f);
+		CamRot = FRotator(-89.5f, EgoYawDeg + GBevYawOffsets[FMath::Clamp(ActiveBevOrient, 0, 3)], 0.f);
+		TargetFov = 75.f;
+		break;
+	case 4: // LiDAR 高位 3/4 战术俯视（CARLA 原生 sensor.lidar.ray_cast）
+		CamLoc = EgoLoc - Forward * 1600.f + FVector(0.f, 0.f, 1400.f);
+		CamRot = FRotator(-38.f, EgoYawDeg, 0.f);
+		TargetFov = 90.f;
+		break;
+	case 5: // SEG 语义分割（车顶前向广角，CARLA 原生 GTMaterial）
+		CamLoc = EgoLoc + Forward * 210.f + FVector(0.f, 0.f, 160.f);
+		CamRot = FRotator(-6.f, EgoYawDeg, 0.f);
+		TargetFov = 100.f;
+		break;
+	case 0: // 3RD 追车视角（抬高俯仰并拉远，兼顾主车前后方交通流）
+	case 3: // 4CH 四路环视（主视口保持 3RD）
+	default:
+		CamLoc = EgoLoc - Forward * 1900.f + FVector(0.f, 0.f, 1600.f);
+		CamRot = FRotator(-36.f, EgoYawDeg, 0.f);
+		TargetFov = 95.f;
+		break;
+	}
+
+	DesiredCameraFov = TargetFov;
+	CameraRig.SetFollowPose(CamLoc, CamRot);
+	TickRuntimeSensors(World, EgoPawn);
+}
+
+void FTestPlatformModule::EnsureSensorRig(UWorld* World)
+{
+	if (World == nullptr)
+	{
+		return;
+	}
+	if (SensorRigActor.IsValid() && SensorRigActor->GetWorld() == World)
+	{
+		return;
+	}
+	DestroySensorRig();
+
+	FActorSpawnParameters Params;
+	Params.Name = TEXT("TestPlatformSensorRig");
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AActor* Rig = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, Params);
+	if (Rig == nullptr)
+	{
+		return;
+	}
+	USceneComponent* Root = NewObject<USceneComponent>(Rig, TEXT("SensorRigRoot"));
+	Rig->SetRootComponent(Root);
+	Root->RegisterComponent();
+	SensorRigActor = Rig;
+
+	// Allocate 4 surround capture targets (480x270 LDR, heavy post-process off).
+	for (int32 i = 0; i < 4; ++i)
+	{
+		UTextureRenderTarget2D* RT = NewObject<UTextureRenderTarget2D>(GetTransientPackage());
+		RT->RenderTargetFormat = RTF_RGBA8;
+		RT->ClearColor = FLinearColor(0.02f, 0.05f, 0.10f, 1.f);
+		RT->InitAutoFormat(480, 270);
+		RT->UpdateResourceImmediate(true);
+		PipRenderTargets[i].Reset(RT);
+
+		USceneCaptureComponent2D* Cap = NewObject<USceneCaptureComponent2D>(
+			Rig, *FString::Printf(TEXT("PipCapture_%d"), i));
+		Cap->SetupAttachment(Root);
+		Cap->TextureTarget = RT;
+		Cap->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
+		Cap->FOVAngle = 100.f;
+		Cap->bCaptureEveryFrame = false;
+		Cap->bCaptureOnMovement = false;
+		// Keep rendering/eye-adaptation state across captures so CARLA's physical
+		// sky lighting doesn't blow out every frame to EV=0 white.
+		Cap->bAlwaysPersistRenderingState = true;
+		Cap->bCameraCutThisFrame = true;
+		Cap->ShowFlags.SetBloom(false);
+		Cap->ShowFlags.SetMotionBlur(false);
+		Cap->ShowFlags.SetVolumetricFog(false);
+		Cap->ShowFlags.SetGlobalIllumination(false);
+		Cap->ShowFlags.SetEyeAdaptation(true);
+		Cap->PostProcessSettings.bOverride_AutoExposureMethod = true;
+		Cap->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Histogram;
+		Cap->PostProcessSettings.bOverride_AutoExposureSpeedUp = true;
+		Cap->PostProcessSettings.AutoExposureSpeedUp = 20.f;
+		Cap->PostProcessSettings.bOverride_AutoExposureSpeedDown = true;
+		Cap->PostProcessSettings.AutoExposureSpeedDown = 20.f;
+		Cap->PostProcessSettings.bOverride_AutoExposureBias = true;
+		Cap->PostProcessSettings.AutoExposureBias = 0.f;
+		Cap->PostProcessBlendWeight = 1.0f;
+		Cap->RegisterComponent();
+		PipCaptures[i] = Cap;
+	}
+
+	// Allocate Semantic Segmentation capture target (512x288, GTMaterial + segmentation pass).
+	UTextureRenderTarget2D* SegRT = NewObject<UTextureRenderTarget2D>(GetTransientPackage());
+	SegRT->RenderTargetFormat = RTF_RGBA8;
+	SegRT->ClearColor = FLinearColor::Black;
+	SegRT->InitAutoFormat(512, 288);
+	SegRT->UpdateResourceImmediate(true);
+	SegRenderTarget.Reset(SegRT);
+
+	UTexture2D* SegTex = UTexture2D::CreateTransient(512, 288, PF_B8G8R8A8);
+	if (SegTex != nullptr)
+	{
+		SegTex->SRGB = true;
+		SegTex->Filter = TF_Nearest;
+		SegTex->NeverStream = true;
+		SegTex->UpdateResource();
+		SegColorTexture.Reset(SegTex);
+	}
+
+	USceneCaptureComponent2D* SCap = NewObject<USceneCaptureComponent2D>(Rig, TEXT("SegCapture"));
+	SCap->SetupAttachment(Root);
+	SCap->TextureTarget = SegRT;
+	SCap->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
+	SCap->FOVAngle = 100.f;
+	SCap->bCaptureEveryFrame = false;
+	SCap->bCaptureOnMovement = false;
+	SCap->bRequiresSegmentationPass = true;
+	SCap->ShowFlags.SetBloom(false);
+	SCap->ShowFlags.SetMotionBlur(false);
+	SCap->ShowFlags.SetVolumetricFog(false);
+	SCap->ShowFlags.SetAntiAliasing(false);
+	if (UMaterialInterface* GtMat = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("Material'/Carla/PostProcessingMaterials/GTMaterial.GTMaterial'")))
+	{
+		SCap->PostProcessSettings.AddBlendable(GtMat, 1.0f);
+		SCap->PostProcessBlendWeight = 1.0f;
+	}
+	else
+	{
+		UE_LOG(LogTestPlatform, Warning, TEXT("sensor rig: GTMaterial not found; SEG view falls back to raw capture"));
+	}
+	SCap->RegisterComponent();
+	SegCapture = SCap;
+}
+
+void FTestPlatformModule::DestroySensorRig(bool bNotifyBackend)
+{
+	if (AActor* Rig = SensorRigActor.Get())
+	{
+		if (IsValid(Rig))
+		{
+			Rig->Destroy();
+		}
+	}
+	if (bNotifyBackend)
+	{
+		SetBackendLidarEnabled(false);
+	}
+	else
+	{
+		bLidarBackendEnabled = false;
+	}
+	SensorRigActor.Reset();
+	for (int32 i = 0; i < 4; ++i)
+	{
+		PipCaptures[i].Reset();
+		PipRenderTargets[i].Reset();
+	}
+	SegCapture.Reset();
+	SegRenderTarget.Reset();
+	SegColorTexture.Reset();
+	CachedLidarWorldPoints.Reset();
+	LastLidarPointCount = 0;
+	LastLidarTotalPoints = 0;
+}
+
+void FTestPlatformModule::SetBackendLidarEnabled(bool bEnable)
+{
+	if (bLidarBackendEnabled == bEnable)
+	{
+		return;
+	}
+	bLidarBackendEnabled = bEnable;
+	if (!bEnable)
+	{
+		CachedLidarWorldPoints.Reset();
+		LastLidarPointCount = 0;
+		LastLidarTotalPoints = 0;
+	}
+	if (LastPolledSessionId.IsEmpty())
+	{
+		return;
+	}
+	FHttpRequestRef Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(FString::Printf(TEXT("%s/sessions/%s/lidar"),
+		*FTestPlatformModule::GetPanelUrl(), *LastPolledSessionId));
+	Request->SetVerb(TEXT("POST"));
+	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
+	Request->SetContentAsString(bEnable ? TEXT("{\"enabled\":true}") : TEXT("{\"enabled\":false}"));
+	Request->SetTimeout(5.f);
+	Request->ProcessRequest();
+}
+
+void FTestPlatformModule::PollBackendLidarPoints()
+{
+	if (bLidarPollInFlight || !bLidarBackendEnabled || LastPolledSessionId.IsEmpty())
+	{
+		return;
+	}
+	bLidarPollInFlight = true;
+	FHttpRequestRef Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(FString::Printf(TEXT("%s/sessions/%s/lidar"),
+		*FTestPlatformModule::GetPanelUrl(), *LastPolledSessionId));
+	Request->SetVerb(TEXT("GET"));
+	Request->SetTimeout(2.f);
+	LidarPollRequest = Request;
+	Request->OnProcessRequestComplete().BindLambda(
+		[this, Alive = ModuleAlive](FHttpRequestPtr Req, FHttpResponsePtr Response, bool bConnected)
+		{
+			if (!Alive.IsValid() || !(*Alive))
+			{
+				return;
+			}
+			if (Req != LidarPollRequest)
+			{
+				return;
+			}
+			LidarPollRequest.Reset();
+			bLidarPollInFlight = false;
+			if (!bConnected || !Response.IsValid() || Response->GetResponseCode() != 200)
+			{
+				return;
+			}
+			TSharedPtr<FJsonObject> Root;
+			const TSharedRef<TJsonReader<>> Reader =
+				TJsonReaderFactory<>::Create(Response->GetContentAsString());
+			if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+			{
+				return;
+			}
+			double Total = 0.0;
+			Root->TryGetNumberField(TEXT("total_points"), Total);
+			LastLidarTotalPoints = static_cast<int32>(Total);
+
+			const TArray<TSharedPtr<FJsonValue>>* PtsArr = nullptr;
+			if (!Root->TryGetArrayField(TEXT("points"), PtsArr) || PtsArr == nullptr)
+			{
+				return;
+			}
+			TArray<FVector4f> Parsed;
+			Parsed.Reserve(PtsArr->Num());
+			for (const TSharedPtr<FJsonValue>& Item : *PtsArr)
+			{
+				const TArray<TSharedPtr<FJsonValue>>* Coords = nullptr;
+				if (Item.IsValid() && Item->TryGetArray(Coords) && Coords != nullptr && Coords->Num() >= 4)
+				{
+					Parsed.Emplace(
+						static_cast<float>((*Coords)[0]->AsNumber()),
+						static_cast<float>((*Coords)[1]->AsNumber()),
+						static_cast<float>((*Coords)[2]->AsNumber()),
+						static_cast<float>((*Coords)[3]->AsNumber()));
+				}
+			}
+			CachedLidarWorldPoints = MoveTemp(Parsed);
+			LastLidarPointCount = CachedLidarWorldPoints.Num();
+		});
+	Request->ProcessRequest();
+}
+
+void FTestPlatformModule::TickRuntimeSensors(UWorld* World, APawn* EgoPawn)
+{
+	if (World == nullptr || EgoPawn == nullptr)
+	{
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+
+	if (ActiveRuntimeCameraMode == 3) // 4CH Surround: round-robin 1 camera/tick @ 24 Hz (eliminates 4x single-frame spikes)
+	{
+		EnsureSensorRig(World);
+		if (Now - LastPipCaptureAt >= (1.0 / 24.0))
+		{
+			LastPipCaptureAt = Now;
+			const FVector EgoLoc = EgoPawn->GetActorLocation();
+			const float EgoYaw = EgoPawn->GetActorRotation().Yaw;
+			const float YawRad = FMath::DegreesToRadians(EgoYaw);
+			const FVector Forward(FMath::Cos(YawRad), FMath::Sin(YawRad), 0.f);
+			const FVector Right(-Forward.Y, Forward.X, 0.f);
+
+			const FVector Offsets[4] = {
+				Forward * 215.f + FVector(0.f, 0.f, 120.f),                 // 前向广角
+				-Forward * 240.f + FVector(0.f, 0.f, 130.f),                // 正后倒车
+				Forward * 80.f - Right * 115.f + FVector(0.f, 0.f, 120.f),  // 左翼侧视
+				Forward * 80.f + Right * 115.f + FVector(0.f, 0.f, 120.f),  // 右翼侧视
+			};
+			const float YawOffsets[4] = { 0.f, 180.f, -90.f, 90.f };
+			const int32 CamIdx = PipCaptureCursor & 3;
+			PipCaptureCursor = (PipCaptureCursor + 1) & 3;
+			if (USceneCaptureComponent2D* Cap = PipCaptures[CamIdx].Get())
+			{
+				Cap->SetWorldLocationAndRotation(
+					EgoLoc + Offsets[CamIdx], FRotator(-6.f, EgoYaw + YawOffsets[CamIdx], 0.f));
+				Cap->CaptureScene();
+			}
+		}
+	}
+	else if (ActiveRuntimeCameraMode == 4) // Native CARLA LiDAR
+	{
+		if (!bLidarBackendEnabled)
+		{
+			SetBackendLidarEnabled(true);
+		}
+		if (Now - LastLidarPollAt >= (1.0 / 10.0))
+		{
+			LastLidarPollAt = Now;
+			PollBackendLidarPoints();
+		}
+		if (Now - LastLidarScanAt >= 0.10)
+		{
+			LastLidarScanAt = Now;
+			TickLidarOverlay(World, EgoPawn);
+		}
+	}
+	else if (ActiveRuntimeCameraMode == 5) // SEG @ 8 Hz (CARLA native GTMaterial + in-place RHI update)
+	{
+		EnsureSensorRig(World);
+		if (Now - LastSegCaptureAt >= (1.0 / 8.0))
+		{
+			LastSegCaptureAt = Now;
+			TickSegCapture(World, EgoPawn);
+		}
+	}
+
+	if (HoloHost.IsValid())
+	{
+		const bool bSensorMetaChanged =
+			(ActiveRuntimeCameraMode != LastPushedSensorCameraMode)
+			|| (LastLidarPointCount != LastPushedLidarPointCount)
+			|| (LastLidarTotalPoints != LastPushedLidarTotalPoints);
+		if (bSensorMetaChanged)
+		{
+			LastPushedSensorCameraMode = ActiveRuntimeCameraMode;
+			LastPushedLidarPointCount = LastLidarPointCount;
+			LastPushedLidarTotalPoints = LastLidarTotalPoints;
+			HoloHost->SetRuntimeSensorFeeds(
+				PipRenderTargets[0].Get(), PipRenderTargets[1].Get(),
+				PipRenderTargets[2].Get(), PipRenderTargets[3].Get(),
+				SegColorTexture.Get(), LastLidarPointCount, LastLidarTotalPoints);
+		}
+	}
+}
+
+void FTestPlatformModule::TickLidarOverlay(UWorld* World, APawn* EgoPawn)
+{
+	const FVector EgoLoc = EgoPawn->GetActorLocation();
+	const float BaseZ = EgoLoc.Z;
+	constexpr float LifetimeS = 0.14f;
+
+	// Draw 10 / 20 / 30 m ground distance rings
+	const FVector RingCenter = EgoLoc + FVector(0.f, 0.f, 12.f);
+	for (float RadiusM : { 10.f, 20.f, 30.f })
+	{
+		DrawDebugCircle(World, RingCenter, RadiusM * 100.f, 64,
+			FColor(34, 211, 238, 120), false, LifetimeS, 0, 2.f,
+			FVector(1.f, 0.f, 0.f), FVector(0.f, 1.f, 0.f), false);
+	}
+
+	// Render native CARLA sensor.lidar.ray_cast world-space point cloud.
+	for (const FVector4f& Pt : CachedLidarWorldPoints)
+	{
+		const FVector WorldPos(Pt.X, Pt.Y, Pt.Z);
+		const float RelZCm = Pt.Z - BaseZ;
+		const float Intensity = Pt.W;
+		FColor PtColor;
+		if (RelZCm < 25.f)
+		{
+			PtColor = FColor(30, 120, 210); // ground
+		}
+		else if (Intensity > 0.72f || RelZCm > 220.f)
+		{
+			PtColor = FColor(251, 170, 36); // high-reflectivity / tall structures
+		}
+		else
+		{
+			PtColor = FColor(45, 235, 210); // vehicles / low obstacles
+		}
+		DrawDebugPoint(World, WorldPos, 5.f, PtColor, false, LifetimeS);
+	}
+}
+
+void FTestPlatformModule::TickSegCapture(UWorld* World, APawn* EgoPawn)
+{
+	USceneCaptureComponent2D* Cap = SegCapture.Get();
+	UTextureRenderTarget2D* RT = SegRenderTarget.Get();
+	UTexture2D* OutTex = SegColorTexture.Get();
+	if (Cap == nullptr || RT == nullptr || OutTex == nullptr)
+	{
+		return;
+	}
+
+	const FVector EgoLoc = EgoPawn->GetActorLocation();
+	const float EgoYaw = EgoPawn->GetActorRotation().Yaw;
+	const float YawRad = FMath::DegreesToRadians(EgoYaw);
+	const FVector Forward(FMath::Cos(YawRad), FMath::Sin(YawRad), 0.f);
+	Cap->SetWorldLocationAndRotation(EgoLoc + Forward * 210.f + FVector(0.f, 0.f, 160.f), FRotator(-6.f, EgoYaw, 0.f));
+	Cap->CaptureScene();
+
+	// Official CARLA 29-class CityScapes semantic palette (indexed by semantic tag ID in R channel).
+	static const FColor CityScapesLUT[29] = {
+		FColor(0, 0, 0),       // 0 Unlabeled
+		FColor(128, 64, 128),  // 1 Roads
+		FColor(244, 35, 232),  // 2 Sidewalks
+		FColor(70, 70, 70),    // 3 Buildings
+		FColor(102, 102, 156), // 4 Walls
+		FColor(190, 153, 153), // 5 Fences
+		FColor(153, 153, 153), // 6 Poles
+		FColor(250, 170, 30),  // 7 TrafficLight
+		FColor(220, 220, 0),   // 8 TrafficSign
+		FColor(107, 142, 35),  // 9 Vegetation
+		FColor(152, 251, 152), // 10 Terrain
+		FColor(70, 130, 180),  // 11 Sky
+		FColor(220, 20, 60),   // 12 Pedestrians
+		FColor(255, 0, 0),     // 13 Rider
+		FColor(0, 0, 142),     // 14 Car
+		FColor(0, 0, 70),      // 15 Truck
+		FColor(0, 60, 100),    // 16 Bus
+		FColor(0, 80, 100),    // 17 Train
+		FColor(0, 0, 230),     // 18 Motorcycle
+		FColor(119, 11, 32),   // 19 Bicycle
+		FColor(110, 190, 160), // 20 Static
+		FColor(170, 120, 50),  // 21 Dynamic
+		FColor(55, 90, 80),    // 22 Other
+		FColor(45, 60, 150),   // 23 Water
+		FColor(157, 234, 50),  // 24 RoadLines
+		FColor(81, 0, 81),     // 25 Ground
+		FColor(150, 100, 100), // 26 Bridge
+		FColor(230, 150, 140), // 27 RailTrack
+		FColor(180, 165, 180), // 28 GuardRail
+	};
+
+	FRenderTarget* TargetRes = RT->GameThread_GetRenderTargetResource();
+	if (TargetRes == nullptr)
+	{
+		return;
+	}
+	const int32 W = OutTex->GetSizeX();
+	const int32 H = OutTex->GetSizeY();
+	const int32 PixelCount = W * H;
+	SegReadBuffer.Reset();
+	SegReadBuffer.Reserve(PixelCount);
+	FReadSurfaceDataFlags ReadFlags(RCM_UNorm);
+	ReadFlags.SetLinearToGamma(false);
+	if (!TargetRes->ReadPixels(SegReadBuffer, ReadFlags) || SegReadBuffer.Num() != PixelCount)
+	{
+		return;
+	}
+	// Upload in-place via UpdateTextureRegions instead of calling UpdateResource(),
+	// avoiding full GPU texture destruction/recreation on every capture.
+	const uint32 DataBytes = static_cast<uint32>(PixelCount) * sizeof(FColor);
+	FColor* UploadPixels = static_cast<FColor*>(FMemory::Malloc(DataBytes));
+	for (int32 i = 0; i < PixelCount; ++i)
+	{
+		const uint8 TagId = SegReadBuffer[i].R;
+		FColor C = (TagId < 29) ? CityScapesLUT[TagId] : FColor(55, 90, 80);
+		C.A = 255;
+		UploadPixels[i] = C;
+	}
+	FUpdateTextureRegion2D* Region = new FUpdateTextureRegion2D(0, 0, 0, 0, W, H);
+	OutTex->UpdateTextureRegions(
+		0, 1, Region, static_cast<uint32>(W * sizeof(FColor)), sizeof(FColor),
+		reinterpret_cast<uint8*>(UploadPixels),
+		[](uint8* SrcData, const FUpdateTextureRegion2D* Regions)
+		{
+			FMemory::Free(SrcData);
+			delete Regions;
+		});
+}
+
+void FTestPlatformModule::UpdateEvalReportCamera(float DeltaTime)
+{
+	const bool bWantEval = bHoloMode && HoloHost.IsValid() && HoloHost->IsEvaluationReportVisible();
+	if (!bWantEval)
+	{
+		if (bEvalCameraActive)
+		{
+			bEvalCameraActive = false;
+			bHasEvalCamPose = false;
+			if (HoloHost.IsValid())
+			{
+				HoloHost->SetEvalMapCameraProjection(FEvalMapCameraProjection());
+			}
+			CameraRig.EnterPreview(0.65f);
+		}
+		return;
+	}
+
+	bEvalCameraActive = true;
+
+	FVector4 PlotRect(0.021f, 0.211f, 0.628f, 0.439f);
+	FIntPoint ViewportPx(1920, 1080);
+	if (!HoloHost->GetEvalPlotViewportRect(PlotRect, ViewportPx) || RacingLineRouteCm.Num() < 2)
+	{
+		FEvalMapCameraProjection Invalid;
+		HoloHost->SetEvalMapCameraProjection(Invalid);
+		return;
+	}
+
+	// Route bounds in world metres (matching session_runner.py::_fit_overview_camera).
+	double MinX = DBL_MAX, MaxX = -DBL_MAX, MinY = DBL_MAX, MaxY = -DBL_MAX, SumZCm = 0.0;
+	for (const FVector& PtCm : RacingLineRouteCm)
+	{
+		const double Xm = PtCm.X * 0.01;
+		const double Ym = PtCm.Y * 0.01;
+		MinX = FMath::Min(MinX, Xm);
+		MaxX = FMath::Max(MaxX, Xm);
+		MinY = FMath::Min(MinY, Ym);
+		MaxY = FMath::Max(MaxY, Ym);
+		SumZCm += PtCm.Z;
+	}
+	const double AvgZCm = SumZCm / RacingLineRouteCm.Num();
+	const double AvgZM = AvgZCm * 0.01;
+	const double Cx = (MinX + MaxX) * 0.5;
+	const double Cy = (MinY + MaxY) * 0.5;
+	EvalRouteCenterCm = FVector(Cx * 100.0, Cy * 100.0, AvgZCm);
+
+	constexpr double EvalPitchDeg = -89.5;
+	constexpr double EvalFovDeg = 90.0;
+	constexpr double MarginFrac = 0.16;
+	const double Vw = FMath::Max(1.0, double(ViewportPx.X));
+	const double Vh = FMath::Max(1.0, double(ViewportPx.Y));
+	const double Focal = (Vw * 0.5) / FMath::Tan(FMath::DegreesToRadians(EvalFovDeg * 0.5));
+
+	const double Rx = PlotRect.X;
+	const double Ry = PlotRect.Y;
+	const double Rw = FMath::Max(0.05, double(PlotRect.Z));
+	const double Rh = FMath::Max(0.05, double(PlotRect.W));
+	const double UsableW = FMath::Max(1.0, Rw * (1.0 - MarginFrac) * Vw);
+	const double UsableH = FMath::Max(1.0, Rh * (1.0 - MarginFrac) * Vh);
+
+	const double ExtentX = FMath::Max(10.0, MaxX - MinX); // screen vertical (yaw=0 -> +X is up)
+	const double ExtentY = FMath::Max(10.0, MaxY - MinY); // screen horizontal (yaw=0 -> +Y is right)
+	double HeightM = FMath::Max(80.0, FMath::Max(Focal * ExtentY / UsableW, Focal * ExtentX / UsableH));
+
+	const double OffsetPxX = ((Rx + Rw * 0.5) - 0.5) * Vw;
+	const double OffsetPxY = ((Ry + Rh * 0.5) - 0.5) * Vh;
+	const double PitchRad = FMath::DegreesToRadians(EvalPitchDeg);
+	const double AxisX = FMath::Cos(PitchRad);
+	const double AxisZ = -FMath::Sin(PitchRad);
+
+	auto SolveXY = [&](double UseH) -> FVector2D
+	{
+		const double Denom = FMath::Max(1e-9, AxisZ + OffsetPxY * AxisX / Focal);
+		const double Dx = UseH * (AxisX - OffsetPxY * AxisZ / Focal) / Denom;
+		const double Depth = FMath::Max(1e-6, AxisX * Dx + AxisZ * UseH);
+		const double Dy = OffsetPxX * Depth / Focal;
+		return FVector2D(Cx - Dx, Cy - Dy);
+	};
+
+	FVector2D CamXY = SolveXY(HeightM);
+	const double CentrePxX = Vw * 0.5 + OffsetPxX;
+	const double CentrePxY = Vh * 0.5 + OffsetPxY;
+	for (int32 Iter = 0; Iter < 6; ++Iter)
+	{
+		double Worst = 1.0;
+		for (double CornerX : { MinX, MaxX })
+		{
+			for (double CornerY : { MinY, MaxY })
+			{
+				const double Dx = CornerX - CamXY.X;
+				const double Dy = CornerY - CamXY.Y;
+				const double Depth = FMath::Max(1e-6, AxisX * Dx + AxisZ * HeightM);
+				const double Up = AxisZ * Dx - AxisX * HeightM;
+				const double Px = Vw * 0.5 + Focal * Dy / Depth;
+				const double Py = Vh * 0.5 - Focal * Up / Depth;
+				Worst = FMath::Max(Worst, FMath::Abs(Px - CentrePxX) / (UsableW * 0.5));
+				Worst = FMath::Max(Worst, FMath::Abs(Py - CentrePxY) / (UsableH * 0.5));
+			}
+		}
+		if (Worst <= 1.0)
+		{
+			break;
+		}
+		HeightM *= Worst * 1.02;
+		CamXY = SolveXY(HeightM);
+	}
+
+	const FVector TargetLocCm(CamXY.X * 100.0, CamXY.Y * 100.0, (AvgZM + HeightM) * 100.0);
+	const FRotator TargetRot(static_cast<float>(EvalPitchDeg), 0.f, 0.f);
+	if (!bHasEvalCamPose)
+	{
+		if (CameraRig.HasCurrentPose())
+		{
+			EvalCamLocCm = CameraRig.GetCurrentLocation();
+			EvalCamRot = CameraRig.GetCurrentRotation();
+		}
+		else
+		{
+			EvalCamLocCm = TargetLocCm;
+			EvalCamRot = TargetRot;
+		}
+		bHasEvalCamPose = true;
+	}
+	else
+	{
+		const float SafeDt = FMath::Clamp(DeltaTime, 0.f, 0.1f);
+		const float Blend = 1.f - FMath::Exp(-9.f * SafeDt);
+		EvalCamLocCm = FMath::Lerp(EvalCamLocCm, TargetLocCm, Blend);
+		EvalCamRot = FQuat::Slerp(EvalCamRot.Quaternion(), TargetRot.Quaternion(), Blend).Rotator();
+	}
+
+	DesiredCameraFov = static_cast<float>(EvalFovDeg);
+
+	// Push live projection once yaw/pitch settle near top-down so markers never drift during zoom-out.
+	FEvalMapCameraProjection Proj;
+	Proj.bValid = (FMath::Abs(EvalCamRot.Pitch - static_cast<float>(EvalPitchDeg)) < 2.0f
+		&& FMath::Abs(FMath::FindDeltaAngleDegrees(EvalCamRot.Yaw, 0.f)) < 2.0f);
+	Proj.CamLocCm = EvalCamLocCm;
+	Proj.PitchDeg = static_cast<float>(EvalCamRot.Pitch);
+	Proj.FovDeg = DesiredCameraFov;
+	Proj.AvgRouteZCm = static_cast<float>(AvgZCm);
+	Proj.ViewportPx = FVector2D(Vw, Vh);
+	Proj.PlotNormRect = PlotRect;
+	HoloHost->SetEvalMapCameraProjection(Proj);
+}
+
 void FTestPlatformModule::ApplyCameraPose()
 {
 	ACameraActor* Camera = CameraActor.Get();
-	if (Camera == nullptr || !CameraRig.HasCurrentPose())
+	const bool bUseEval = bEvalCameraActive && bHasEvalCamPose;
+	if (Camera == nullptr || (!bUseEval && !CameraRig.HasCurrentPose()))
 	{
 		return; // no session yet: leave the engine's own camera alone
 	}
-	const FVector Pose = CameraRig.GetCurrentLocation();
-	const FRotator PoseRot = CameraRig.GetCurrentRotation();
+	const FVector Pose = bUseEval ? EvalCamLocCm : CameraRig.GetCurrentLocation();
+	const FRotator PoseRot = bUseEval ? EvalCamRot : CameraRig.GetCurrentRotation();
 	Camera->SetActorLocationAndRotation(Pose, PoseRot);
+	if (UCameraComponent* CameraComponent = Camera->GetCameraComponent())
+	{
+		CameraComponent->SetFieldOfView(DesiredCameraFov);
+	}
 
 	// The rendered view follows the spectator pawn that the player controller
 	// possesses, so that is what has to move. Teleporting it is what CARLA's own
 	// spectator API does under the hood.
 	if (APlayerController* PlayerController = PlayerControllerPtr.Get())
 	{
+		const bool bInRun = LastSessionState == TEXT("running")
+			|| LastSessionState == TEXT("paused")
+			|| LastSessionState == TEXT("stopping");
+		const bool bLockCamera = bInRun || bUseEval;
+		if (bLockCamera != bRunCameraInputLocked)
+		{
+			bRunCameraInputLocked = bLockCamera;
+			if (bLockCamera)
+			{
+				PlayerController->SetIgnoreLookInput(true);
+				PlayerController->SetIgnoreMoveInput(true);
+			}
+			else
+			{
+				PlayerController->ResetIgnoreLookInput();
+				PlayerController->ResetIgnoreMoveInput();
+			}
+		}
+		if (APlayerCameraManager* CamMgr = PlayerController->PlayerCameraManager)
+		{
+			if (bLockCamera)
+			{
+				CamMgr->SetFOV(DesiredCameraFov);
+			}
+			else
+			{
+				CamMgr->UnlockFOV();
+			}
+		}
 		if (APawn* Spectator = PlayerController->GetPawn())
 		{
 			Spectator->SetActorLocationAndRotation(Pose, PoseRot);
@@ -3394,7 +4239,33 @@ void FTestPlatformModule::ApplyInputMode(bool bCaptureForUI)
 	{
 		return;
 	}
-	if (bCaptureForUI)
+	const bool bInRun = LastSessionState == TEXT("running")
+		|| LastSessionState == TEXT("paused")
+		|| LastSessionState == TEXT("stopping");
+	const bool bUseUIOnly = bCaptureForUI && bInRun;
+	if (bUseUIOnly)
+	{
+		FInputModeUIOnly Mode;
+		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		bool bKeepCurrentFocus = false;
+		if (FSlateApplication::IsInitialized())
+		{
+			if (TSharedPtr<SWidget> Focused = FSlateApplication::Get().GetKeyboardFocusedWidget())
+			{
+				bKeepCurrentFocus = Focused->GetTypeAsString().Contains(TEXT("EditableText"));
+			}
+		}
+		if (!bKeepCurrentFocus && bHoloMode && HoloHost.IsValid())
+		{
+			if (TSharedPtr<SWidget> Shell = HoloHost->BuiltShell())
+			{
+				Mode.SetWidgetToFocus(Shell);
+			}
+		}
+		PlayerController->SetInputMode(Mode);
+		PlayerController->bShowMouseCursor = true;
+	}
+	else if (bCaptureForUI)
 	{
 		FInputModeGameAndUI Mode;
 		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
@@ -3408,6 +4279,7 @@ void FTestPlatformModule::ApplyInputMode(bool bCaptureForUI)
 		PlayerController->bShowMouseCursor = false;
 	}
 	bUICaptured = bCaptureForUI;
+	bUICapturedUIOnly = bUseUIOnly;
 }
 
 void FTestPlatformModule::PushFrameRateToUI()
@@ -3474,6 +4346,12 @@ bool FTestPlatformModule::TickSessionPoll(float DeltaTime)
 			TEXT("dropped the answer); next poll waits up to %.0f s -- the panel stays polled"),
 			Now - PollStartedAt, SessionPollTimeoutSeconds);
 		GLog->Flush();
+		if (PollRequest.IsValid())
+		{
+			PollRequest->OnProcessRequestComplete().Unbind();
+			PollRequest->CancelRequest();
+			PollRequest.Reset();
+		}
 		bPollInFlight = false;
 		PollStartedAt = 0.0;
 	}
@@ -3515,6 +4393,11 @@ void FTestPlatformModule::RequestSessionState()
 void FTestPlatformModule::OnSessionStateResponse(
 	FHttpRequestPtr Request, FHttpResponsePtr Response, bool bConnectedSuccessfully)
 {
+	if (Request != PollRequest)
+	{
+		return;
+	}
+	PollRequest.Reset();
 	bPollInFlight = false;
 	const double Elapsed = (PollStartedAt > 0.0) ? (FPlatformTime::Seconds() - PollStartedAt) : 0.0;
 	PollStartedAt = 0.0;
@@ -3612,7 +4495,7 @@ void FTestPlatformModule::HandleSessionState(
 		{
 			CameraRig.SetPreviewPose(Location, Rotation);
 		}
-		if (ReadPose(TEXT("follow"), Location, Rotation))
+		if (!CachedLiveEgoPawn.IsValid() && ReadPose(TEXT("follow"), Location, Rotation))
 		{
 			CameraRig.SetFollowPose(Location, Rotation);
 		}
@@ -3683,6 +4566,11 @@ void FTestPlatformModule::HandleSessionState(
 		}
 		else if (State == TEXT("preview"))
 		{
+			ActiveRuntimeCameraMode = 0;
+			ActiveBevOrient = 0;
+			DesiredCameraFov = 90.f;
+			SetBackendLidarEnabled(false);
+			CameraRig.SetFollowTight(false);
 			CameraRig.EnterPreview(0.9f);
 		}
 		else if (State == TEXT("stopped") || State == TEXT("finished") || State == TEXT("error"))
@@ -3691,6 +4579,11 @@ void FTestPlatformModule::HandleSessionState(
 			// deliberately not conditioned on Previous ∈ {running, preview} any
 			// more: a stop goes running -> stopping -> stopped, and `error` can
 			// arrive from anywhere.
+			ActiveRuntimeCameraMode = 0;
+			ActiveBevOrient = 0;
+			DesiredCameraFov = 90.f;
+			SetBackendLidarEnabled(false);
+			CameraRig.SetFollowTight(false);
 			CameraRig.EnterPreview(1.0f);
 		}
 	}
@@ -4010,7 +4903,15 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 	const bool bFollow =
 		Mode == FPreviewCameraRig::EMode::Follow || Mode == FPreviewCameraRig::EMode::ToFollow;
 	float DepthCm = bFollow ? kFollowStandInDepthCm : kOverviewStandInDepthCm;
-	if (bPolledEgoValid && CameraActor.IsValid())
+	if (bEvalCameraActive && bHasEvalCamPose && RacingLineRouteCm.Num() >= 2)
+	{
+		const float Measured = FVector::Dist(EvalCamLocCm, EvalRouteCenterCm);
+		if (Measured > 100.f)
+		{
+			DepthCm = Measured;
+		}
+	}
+	else if (bPolledEgoValid && CameraActor.IsValid())
 	{
 		// The overview has mouse pan/zoom, so its real depth is not the stand-in
 		// any more: measure it, which is also what makes zooming in thicken the
@@ -4098,38 +4999,9 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 	FVector LiveEgoCm = PolledEgoCm;
 	if (bPolledEgoValid && bRunning)
 	{
-		const APawn* PlayerPawn = PlayerControllerPtr.IsValid() ? PlayerControllerPtr->GetPawn() : nullptr;
-		if (CachedLiveEgoPawn.IsValid()
-			&& CachedLiveEgoPawn->GetWorld() == World
-			&& FVector::DistSquared2D(CachedLiveEgoPawn->GetActorLocation(), PolledEgoCm) < FMath::Square(2500.f))
+		if (APawn* EgoPawn = ResolveLiveEgoPawn(World))
 		{
-			LiveEgoCm = CachedLiveEgoPawn->GetActorLocation();
-		}
-		else
-		{
-			CachedLiveEgoPawn.Reset();
-			APawn* BestPawn = nullptr;
-			float BestDistSq = FMath::Square(1500.f);
-			for (TActorIterator<APawn> It(World); It; ++It)
-			{
-				APawn* Candidate = *It;
-				if (!IsValid(Candidate) || Candidate == PlayerPawn
-					|| Candidate->IsA<ASpectatorPawn>() || Candidate->IsA<ADefaultPawn>())
-				{
-					continue;
-				}
-				const float DistSq = FVector::DistSquared2D(Candidate->GetActorLocation(), PolledEgoCm);
-				if (DistSq < BestDistSq)
-				{
-					BestDistSq = DistSq;
-					BestPawn = Candidate;
-				}
-			}
-			if (BestPawn != nullptr)
-			{
-				CachedLiveEgoPawn = BestPawn;
-				LiveEgoCm = BestPawn->GetActorLocation();
-			}
+			LiveEgoCm = EgoPawn->GetActorLocation();
 		}
 	}
 
@@ -4163,14 +5035,14 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 			bRendererIsRacing ? TEXT("racing") : TEXT("not racing"),
 			bRendererIsRacing ? TEXT("paints") : TEXT("stays hidden"));
 	}
-	Actor->SetHintVisible(bRouteHintVisible && bRouteRendererIsMesh);
+	Actor->SetHintVisible((bRouteHintVisible || bEvalCameraActive) && bRouteRendererIsMesh);
 	if (bPolledRouteColorKnown)
 	{
 		Actor->SetHintColor(PolledRouteColor);
+	}
 	if (!PolledRouteMaterial.IsEmpty())
 	{
 		Actor->SetMaterialPath(PolledRouteMaterial);
-	}
 	}
 
 	// The racing line takes the same polled route/ego/visibility, but its width
@@ -4215,7 +5087,7 @@ void FTestPlatformModule::TickRouteHint(UWorld* World, float DeltaSeconds)
 		// depth) and never below the material's 4 m floor.
 		Racing->SetChevronSpacingCm(FMath::Max(400.f, 14.f / FMath::Max(PixelsPerCm, 1.e-4f)));
 		Racing->SetEgoPose(LiveEgoCm, bPolledEgoValid && bRunning);
-		Racing->SetHintVisible(bRouteHintVisible && bRendererIsRacing);
+		Racing->SetHintVisible((bRouteHintVisible || bEvalCameraActive) && bRendererIsRacing);
 		if (!PolledRouteMaterial.IsEmpty())
 		{
 			Racing->SetMaterialPath(PolledRouteMaterial);
@@ -4307,8 +5179,12 @@ void FTestPlatformModule::RequestRoutePlan()
 		RouteHintApi = MakeShared<FTestPlatformApi>();
 	}
 	RouteHintApi->FetchPlan(SessionId,
-		[this, SessionId](bool bOk, const TArray<FVector>& PointsCm, const FString& Error)
+		[this, Alive = ModuleAlive, SessionId](bool bOk, const TArray<FVector>& PointsCm, const FString& Error)
 		{
+			if (!Alive.IsValid() || !(*Alive))
+			{
+				return;
+			}
 			OnRoutePlanResponse(SessionId, bOk, PointsCm, Error);
 		});
 }

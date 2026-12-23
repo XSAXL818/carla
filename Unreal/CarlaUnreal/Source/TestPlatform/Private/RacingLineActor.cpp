@@ -471,10 +471,10 @@ void ARacingLineActor::Tick(float DeltaSeconds)
 	}
 
 	// Width is a world measurement here (not a screen width), so a change means
-	// new geometry, not just a new material value. Half a centimetre of
-	// hysteresis keeps a wobbling camera from rebuilding every frame.
+	// new geometry, not just a new material value. 12 cm hysteresis prevents
+	// overview zooming/panning from rebuilding the 6-pass smoothed mesh every frame.
 	if (bMeshDirty || BuiltWidthCm < 0.f ||
-		FMath::Abs(GetEffectiveWidthCm() - BuiltWidthCm) > 0.5f)
+		FMath::Abs(GetEffectiveWidthCm() - BuiltWidthCm) > 12.f)
 	{
 		RebuildMesh();
 	}
@@ -486,7 +486,7 @@ void ARacingLineActor::Tick(float DeltaSeconds)
 	UpdateMaterialProgress();
 
 	const double Now = FPlatformTime::Seconds();
-	if (Now - LastDiagnosticLogTime > 1.0)
+	if (bLogOffsetProbe && Now - LastDiagnosticLogTime > 5.0)
 	{
 		LastDiagnosticLogTime = Now;
 		const UMaterialInterface* BandMaterial = Band != nullptr ? Band->GetMaterial(0) : nullptr;
@@ -624,7 +624,16 @@ bool ARacingLineActor::SampleAtArcLength(float ArcCm, FVector& OutPosition, FVec
 
 float ARacingLineActor::ProjectOntoRoute(const FVector& InPoint, float* OutDistanceCm) const
 {
-	if (RouteCm.Num() < 2)
+	// Project onto DrawRouteCm / DrawArcCm whenever available so ProgressCm uses
+	// the exact same arc-length ruler as the ribbon mesh UV.x (otherwise topology
+	// bridge cleanup & smoothing shorten DrawArcCm relative to ArcLengthCm and the
+	// pac-man cut eats ahead of the ego vehicle).
+	const bool bUseDrawRoute = (DrawRouteCm.Num() >= 2 && DrawArcCm.Num() == DrawRouteCm.Num());
+	const TArray<FVector>& Pts = bUseDrawRoute ? DrawRouteCm : RouteCm;
+	const TArray<float>& Arcs = bUseDrawRoute ? DrawArcCm : ArcLengthCm;
+	const float RefTotalCm = bUseDrawRoute ? DrawTotalLengthCm : TotalLengthCm;
+
+	if (Pts.Num() < 2)
 	{
 		if (OutDistanceCm != nullptr)
 		{
@@ -637,24 +646,24 @@ float ARacingLineActor::ProjectOntoRoute(const FVector& InPoint, float* OutDista
 	// so two-way loops (return leg ~3.5 m across the centre line) cannot jump
 	// progress onto the opposite leg on a slight lateral drift. Fall back to the
 	// full route only if the ego is more than 15 m away from the local window.
-	auto SearchRange = [this, &InPoint](float MinArcCm, float MaxArcCm, bool bUseWindow,
+	auto SearchRange = [&Pts, &Arcs, &InPoint](float MinArcCm, float MaxArcCm, bool bUseWindow,
 		float& OutBestAlongCm, float& OutBestDistSq)
 	{
 		OutBestAlongCm = 0.f;
 		OutBestDistSq = TNumericLimits<float>::Max();
-		for (int32 Index = 1; Index < RouteCm.Num(); ++Index)
+		for (int32 Index = 1; Index < Pts.Num(); ++Index)
 		{
 			if (bUseWindow)
 			{
-				const float SegStart = ArcLengthCm[Index - 1];
-				const float SegEnd = ArcLengthCm[Index];
+				const float SegStart = Arcs[Index - 1];
+				const float SegEnd = Arcs[Index];
 				if (SegEnd < MinArcCm || SegStart > MaxArcCm)
 				{
 					continue;
 				}
 			}
-			const FVector& A = RouteCm[Index - 1];
-			const FVector& B = RouteCm[Index];
+			const FVector& A = Pts[Index - 1];
+			const FVector& B = Pts[Index];
 			const FVector Segment = B - A;
 			const float SegmentLengthSq = Segment.SizeSquared();
 			if (SegmentLengthSq <= KINDA_SMALL_NUMBER)
@@ -669,7 +678,7 @@ float ARacingLineActor::ProjectOntoRoute(const FVector& InPoint, float* OutDista
 			if (DistanceSq < OutBestDistSq)
 			{
 				OutBestDistSq = DistanceSq;
-				OutBestAlongCm = ArcLengthCm[Index - 1] + FMath::Sqrt(SegmentLengthSq) * Alpha;
+				OutBestAlongCm = Arcs[Index - 1] + FMath::Sqrt(SegmentLengthSq) * Alpha;
 			}
 		}
 	};
@@ -682,7 +691,7 @@ float ARacingLineActor::ProjectOntoRoute(const FVector& InPoint, float* OutDista
 
 	if (BestDistanceSq > FMath::Square(1500.f))
 	{
-		SearchRange(0.f, TotalLengthCm, /*bUseWindow=*/false, BestAlongCm, BestDistanceSq);
+		SearchRange(0.f, RefTotalCm, /*bUseWindow=*/false, BestAlongCm, BestDistanceSq);
 	}
 
 	if (OutDistanceCm != nullptr)
@@ -815,20 +824,100 @@ void ARacingLineActor::BuildDrawRoute()
 		return;
 	}
 
-	// (1) resample to the station grid: the corner cutting below behaves the same
-	// whatever spacing the plan happened to arrive with.
+	// (0) Topological lane-change / switchback bridge cleanup on raw RouteCm
+	// *before* resampling. CARLA GlobalRoutePlanner lane-change connectors can
+	// jump sideways or slightly backwards by 2..4 m, which causes RebuildMesh()
+	// to trigger bCutHere (flat cut ends with flipped chevrons in between).
+	TArray<FVector> CleanedRaw;
+	CleanedRaw.Reserve(RouteCm.Num());
+	CleanedRaw.Add(RouteCm[0]);
+	for (int32 RawIdx = 1; RawIdx < RouteCm.Num(); ++RawIdx)
+	{
+		const FVector& P = RouteCm[RawIdx];
+		const float DistToLast = static_cast<float>(FVector::Dist2D(P, CleanedRaw.Last()));
+		if (DistToLast < 50.f)
+		{
+			continue;
+		}
+		if (CleanedRaw.Num() >= 2)
+		{
+			const FVector PrevDir = (CleanedRaw.Last() - CleanedRaw[CleanedRaw.Num() - 2]).GetSafeNormal2D();
+			const FVector CandDir = (P - CleanedRaw.Last()).GetSafeNormal2D();
+			if (!PrevDir.IsNearlyZero() && !CandDir.IsNearlyZero()
+				&& FVector::DotProduct(PrevDir, CandDir) < 0.25
+				&& DistToLast < 1200.f)
+			{
+				// Pop back ~5.5 m along CleanedRaw (always keep CleanedRaw[0]).
+				float PoppedArc = 0.f;
+				while (CleanedRaw.Num() > 1 && PoppedArc < 550.f)
+				{
+					PoppedArc += static_cast<float>(
+						FVector::Dist2D(CleanedRaw.Last(), CleanedRaw[CleanedRaw.Num() - 2]));
+					CleanedRaw.Pop();
+				}
+				// Skip ahead ~5.5 m along RouteCm so the sharp lateral step/reversal
+				// becomes a single ~11 m diagonal chord that smooths into a clean S-curve.
+				int32 SkipIdx = RawIdx;
+				float ForwardArc = 0.f;
+				while (SkipIdx + 1 < RouteCm.Num() && ForwardArc < 550.f)
+				{
+					ForwardArc += static_cast<float>(
+						FVector::Dist2D(RouteCm[SkipIdx + 1], RouteCm[SkipIdx]));
+					++SkipIdx;
+				}
+				const FVector& TargetPt = RouteCm[SkipIdx];
+				const FVector BridgeDir = (TargetPt - CleanedRaw.Last()).GetSafeNormal2D();
+				if (FVector::Dist2D(TargetPt, CleanedRaw.Last()) > 10.f
+					&& (CleanedRaw.Num() < 2
+						|| FVector::DotProduct(
+							(CleanedRaw.Last() - CleanedRaw[CleanedRaw.Num() - 2]).GetSafeNormal2D(),
+							BridgeDir) >= -0.25))
+				{
+					CleanedRaw.Add(TargetPt);
+				}
+				RawIdx = SkipIdx;
+				continue;
+			}
+		}
+		CleanedRaw.Add(P);
+	}
+	if (FVector::Dist2D(RouteCm.Last(), CleanedRaw.Last()) > 10.f)
+	{
+		CleanedRaw.Add(RouteCm.Last());
+	}
+
+	// (1) resample CleanedRaw uniformly to the station grid.
 	const float StepCm = FMath::Max(10.f, StationStepCm);
 	TArray<FVector> Current;
+	if (CleanedRaw.Num() >= 2)
 	{
-		const int32 Count = FMath::Max(2, FMath::CeilToInt(TotalLengthCm / StepCm));
-		Current.Reserve(Count + 1);
-		for (int32 Index = 0; Index <= Count; ++Index)
+		TArray<float> RawArc;
+		RawArc.SetNum(CleanedRaw.Num());
+		float RawTotal = 0.f;
+		for (int32 Index = 0; Index < CleanedRaw.Num(); ++Index)
 		{
-			FVector Point = FVector::ZeroVector;
-			FVector Direction = FVector::ForwardVector;
-			if (SampleAtArcLength(FMath::Min(Index * StepCm, TotalLengthCm), Point, Direction))
+			if (Index > 0)
 			{
-				Current.Add(Point);
+				RawTotal += static_cast<float>((CleanedRaw[Index] - CleanedRaw[Index - 1]).Size());
+			}
+			RawArc[Index] = RawTotal;
+		}
+		if (RawTotal > 1.f)
+		{
+			const int32 Count = FMath::Max(2, FMath::CeilToInt(RawTotal / StepCm));
+			Current.Reserve(Count + 1);
+			int32 Seg = 1;
+			for (int32 Index = 0; Index <= Count; ++Index)
+			{
+				const float TargetArc = FMath::Min(Index * StepCm, RawTotal);
+				while (Seg < RawArc.Num() - 1 && RawArc[Seg] < TargetArc)
+				{
+					++Seg;
+				}
+				const float SegLen = RawArc[Seg] - RawArc[Seg - 1];
+				const float Alpha = SegLen > KINDA_SMALL_NUMBER
+					? (TargetArc - RawArc[Seg - 1]) / SegLen : 0.f;
+				Current.Add(FMath::Lerp(CleanedRaw[Seg - 1], CleanedRaw[Seg], Alpha));
 			}
 		}
 	}
@@ -838,11 +927,60 @@ void ARacingLineActor::BuildDrawRoute()
 	}
 	else
 	{
+		// (1.5) 6-pass binomial Gaussian smoothing (0.25 / 0.5 / 0.25) with fixed
+		// endpoints, followed by uniform resampling onto StepCm.
+		for (int32 SmoothPass = 0; SmoothPass < 6; ++SmoothPass)
+		{
+			TArray<FVector> NextPts;
+			NextPts.SetNum(Current.Num());
+			NextPts[0] = Current[0];
+			NextPts.Last() = Current.Last();
+			for (int32 Index = 1; Index + 1 < Current.Num(); ++Index)
+			{
+				NextPts[Index] = Current[Index - 1] * 0.25f
+					+ Current[Index] * 0.5f
+					+ Current[Index + 1] * 0.25f;
+			}
+			Current = MoveTemp(NextPts);
+		}
+		{
+			TArray<float> SmoothArc;
+			SmoothArc.SetNum(Current.Num());
+			float SmoothTotal = 0.f;
+			for (int32 Index = 0; Index < Current.Num(); ++Index)
+			{
+				if (Index > 0)
+				{
+					SmoothTotal += static_cast<float>((Current[Index] - Current[Index - 1]).Size());
+				}
+				SmoothArc[Index] = SmoothTotal;
+			}
+			if (SmoothTotal > 1.f)
+			{
+				const int32 ResampCount = FMath::Max(2, FMath::CeilToInt(SmoothTotal / StepCm));
+				TArray<FVector> Resampled;
+				Resampled.Reserve(ResampCount + 1);
+				int32 Seg = 1;
+				for (int32 Index = 0; Index <= ResampCount; ++Index)
+				{
+					const float TargetArc = FMath::Min(Index * StepCm, SmoothTotal);
+					while (Seg < SmoothArc.Num() - 1 && SmoothArc[Seg] < TargetArc)
+					{
+						++Seg;
+					}
+					const float SegLen = SmoothArc[Seg] - SmoothArc[Seg - 1];
+					const float Alpha = SegLen > KINDA_SMALL_NUMBER
+						? (TargetArc - SmoothArc[Seg - 1]) / SegLen : 0.f;
+					Resampled.Add(FMath::Lerp(Current[Seg - 1], Current[Seg], Alpha));
+				}
+				Current = MoveTemp(Resampled);
+			}
+		}
+
 		// (2) corner cutting, then keep cutting while any station still turns
-		// harder than a radius of 1.5 x half width allows. On a 1 m grid a right
-		// angle is 90 deg; two passes take it under 25 deg, which is the point.
+		// harder than a radius of 1.15 x width allows so wide bands never fold.
 		const int32 Requested = FMath::Clamp(CornerSmoothingIterations, 0, 6);
-		const float TargetRadiusCm = FMath::Max(100.f, WidthCm * 0.75f);
+		const float TargetRadiusCm = FMath::Max(250.f, WidthCm * 1.15f);
 		const float TargetTurnDeg = FMath::Clamp(
 			FMath::RadiansToDegrees(StepCm / TargetRadiusCm), 4.f, 45.f);
 

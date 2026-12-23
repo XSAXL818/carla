@@ -19,8 +19,12 @@ class APlayerController;
 class APawn;
 class ARouteHintActor;
 class ARacingLineActor;
+class AActor;
 class UGameViewportClient;
 class UGameInstance;
+class USceneCaptureComponent2D;
+class UTexture2D;
+class UTextureRenderTarget2D;
 class UWorld;
 
 /**
@@ -124,7 +128,17 @@ private:
 	 */
 	void RemovePanelFromViewport(const FString& InMapId = FString(), const FString& InReason = FString());
 	void EnsureCamera(UWorld* World, APlayerController* PlayerController);
+	APawn* ResolveLiveEgoPawn(UWorld* World);
+	void UpdateLiveFollowCameraPose(UWorld* World);
 	void ApplyCameraPose();
+	void UpdateEvalReportCamera(float DeltaTime);
+	void EnsureSensorRig(UWorld* World);
+	void DestroySensorRig(bool bNotifyBackend = true);
+	void TickRuntimeSensors(UWorld* World, APawn* EgoPawn);
+	void TickLidarOverlay(UWorld* World, APawn* EgoPawn);
+	void TickSegCapture(UWorld* World, APawn* EgoPawn);
+	void SetBackendLidarEnabled(bool bEnable);
+	void PollBackendLidarPoints();
 	void ApplyInputMode(bool bUICaptured);
 
 	/**
@@ -409,6 +423,7 @@ private:
 	double LastSessionPollAt = 0.0;
 	bool bPanelAdded = false;
 	bool bUICaptured = false;
+	bool bUICapturedUIOnly = false;
 	/**
 	 * The session state at which the panel entered its run layout.
 	 *
@@ -522,8 +537,10 @@ private:
 	/** the "auto-start disabled" line is logged once, not once per tick. */
 	bool bAutoStartDisabledLogged = false;
 	FProcHandle BackendProcess;
+	TSharedPtr<TAtomic<bool>> ModuleAlive;
 	TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> PollRequest;
 	TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> BackendProbeRequest;
+	TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> LidarPollRequest;
 
 	// ---- frame rate readout (top bar chip) ----
 	/**
@@ -670,6 +687,35 @@ private:
 	FVector PolledEgoCm = FVector::ZeroVector;
 	bool bPolledEgoValid = false;
 	TWeakObjectPtr<APawn> CachedLiveEgoPawn;
+	int32 ActiveRuntimeCameraMode = 0; // 0=3RD, 1=1ST, 2=BEV, 3=4CH, 4=LiDAR, 5=SEG
+	int32 ActiveBevOrient = 0;         // 0=Up, 1=Right, 2=Down, 3=Left
+	bool bRunCameraInputLocked = false;
+	float DesiredCameraFov = 90.f;
+	bool bEvalCameraActive = false;
+	bool bHasEvalCamPose = false;
+	FVector EvalCamLocCm = FVector::ZeroVector;
+	FRotator EvalCamRot = FRotator(-89.5f, 0.f, 0.f);
+	FVector EvalRouteCenterCm = FVector::ZeroVector;
+	TWeakObjectPtr<AActor> SensorRigActor;
+	TWeakObjectPtr<USceneCaptureComponent2D> PipCaptures[4];
+	TWeakObjectPtr<USceneCaptureComponent2D> SegCapture;
+	TStrongObjectPtr<UTextureRenderTarget2D> PipRenderTargets[4];
+	TStrongObjectPtr<UTextureRenderTarget2D> SegRenderTarget;
+	TStrongObjectPtr<UTexture2D> SegColorTexture;
+	TArray<FColor> SegReadBuffer;
+	int32 PipCaptureCursor = 0;
+	int32 LastPushedSensorCameraMode = INDEX_NONE;
+	int32 LastPushedLidarPointCount = INDEX_NONE;
+	int32 LastPushedLidarTotalPoints = INDEX_NONE;
+	double LastPipCaptureAt = 0.0;
+	double LastSegCaptureAt = 0.0;
+	double LastLidarScanAt = 0.0;
+	double LastLidarPollAt = 0.0;
+	bool bLidarBackendEnabled = false;
+	bool bLidarPollInFlight = false;
+	TArray<FVector4f> CachedLidarWorldPoints;
+	int32 LastLidarPointCount = 0;
+	int32 LastLidarTotalPoints = 0;
 	/** Geometry length of what the actor holds, for the log line (cm). */
 	float RouteHintLengthCm = 0.f;
 	double LastRouteHintLogTime = -100.0;
